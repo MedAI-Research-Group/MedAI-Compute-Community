@@ -35,8 +35,8 @@ func shutdownRun(ctx context.Context, inst model.Instance, node *computenode.Com
 	}
 	defer cli.Close()
 	id := value(inst.ContainerId)
-	info, err := cli.ContainerInspect(ctx, id)
-	if err != nil || id == "" || info.ContainerJSONBase == nil || info.ID != id || info.State == nil || !info.State.Running || info.State.Status != "running" || info.State.Paused || info.State.Restarting || info.State.Pid <= 0 || info.State.StartedAt == "" {
+	info, err := cli.Inspect(ctx, id)
+	if err != nil || id == "" || info.ID != id || info.State == nil || !info.State.Running || info.State.Status != "running" || info.State.Paused || info.State.Restarting || info.State.Pid <= 0 || info.State.StartedAt == "" {
 		return "", "", errPlan
 	}
 	run := info.State.StartedAt

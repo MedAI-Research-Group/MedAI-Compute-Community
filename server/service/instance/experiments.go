@@ -10,8 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/docker/docker/client"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
@@ -69,7 +69,7 @@ func captureResearch(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 
 // CaptureTrainingMetadata is called once after authorization and mount checks,
 // immediately before creating the training exec. Never call it on recovery.
-func CaptureTrainingMetadata(ctx context.Context, db *gorm.DB, r *model.TrainingRun, inst model.Instance, cli *client.Client, user string) error {
+func CaptureTrainingMetadata(ctx context.Context, db *gorm.DB, r *model.TrainingRun, inst model.Instance, cli *engine.Client, user string) error {
 	if r.OwnerID == 0 || value(inst.UserId) != int64(r.OwnerID) || inst.ID != r.InstanceID || r.StartedAt != nil || r.FinishedAt != nil || r.ExecID != "" {
 		return errTraining
 	}

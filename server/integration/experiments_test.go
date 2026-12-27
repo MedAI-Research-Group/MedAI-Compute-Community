@@ -10,11 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/google/uuid"
+	"github.com/moby/moby/client"
 )
 
 func TestExperimentInput(t *testing.T) {
@@ -112,7 +113,7 @@ func TestExperimentLaunchSnapshot(t *testing.T) {
 				}
 			}))
 			defer daemon.Close()
-			cli, err := client.NewClientWithOpts(client.WithHost(strings.Replace(daemon.URL, "http://", "tcp://", 1)), client.WithVersion("1.45"))
+			cli, err := engine.New(client.WithHost(strings.Replace(daemon.URL, "http://", "tcp://", 1)), client.WithAPIVersion("1.45"))
 			if err != nil {
 				t.Fatal(err)
 			}

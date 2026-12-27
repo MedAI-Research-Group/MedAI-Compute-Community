@@ -10,8 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 func TestSwitchLayerPreservesMemberFiles(t *testing.T) {
@@ -169,7 +170,7 @@ func TestSwitchLayerRejectsCorruptCopy(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		}))
-		cli, err := client.NewClientWithOpts(client.WithHost(strings.Replace(daemon.URL, "http://", "tcp://", 1)), client.WithVersion("1.45"))
+		cli, err := engine.New(client.WithHost(strings.Replace(daemon.URL, "http://", "tcp://", 1)), client.WithAPIVersion("1.45"))
 		if err != nil {
 			t.Fatal(err)
 		}

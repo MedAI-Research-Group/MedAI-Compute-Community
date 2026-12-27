@@ -6,10 +6,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -32,12 +32,12 @@ func runBootstrap(ctx context.Context, ch ssh.Channel, p *ssh.Permissions, shell
 		return
 	}
 	defer cli.Close()
-	exec, err := cli.ContainerExecCreate(check, *inst.ContainerId, remoteOptions(user, []string{shell}))
+	exec, err := cli.ExecCreate(check, *inst.ContainerId, remoteOptions(user, []string{shell}))
 	if err != nil {
 		recordSSH(p, "ssh.exec", "failure", "execution_unavailable")
 		return
 	}
-	stream, err := cli.ContainerExecAttach(check, exec.ID, container.ExecStartOptions{})
+	stream, err := cli.ExecAttach(check, exec.ID, client.ExecAttachOptions{})
 	if err != nil {
 		recordSSH(p, "ssh.exec", "failure", "attachment_failed")
 		return
@@ -63,11 +63,11 @@ func runBootstrap(ctx context.Context, ch ssh.Channel, p *ssh.Permissions, shell
 
 // Docker can close the output stream before recording the process exit.
 // Send a failure status if Docker never confirms how the process finished.
-func waitForExecExit(ctx context.Context, cli *client.Client, id string) uint32 {
+func waitForExecExit(ctx context.Context, cli *engine.Client, id string) uint32 {
 	inspect, done := context.WithTimeout(ctx, 5*time.Second)
 	defer done()
 	for inspect.Err() == nil {
-		state, err := cli.ContainerExecInspect(inspect, id)
+		state, err := cli.ExecInspect(inspect, id, client.ExecInspectOptions{})
 		if err != nil {
 			break
 		}
@@ -79,8 +79,8 @@ func waitForExecExit(ctx context.Context, cli *client.Client, id string) uint32 
 	return 1
 }
 
-func remoteOptions(user string, cmd []string) container.ExecOptions {
-	return container.ExecOptions{
+func remoteOptions(user string, cmd []string) client.ExecCreateOptions {
+	return client.ExecCreateOptions{
 		User: user, WorkingDir: "/data", Env: []string{"HOME=/data"},
 		AttachStdin: true, AttachStdout: true, AttachStderr: true, Cmd: cmd,
 	}

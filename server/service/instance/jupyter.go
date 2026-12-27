@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/toolproxy"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 )
 
 // The server is the exec PID itself. EOF on the private Docker stdin ends
@@ -52,19 +52,19 @@ type relayConn struct {
 func (c *relayConn) Read(b []byte) (int, error) { return c.reader.Read(b) }
 func (c *relayConn) Close() error               { c.reader.Close(); return c.Conn.Close() }
 
-func toolDial(cli *client.Client, t toolproxy.Target, port int) func(context.Context, string, string) (net.Conn, error) {
+func toolDial(cli *engine.Client, t toolproxy.Target, port int) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, _, _ string) (net.Conn, error) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		info, err := cli.ContainerInspect(ctx, t.Container)
+		info, err := cli.Inspect(ctx, t.Container)
 		if err != nil || !runningTrainingContainer(info, t.Container) || info.State.StartedAt != t.Boot {
 			return nil, errTool
 		}
-		exec, err := cli.ContainerExecCreate(ctx, t.Container, container.ExecOptions{User: t.User, AttachStdin: true, AttachStdout: true, Cmd: []string{"python3", "-I", "-c", toolRelay, strconv.Itoa(port)}})
+		exec, err := cli.ExecCreate(ctx, t.Container, client.ExecCreateOptions{User: t.User, AttachStdin: true, AttachStdout: true, Cmd: []string{"python3", "-I", "-c", toolRelay, strconv.Itoa(port)}})
 		if err != nil {
 			return nil, errTool
 		}
-		stream, err := cli.ContainerExecAttach(ctx, exec.ID, container.ExecStartOptions{})
+		stream, err := cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
 		if err != nil {
 			return nil, errTool
 		}
@@ -90,7 +90,7 @@ type labProcess struct {
 //go:embed tensorboard.py
 var tensorBoardProgram string
 
-func launchTool(ctx context.Context, cli *client.Client, t toolproxy.Target) (*toolproxy.Service, error) {
+func launchTool(ctx context.Context, cli *engine.Client, t toolproxy.Target) (*toolproxy.Service, error) {
 	failed := errors.New("JupyterLab 未就绪，请检查 Python 3、JupyterLab 4、可写目录和实例内端口 18888，修复后重试")
 	port, program, endpoint := 18888, labProgram, "/api/status"
 	board := t.Kind == "tensorboard"
@@ -103,11 +103,11 @@ func launchTool(ctx context.Context, cli *client.Client, t toolproxy.Target) (*t
 	dial := toolDial(cli, t, port)
 	// Refuse occupied ports before launch. The Python process also disables
 	// port retries, so a late conflict cannot silently change the destination.
-	exec, err := cli.ContainerExecCreate(ctx, t.Container, container.ExecOptions{User: t.User, WorkingDir: t.Directory, AttachStdin: true, AttachStdout: true, Cmd: []string{"python3", "-P", "-c", program, t.Directory, strconv.Itoa(port), strconv.FormatUint(t.Inode, 10), logs}})
+	exec, err := cli.ExecCreate(ctx, t.Container, client.ExecCreateOptions{User: t.User, WorkingDir: t.Directory, AttachStdin: true, AttachStdout: true, Cmd: []string{"python3", "-P", "-c", program, t.Directory, strconv.Itoa(port), strconv.FormatUint(t.Inode, 10), logs}})
 	if err != nil {
 		return nil, failed
 	}
-	stream, err := cli.ContainerExecAttach(ctx, exec.ID, container.ExecStartOptions{})
+	stream, err := cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return nil, failed
 	}
@@ -130,8 +130,8 @@ func launchTool(ctx context.Context, cli *client.Client, t toolproxy.Target) (*t
 	}
 	probe := &http.Client{Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true}, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	status := func(ctx context.Context) (int, bool) {
-		state, err := cli.ContainerExecInspect(ctx, exec.ID)
-		if err != nil || !state.Running || state.ContainerID != t.Container || state.Pid <= 0 {
+		state, err := cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
+		if err != nil || !state.Running || state.ContainerID != t.Container || state.PID <= 0 {
 			return 0, false
 		}
 		req, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:"+strconv.Itoa(port)+endpoint, nil)
@@ -160,7 +160,7 @@ func launchTool(ctx context.Context, cli *client.Client, t toolproxy.Target) (*t
 		select {
 		case <-done:
 			if board {
-				if state, err := cli.ContainerExecInspect(ctx, exec.ID); err == nil {
+				if state, err := cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{}); err == nil {
 					switch state.ExitCode {
 					case 41:
 						return nil, errors.New("缺少 TensorBoard，请在实例中运行 python3 -m pip install --user 'tensorboard>=2.16,<3' 后重试")

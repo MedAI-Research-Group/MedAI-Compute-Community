@@ -152,6 +152,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify Docker Engine preflight with simulated server versions
+        run: bash scripts/test-docker-version.sh
       - name: Test the GPU verifier with synthetic hardware
         working-directory: scripts
         run: python3 -m unittest -v test_gpu_verifier

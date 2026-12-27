@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
+	"github.com/moby/moby/client"
 )
 
 type GPUNode struct {
@@ -86,7 +86,8 @@ func (r *nodeResources) probeGPUs(ctx context.Context, excludeCID string) {
 		return
 	}
 	defer cli.Close()
-	info, err := cli.Info(ctx)
+	systemInfo, err := cli.Info(ctx, client.InfoOptions{})
+	info := systemInfo.Info
 	if err != nil {
 		r.freeze("专用引擎失联")
 		return
@@ -99,14 +100,14 @@ func (r *nodeResources) probeGPUs(ctx context.Context, excludeCID string) {
 		r.freeze("专用引擎未注册 NVIDIA 运行时")
 		return
 	}
-	active, err := cli.ContainerList(ctx, container.ListOptions{})
+	active, err := cli.ContainerList(ctx, client.ContainerListOptions{})
 	if err != nil {
 		r.freeze("无法读取引擎占用")
 		return
 	}
-	for _, item := range active {
-		inspect, err := cli.ContainerInspect(ctx, item.ID)
-		if err != nil || inspect.ContainerJSONBase == nil || item.ID == "" || inspect.ID != item.ID || inspect.HostConfig == nil {
+	for _, item := range active.Items {
+		inspect, err := cli.Inspect(ctx, item.ID)
+		if err != nil || item.ID == "" || inspect.ID != item.ID || inspect.HostConfig == nil {
 			r.freeze("无法确认活动容器设备")
 			return
 		}

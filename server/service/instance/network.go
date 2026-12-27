@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/networkpolicy"
+	"github.com/moby/moby/client"
 )
 
 // NetworkIsolationEnabled preserves existing administrator-only nodes during migration.
@@ -21,7 +21,7 @@ func NetworkIsolationEnabled() bool { _, set := os.LookupEnv("MEDAI_NETWORK_SOCK
 // CheckNetworkIsolation is mandatory for self-service admission, even when
 // legacy administrators have not yet opted the node into the isolated bridge.
 // Pass an empty ID before creation, or the actual ID before start/restart/exec.
-func CheckNetworkIsolation(ctx context.Context, cli *client.Client, id string) (string, error) {
+func CheckNetworkIsolation(ctx context.Context, cli *engine.Client, id string) (string, error) {
 	if cli == nil || cli.DaemonHost() != engineEndpoint() {
 		return "", errors.New("网络隔离仅支持本机 Docker 节点")
 	}
@@ -32,14 +32,15 @@ func CheckNetworkIsolation(ctx context.Context, cli *client.Client, id string) (
 	if !state.Ready || state.DNS == "" {
 		return "", errors.New("网络隔离策略未就绪，请管理员核对规则")
 	}
-	n, err := cli.NetworkInspect(ctx, networkpolicy.Network, network.InspectOptions{})
-	if err != nil || n.ID == "" || n.Name != networkpolicy.Network || n.Driver != "bridge" || n.EnableIPv6 || n.Internal || len(n.IPAM.Config) != 1 || n.IPAM.Config[0].Subnet != networkpolicy.Subnet ||
+	result, err := cli.NetworkInspect(ctx, networkpolicy.Network, client.NetworkInspectOptions{})
+	n := result.Network
+	if err != nil || n.ID == "" || n.Name != networkpolicy.Network || n.Driver != "bridge" || n.EnableIPv6 || n.Internal || len(n.IPAM.Config) != 1 || n.IPAM.Config[0].Subnet.String() != networkpolicy.Subnet ||
 		n.Options["com.docker.network.bridge.name"] != networkpolicy.Bridge || n.Options["com.docker.network.bridge.enable_icc"] != "false" {
 		return "", errors.New("隔离网桥缺失或配置不符，请管理员核对")
 	}
 	if id != "" {
-		c, err := cli.ContainerInspect(ctx, id)
-		if err != nil || c.ContainerJSONBase == nil || c.HostConfig == nil || c.NetworkSettings == nil || len(c.NetworkSettings.Networks) != 1 {
+		c, err := cli.Inspect(ctx, id)
+		if err != nil || c.HostConfig == nil || c.NetworkSettings == nil || len(c.NetworkSettings.Networks) != 1 {
 			return "", errors.New("无法核对实例网络")
 		}
 		endpoint := c.NetworkSettings.Networks[networkpolicy.Network]
@@ -49,7 +50,7 @@ func CheckNetworkIsolation(ctx context.Context, cli *client.Client, id string) (
 		detached := c.State != nil && (c.State.Status == "created" || c.State.Status == "exited")
 		if endpoint == nil || (endpoint.NetworkID != n.ID && !(detached && endpoint.NetworkID == "")) ||
 			string(h.NetworkMode) != networkpolicy.Network ||
-			h.Privileged || len(h.CapAdd) > 0 || !slices.Contains(h.CapDrop, "ALL") || !slices.Equal(h.DNS, []string{state.DNS}) ||
+			h.Privileged || len(h.CapAdd) > 0 || !slices.Contains(h.CapDrop, "ALL") || len(h.DNS) != 1 || h.DNS[0].String() != state.DNS ||
 			len(h.PortBindings) > 0 || h.PublishAllPorts || !h.RestartPolicy.IsNone() || !slices.Contains(h.SecurityOpt, "no-new-privileges=true") {
 			return "", errors.New("实例未满足隔离策略，请管理员迁移后再试")
 		}

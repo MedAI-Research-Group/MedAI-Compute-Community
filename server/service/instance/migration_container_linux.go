@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
@@ -54,7 +54,7 @@ func (j *workspaceMigration) checkContainers(ctx context.Context, db *gorm.DB, a
 	if id == "" {
 		id = j.Name
 	}
-	c, err := cli.ContainerInspect(ctx, id)
+	c, err := cli.Inspect(ctx, id)
 	if apply {
 		limits, e := diskLimits(db)
 		if e != nil {
@@ -84,9 +84,9 @@ func (j *workspaceMigration) checkContainers(ctx context.Context, db *gorm.DB, a
 		if err != nil {
 			return errors.New("replacement_failed")
 		}
-		c, err = cli.ContainerInspect(ctx, id)
+		c, err = cli.Inspect(ctx, id)
 	}
-	if err != nil || c.ContainerJSONBase == nil || c.Config == nil || c.HostConfig == nil || c.State == nil || c.State.Status != "created" || c.State.Running ||
+	if err != nil || c.Config == nil || c.HostConfig == nil || c.State == nil || c.State.Status != "created" || c.State.Running ||
 		c.Name != "/"+j.Name || j.Replacement != "" && c.ID != j.Replacement || c.Image != j.Image || c.Config.Labels["managed-by"] != "medai-tianqi" ||
 		c.Config.Labels["instance"] != j.Name || c.Config.User != fmt.Sprintf("%d:%d", r.Target, r.Target) || !c.HostConfig.RestartPolicy.IsNone() ||
 		c.HostConfig.NanoCPUs != j.Spec.CpuCores*1e9 || c.HostConfig.Memory != j.Spec.MemoryGb<<30 {
@@ -136,11 +136,11 @@ func (j *workspaceMigration) exclusiveMounts(ctx context.Context) error {
 		return errors.New("docker_unverified")
 	}
 	defer cli.Close()
-	containers, err := cli.ContainerList(check, container.ListOptions{All: true})
+	containers, err := cli.ContainerList(check, client.ContainerListOptions{All: true})
 	if err != nil {
 		return errors.New("docker_unverified")
 	}
-	for _, c := range containers {
+	for _, c := range containers.Items {
 		if c.ID == j.Before.Container || c.ID == j.Replacement {
 			continue
 		}

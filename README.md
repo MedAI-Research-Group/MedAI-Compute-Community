@@ -96,6 +96,8 @@ sudo -u medai-tianqi cat /run/medai-gpu-metrics/gpus.csv
 
 ## 服务器部署
 
+首次部署或升级前，请对每个计算节点运行 `bash scripts/deploy-medai-tianqi.sh --check-docker`。使用下载的发布包时，在解压目录运行 `bash deploy-medai-tianqi.sh --check-docker`。检查使用当前 Docker 上下文，专用引擎需指定对应的 DOCKER_HOST。部署命令本身不会自动检查或升级引擎。详见[引擎补丁要求](SECURITY.md#docker-engine)。
+
 参考部署使用 `medai-tianqi` systemd 服务和 Nginx。`deploy/medai-tianqi/` 提供服务、反向代理、应用配置和 SSO 环境文件的示例。已有部署继续读取 `/data/medai-tianqi/data/config.yaml` 和 `/etc/medai-tianqi/sso.env`。在私有应用配置中设置 JWT 签名密钥，在 `0600` 环境文件中设置免登共享密钥。配置项见 [MedAI-Pulse 部署文档](docs/standalone.md)。
 
 从 `main` 上整体通过的 `medai-tianqi` 工作流下载 `medai-tianqi-release-<提交 SHA>`。产物含发布包、同提交的部署脚本和两者的 SHA-256 校验和。CI 用测试域名验证解压副本，不向发布包写入站点配置。

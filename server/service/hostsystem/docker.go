@@ -6,9 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
+	"github.com/moby/moby/client"
 )
 
 type DockerStats struct {
@@ -23,8 +22,8 @@ type DockerStats struct {
 	Unavailable     string `json:"unavailable,omitempty"`
 }
 
-func localDocker() (*client.Client, error) {
-	return client.NewClientWithOpts(client.WithHost("unix:///var/run/docker.sock"), client.WithAPIVersionNegotiation())
+func localDocker() (*engine.Client, error) {
+	return engine.New(client.WithHost("unix:///var/run/docker.sock"))
 }
 
 func DockerDiskUsage(ctx context.Context) (DockerStats, error) {
@@ -35,26 +34,16 @@ func DockerDiskUsage(ctx context.Context) (DockerStats, error) {
 	defer cli.Close()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	usage, err := cli.DiskUsage(ctx, types.DiskUsageOptions{})
+	usage, err := cli.DiskUsage(ctx, client.DiskUsageOptions{})
 	if err != nil {
 		return DockerStats{}, err
 	}
-	result := DockerStats{
-		ImagesBytes: usage.LayersSize, ImagesCount: len(usage.Images),
-		ContainersCount: len(usage.Containers), VolumesCount: len(usage.Volumes), BuildCacheCount: len(usage.BuildCache),
-	}
-	for _, container := range usage.Containers {
-		result.ContainersBytes += max(0, container.SizeRw)
-	}
-	for _, volume := range usage.Volumes {
-		if volume.UsageData != nil {
-			result.VolumesBytes += max(0, volume.UsageData.Size)
-		}
-	}
-	for _, cache := range usage.BuildCache {
-		result.BuildCacheBytes += max(0, cache.Size)
-	}
-	return result, nil
+	return DockerStats{
+		ImagesCount: int(usage.Images.TotalCount), ImagesBytes: usage.Images.TotalSize,
+		ContainersCount: int(usage.Containers.TotalCount), ContainersBytes: usage.Containers.TotalSize,
+		VolumesCount: int(usage.Volumes.TotalCount), VolumesBytes: usage.Volumes.TotalSize,
+		BuildCacheCount: int(usage.BuildCache.TotalCount), BuildCacheBytes: usage.BuildCache.TotalSize,
+	}, nil
 }
 
 type PruneResult struct {
@@ -77,21 +66,21 @@ func DockerPrune(ctx context.Context) (PruneResult, error) {
 	defer cli.Close()
 	ctx, cancel := context.WithTimeout(ctx, 70*time.Second)
 	defer cancel()
-	images, err := cli.ImagesPrune(ctx, filters.NewArgs(filters.Arg("dangling", "true")))
+	images, err := cli.ImagePrune(ctx, client.ImagePruneOptions{Filters: client.Filters{}.Add("dangling", "true")})
 	if err != nil {
 		return PruneResult{}, fmt.Errorf("无法清理 Docker 悬空镜像，请检查 Docker 服务")
 	}
-	result := PruneResult{ReclaimedBytes: images.SpaceReclaimed}
-	for _, event := range images.ImagesDeleted {
+	result := PruneResult{ReclaimedBytes: images.Report.SpaceReclaimed}
+	for _, event := range images.Report.ImagesDeleted {
 		if event.Deleted != "" {
 			result.ImagesRemoved++
 		}
 	}
-	cache, err := cli.BuildCachePrune(ctx, types.BuildCachePruneOptions{})
+	cache, err := cli.BuildCachePrune(ctx, client.BuildCachePruneOptions{})
 	if err != nil {
 		return result, fmt.Errorf("悬空镜像已检查，Docker 构建缓存清理失败")
 	}
-	result.ReclaimedBytes += cache.SpaceReclaimed
-	result.CachesRemoved = len(cache.CachesDeleted)
+	result.ReclaimedBytes += cache.Report.SpaceReclaimed
+	result.CachesRemoved = len(cache.Report.CachesDeleted)
 	return result, nil
 }

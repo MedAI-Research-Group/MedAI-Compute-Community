@@ -14,12 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // Use the disposable XFS runner for real project IDs and Unix ownership.
@@ -325,7 +326,7 @@ func (e *dispatchEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case suffix("/stats"):
 			fmt.Fprint(w, `{"cpu_stats":{"cpu_usage":{"total_usage":1}},"blkio_stats":{"io_service_bytes_recursive":[]}}`)
 		case suffix("/exec"):
-			var req container.ExecOptions
+			var req client.ExecCreateOptions
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				e.t.Error(err)
 				return

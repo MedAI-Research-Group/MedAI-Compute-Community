@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -117,12 +117,12 @@ func recordLegacySpec(ctx context.Context, db *gorm.DB, inst *model.Instance, no
 		return spec, err
 	}
 	if id := value(inst.ContainerId); id != "" && node != nil {
-		client, err := dockerService.CreateDockerClient(node)
+		cli, err := dockerService.CreateDockerClient(node)
 		if err != nil {
 			return spec, err
 		}
-		defer client.Close()
-		details, err := client.ContainerInspect(ctx, id)
+		defer cli.Close()
+		details, err := cli.Inspect(ctx, id)
 		if err != nil && !errdefs.IsNotFound(err) {
 			return spec, err
 		}

@@ -5,39 +5,39 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/glebarez/sqlite"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
 type handoffEngine struct {
-	candidate                   types.ContainerJSON
+	candidate                   container.InspectResponse
 	inspected, stopped, removed int
 	missingSource               bool
 }
 
-func (f *handoffEngine) ContainerInspect(_ context.Context, id string) (types.ContainerJSON, error) {
+func (f *handoffEngine) Inspect(_ context.Context, id string) (container.InspectResponse, error) {
 	f.inspected++
 	if id == "source" && !f.missingSource {
-		return types.ContainerJSON{ContainerJSONBase: &types.ContainerJSONBase{ID: id, State: &types.ContainerState{Status: "exited"}, HostConfig: &container.HostConfig{}}}, nil
+		return container.InspectResponse{ID: id, State: &container.State{Status: "exited"}, HostConfig: &container.HostConfig{}}, nil
 	}
 	if id == f.candidate.ID || "/"+id == f.candidate.Name {
 		return f.candidate, nil
 	}
-	return types.ContainerJSON{}, errors.New("unexpected container")
+	return container.InspectResponse{}, errors.New("unexpected container")
 }
-func (f *handoffEngine) ContainerStop(_ context.Context, id string, _ container.StopOptions) error {
+func (f *handoffEngine) Stop(_ context.Context, id string, _ client.ContainerStopOptions) error {
 	if id != f.candidate.ID {
 		return errors.New("wrong stop")
 	}
 	f.stopped++
-	f.candidate.State = &types.ContainerState{Status: "exited"}
+	f.candidate.State = &container.State{Status: "exited"}
 	return nil
 }
-func (f *handoffEngine) ContainerRemove(_ context.Context, id string, opts container.RemoveOptions) error {
+func (f *handoffEngine) Remove(_ context.Context, id string, opts client.ContainerRemoveOptions) error {
 	if id != f.candidate.ID || opts.Force {
 		return errors.New("unsafe remove")
 	}
@@ -70,7 +70,7 @@ func handoffFixture(t *testing.T) (model.Instance, model.SwitchHandoff, *handoff
 	if err = db.Create(&j).Error; err != nil {
 		t.Fatal(err)
 	}
-	fake := &handoffEngine{candidate: types.ContainerJSON{ContainerJSONBase: &types.ContainerJSONBase{ID: "candidate", Name: "/" + j.CandidateName, State: &types.ContainerState{Status: "created"}, HostConfig: &container.HostConfig{}}, Config: &container.Config{Labels: map[string]string{"medai.switch.previous": j.SourceID}}}}
+	fake := &handoffEngine{candidate: container.InspectResponse{ID: "candidate", Name: "/" + j.CandidateName, State: &container.State{Status: "created"}, HostConfig: &container.HostConfig{}, Config: &container.Config{Labels: map[string]string{"medai.switch.previous": j.SourceID}}}}
 	return source, j, fake
 }
 
@@ -104,7 +104,7 @@ func TestSwitchUncertainStartRetainsBoth(t *testing.T) {
 			if err := advanceSwitch(ctx, &j, f.candidate.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			f.candidate.State = &types.ContainerState{Status: status, Running: status == "running"}
+			f.candidate.State = &container.State{Status: container.ContainerState(status), Running: status == "running"}
 			for i := 0; i < 2; i++ {
 				var persisted model.SwitchHandoff
 				if err := global.GVA_DB.First(&persisted, j.InstanceID).Error; err != nil {

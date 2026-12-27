@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -72,12 +72,12 @@ func forwardInstancePort(ctx context.Context, incoming ssh.NewChannel, p *ssh.Pe
 		_ = incoming.Reject(ssh.ConnectionFailed, "Check Python 3 and the instance loopback listener.")
 	}
 	cmd := []string{"python3", "-I", "-c", loopbackRelay, strconv.Itoa(int(req.Port))}
-	exec, err := cli.ContainerExecCreate(check, *inst.ContainerId, remoteOptions(user, cmd))
+	exec, err := cli.ExecCreate(check, *inst.ContainerId, remoteOptions(user, cmd))
 	if err != nil {
 		failed()
 		return
 	}
-	stream, err := cli.ContainerExecAttach(check, exec.ID, container.ExecStartOptions{})
+	stream, err := cli.ExecAttach(check, exec.ID, client.ExecAttachOptions{})
 	if err != nil {
 		failed()
 		return

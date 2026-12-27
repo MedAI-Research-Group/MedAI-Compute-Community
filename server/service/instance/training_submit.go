@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/docker/docker/client"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
@@ -142,7 +142,7 @@ func SubmitTraining(ctx context.Context, owner uint, c TrainingChange) (model.Tr
 	// Never persist command text. A crash before the exec ID commits is
 	// recoverable as interrupted, and no reconciler can replay this submission.
 	var attempted bool
-	err = checkSubmission(ctx, &r, &TrainingPreview{}, func(cli *client.Client, user string) error {
+	err = checkSubmission(ctx, &r, &TrainingPreview{}, func(cli *engine.Client, user string) error {
 		attempted = true
 		return startTrainingExec(ctx, db, cli, &r, user, "medai-"+r.Run, strings.TrimPrefix(strings.TrimPrefix(r.Project, "/data"), "/"), c.Command)
 	})
@@ -180,7 +180,7 @@ func validateTrainingRetry(db *gorm.DB, owner uint, c TrainingChange) error {
 }
 
 // Called under provisionMu for preview, admission and again just before exec.
-func checkSubmission(ctx context.Context, r *model.TrainingRun, p *TrainingPreview, launch func(*client.Client, string) error) error {
+func checkSubmission(ctx context.Context, r *model.TrainingRun, p *TrainingPreview, launch func(*engine.Client, string) error) error {
 	db := global.GVA_DB.WithContext(ctx)
 	var inst model.Instance
 	var account system.SysUser
@@ -219,7 +219,7 @@ func checkSubmission(ctx context.Context, r *model.TrainingRun, p *TrainingPrevi
 	}
 	defer cli.Close()
 	id := value(inst.ContainerId)
-	info, err := cli.ContainerInspect(ctx, id)
+	info, err := cli.Inspect(ctx, id)
 	if err != nil || !runningTrainingContainer(info, id) || info.HostConfig == nil {
 		return errors.New("请刷新并确认实例正在运行")
 	}
@@ -354,7 +354,7 @@ func checkSubmission(ctx context.Context, r *model.TrainingRun, p *TrainingPrevi
 		return errors.New("实例有其他任务或状态不明，请关闭终端和编辑器后刷新")
 	}
 	if launch != nil {
-		latest, err := cli.ContainerInspect(ctx, id)
+		latest, err := cli.Inspect(ctx, id)
 		if err != nil || !runningTrainingContainer(latest, id) || latest.State.StartedAt != r.Boot || !trainingDevicesMatch(r, &inst, latest) {
 			return errors.New("实例已重启，请刷新")
 		}

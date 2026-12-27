@@ -2,11 +2,6 @@ package integration
 
 import (
 	"context"
-	"github.com/docker/docker/client"
-	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
-	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
-	instanceService "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
-	"github.com/flipped-aurora/gin-vue-admin/server/service/networkpolicy"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	instanceService "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/networkpolicy"
+	"github.com/moby/moby/client"
 )
 
 func (f fileFixture) testNetworkPolicy(t *testing.T) {
@@ -87,7 +89,7 @@ fi
 			t.Fatalf("remote start bypassed guard: %v", err)
 		}
 	}
-	cli, err := client.NewClientWithOpts(client.WithHost("unix:///var/run/docker.sock"), client.WithVersion("1.45"), client.WithDialContext(func(ctx context.Context, _, _ string) (net.Conn, error) {
+	cli, err := engine.New(client.WithHost("unix:///var/run/docker.sock"), client.WithAPIVersion("1.45"), client.WithDialContext(func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", daemon.Listener.Addr().String())
 	}))
 	if err != nil {

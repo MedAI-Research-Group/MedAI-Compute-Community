@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"fmt"
 
-	"github.com/docker/docker/api/types"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/moby/moby/api/types/container"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -27,7 +27,7 @@ type RemoteSSHConfig struct {
 
 // This public routing label confers no access. Recompute it on the signed
 // handshake, each channel and the gateway's periodic session check.
-func projectUsername(ctx context.Context, inst instance.Instance, info types.ContainerJSON, grant string) string {
+func projectUsername(ctx context.Context, inst instance.Instance, info container.InspectResponse, grant string) string {
 	if grant == "" || info.State.StartedAt == "" || inst.WorkDirectoryID == nil {
 		return ""
 	}

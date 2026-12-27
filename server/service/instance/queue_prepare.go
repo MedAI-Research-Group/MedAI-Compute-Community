@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	registry "github.com/flipped-aurora/gin-vue-admin/server/service/imageregistry"
 	"gorm.io/gorm"
-	"time"
 )
 
 func queueOwner(db *gorm.DB, r *model.GPURequest) (model.Instance, error) {
@@ -39,8 +40,8 @@ func queueImage(ctx context.Context, inst model.Instance, node *computenode.Comp
 		return errors.New("无法连接容器引擎核验训练镜像")
 	}
 	defer cli.Close()
-	c, err := cli.ContainerInspect(ctx, value(inst.ContainerId))
-	if err != nil || c.ContainerJSONBase == nil || c.ID != value(inst.ContainerId) || !probeImageID.MatchString(c.Image) {
+	c, err := cli.Inspect(ctx, value(inst.ContainerId))
+	if err != nil || c.ID != value(inst.ContainerId) || !probeImageID.MatchString(c.Image) {
 		return errors.New("无法核验当前环境的训练镜像")
 	}
 	return registry.CheckImage(imageregistry.ImageRegistry{Address: &c.Image}, node.ID)

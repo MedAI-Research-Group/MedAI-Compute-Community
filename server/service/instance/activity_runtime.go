@@ -14,6 +14,7 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/moby/moby/client"
 )
 
 var sshHelpers sync.Map
@@ -47,33 +48,33 @@ func SampleActivity(ctx context.Context, node *computenode.ComputeNode, id strin
 		return s
 	}
 	defer cli.Close()
-	info, err := cli.ContainerInspect(ctx, id)
-	if err != nil || info.ContainerJSONBase == nil || info.ID != id || info.State == nil || !info.State.Running || info.State.Status != "running" || info.State.Paused || info.State.Restarting || info.State.Pid <= 0 {
+	info, err := cli.Inspect(ctx, id)
+	if err != nil || info.ID != id || info.State == nil || !info.State.Running || info.State.Status != "running" || info.State.Paused || info.State.Restarting || info.State.Pid <= 0 {
 		return s
 	}
 	s.Run = info.State.StartedAt
-	top, err := cli.ContainerTop(ctx, id, []string{"-eo", "pid,ppid,comm"})
+	top, err := cli.ContainerTop(ctx, id, client.ContainerTopOptions{Arguments: []string{"-eo", "pid,ppid,comm"}})
 	if err == nil && len(top.Processes) > 0 {
 		cmd := path.Base(info.Path)
 		keepalive := (cmd == "sleep" && slices.Equal(info.Args, []string{"infinity"})) || (cmd == "tail" && slices.Equal(info.Args, []string{"-f", "/dev/null"}))
 		init := info.HostConfig != nil && value(info.HostConfig.Init)
 		busy := !keepalive || !onlyKeepalive(top.Processes, strconv.Itoa(info.State.Pid), cmd, init)
 		if busy && keepalive {
-			detail, topErr := cli.ContainerTop(ctx, id, []string{"-eo", "pid,ppid,comm,args"})
+			detail, topErr := cli.ContainerTop(ctx, id, client.ContainerTopOptions{Arguments: []string{"-eo", "pid,ppid,comm,args"}})
 			helpers := map[string]bool{}
 			labs := map[string]bool{}
 			for _, execID := range info.ExecIDs {
 				if raw, ok := labProcesses.Load(execID); ok {
 					proc := raw.(*labProcess)
-					state, err := cli.ContainerExecInspect(ctx, execID)
-					if err == nil && state.Running && state.ContainerID == id && state.ExecID == execID && state.Pid > 0 && proc.activity.Idle(ctx, proc.idle) {
-						labs[strconv.Itoa(state.Pid)] = true
+					state, err := cli.ExecInspect(ctx, execID, client.ExecInspectOptions{})
+					if err == nil && state.Running && state.ContainerID == id && state.ID == execID && state.PID > 0 && proc.activity.Idle(ctx, proc.idle) {
+						labs[strconv.Itoa(state.PID)] = true
 					}
 				}
 				if relay, ok := sshHelpers.Load(execID); ok {
-					state, err := cli.ContainerExecInspect(ctx, execID)
-					if err == nil && state.Running && state.ContainerID == id && state.ExecID == execID && state.Pid > 0 {
-						helpers[strconv.Itoa(state.Pid)] = relay.(bool)
+					state, err := cli.ExecInspect(ctx, execID, client.ExecInspectOptions{})
+					if err == nil && state.Running && state.ContainerID == id && state.ID == execID && state.PID > 0 {
+						helpers[strconv.Itoa(state.PID)] = relay.(bool)
 					}
 				}
 			}
@@ -84,7 +85,7 @@ func SampleActivity(ctx context.Context, node *computenode.ComputeNode, id strin
 		}
 		s.Tasks = &busy
 	}
-	stream, err := cli.ContainerStatsOneShot(ctx, id)
+	stream, err := cli.ContainerStats(ctx, id, client.ContainerStatsOptions{})
 	if err != nil {
 		return s
 	}

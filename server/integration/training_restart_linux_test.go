@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -22,6 +21,7 @@ import (
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"github.com/moby/moby/client"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -229,7 +229,7 @@ func trainingRestartWorker(t *testing.T, phase string) {
 	if err := db.Save(&run).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerExecStart(t.Context(), run.ExecID, container.ExecStartOptions{Detach: true}); err == nil {
+	if _, err := cli.ExecStart(t.Context(), run.ExecID, client.ExecStartOptions{Detach: true}); err == nil {
 		t.Fatal("unexpected start acknowledgement")
 	}
 }

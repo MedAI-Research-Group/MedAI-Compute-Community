@@ -57,8 +57,8 @@ func withVerifiedActivation(ctx context.Context, inst *model.Instance, node *com
 			return err
 		}
 	}
-	c, err := cli.ContainerInspect(check, cid)
-	if err != nil || c.ContainerJSONBase == nil || c.ID != cid || c.Config == nil || c.HostConfig == nil ||
+	c, err := cli.Inspect(check, cid)
+	if err != nil || c.ID != cid || c.Config == nil || c.HostConfig == nil ||
 		c.Config.User != fmt.Sprintf("%d:%d", *dir.RuntimeID, *dir.RuntimeID) {
 		return errRuntimeIdentity
 	}

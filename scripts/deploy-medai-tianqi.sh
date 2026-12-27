@@ -39,13 +39,30 @@ index.write_text(page.replace("</head>", tag + "</head>"), encoding="utf-8")
 PY
 }
 
+# Run separately with the Docker context or socket for each compute node.
+# Compare the daemon's release version, not the CLI or negotiated API version.
+if [[ $# == 1 && $1 == --check-docker ]]; then
+  version=$(docker version --format '{{.Server.Version}}')
+  python3 - "$version" <<'PY'
+import re
+import sys
+
+version = sys.argv[1].strip()
+match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:\+[a-zA-Z0-9.-]+)?", version)
+if not match or tuple(map(int, match.groups())) < (29, 8, 2):
+    sys.exit("Docker Engine 29.8.2+ required. Check the server version and vendor security patches.")
+print(f"Docker Engine {version} meets the minimum release for the six documented advisories.")
+PY
+  exit
+fi
+
 if [[ $# == 3 && $1 == --configure-web ]]; then
   configure_web "$2" "$3"
   exit
 fi
 
 if (( $# != 1 )); then
-  echo "Usage: $0 release.tar.gz" >&2
+  echo "Usage: $0 release.tar.gz | --check-docker" >&2
   exit 2
 fi
 if (( EUID != 0 )); then

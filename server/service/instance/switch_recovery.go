@@ -7,19 +7,19 @@ import (
 	"slices"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
 type switchEngine interface {
-	ContainerInspect(context.Context, string) (types.ContainerJSON, error)
-	ContainerStop(context.Context, string, container.StopOptions) error
-	ContainerRemove(context.Context, string, container.RemoveOptions) error
+	Inspect(context.Context, string) (container.InspectResponse, error)
+	Stop(context.Context, string, client.ContainerStopOptions) error
+	Remove(context.Context, string, client.ContainerRemoveOptions) error
 }
 
 func switchRow(db *gorm.DB, j model.SwitchHandoff) *gorm.DB {
@@ -57,17 +57,23 @@ func commitSwitch(ctx context.Context, j model.SwitchHandoff, next *model.Instan
 	if !j.StartRequested || j.CandidateID == "" || j.CandidateID != value(next.ContainerId) || j.InstanceID != next.ID || j.NodeID != value(next.NodeId) || j.UserID != value(next.UserId) || j.WorkDirectoryID != value(next.WorkDirectoryID) {
 		return errSwitchChanged
 	}
-	plan,err:=queueShutdown(ctx,*next)
- if err!=nil{return err}
- return global.GVA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	plan, err := queueShutdown(ctx, *next)
+	if err != nil {
+		return err
+	}
+	return global.GVA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := clearSwitch(tx, j); err != nil {
 			return err
 		}
 		if err := publishSwitchTx(tx, j.SourceID, next); err != nil {
 			return err
 		}
-		if plan!=nil {if err:=saveShutdown(tx,*plan);err!=nil{return err}}
- if len(next.GPUDeviceIDs) > 0 {
+		if plan != nil {
+			if err := saveShutdown(tx, *plan); err != nil {
+				return err
+			}
+		}
+		if len(next.GPUDeviceIDs) > 0 {
 			return SyncGPUAllocation(tx, *next, time.Now(), "running")
 		}
 		return nil
@@ -111,8 +117,8 @@ func recoverPendingSwitch(ctx context.Context, j model.SwitchHandoff) error {
 	return recoverSwitch(ctx, cli, j)
 }
 
-func switchStopped(c types.ContainerJSON, id string) bool {
-	return c.ContainerJSONBase != nil && c.ID == id && c.State != nil && !c.State.Running && !c.State.Restarting && computeReleased(c.State.Status) && c.HostConfig != nil && c.HostConfig.RestartPolicy.IsNone()
+func switchStopped(c container.InspectResponse, id string) bool {
+	return c.ID == id && c.State != nil && !c.State.Running && !c.State.Restarting && computeReleased(string(c.State.Status)) && c.HostConfig != nil && c.HostConfig.RestartPolicy.IsNone()
 }
 
 func recoverSwitch(ctx context.Context, cli switchEngine, j model.SwitchHandoff) error {
@@ -126,11 +132,11 @@ func recoverSwitch(ctx context.Context, cli switchEngine, j model.SwitchHandoff)
 	if key == "" {
 		key = j.CandidateName
 	}
-	c, err := cli.ContainerInspect(ctx, key)
+	c, err := cli.Inspect(ctx, key)
 	if errdefs.IsNotFound(err) && !j.StartRequested {
 		return clearSwitch(db, j)
 	}
-	if err != nil || c.ContainerJSONBase == nil || c.ID == "" || c.ID == j.SourceID || j.CandidateID != "" && j.CandidateID != c.ID || c.Name != "/"+j.CandidateName || c.Config == nil || c.Config.Labels["medai.switch.previous"] != j.SourceID || c.State == nil {
+	if err != nil || c.ID == "" || c.ID == j.SourceID || j.CandidateID != "" && j.CandidateID != c.ID || c.Name != "/"+j.CandidateName || c.Config == nil || c.Config.Labels["medai.switch.previous"] != j.SourceID || c.State == nil {
 		return errSwitchRecovery
 	}
 	if db.Model(&model.Instance{}).Where("container_id = ?", c.ID).Count(&count).Error != nil || count != 0 {
@@ -140,21 +146,21 @@ func recoverSwitch(ctx context.Context, cli switchEngine, j model.SwitchHandoff)
 	// still complete on the daemon, so leave its journal blocking activation.
 	if j.StartRequested || c.State.Status != "created" || !switchStopped(c, c.ID) || c.State.StartedAt != "" && c.State.StartedAt != "0001-01-01T00:00:00Z" {
 		if !switchStopped(c, c.ID) {
-			if cli.ContainerStop(ctx, c.ID, container.StopOptions{}) != nil {
+			if cli.Stop(ctx, c.ID, client.ContainerStopOptions{}) != nil {
 				return errSwitchRecovery
 			}
-			after, e := cli.ContainerInspect(ctx, c.ID)
+			after, e := cli.Inspect(ctx, c.ID)
 			if e != nil || !switchStopped(after, c.ID) {
 				return errSwitchRecovery
 			}
 		}
 		return errSwitchRecovery
 	}
-	source, e := cli.ContainerInspect(ctx, j.SourceID)
-	if e != nil || source.ContainerJSONBase == nil || source.ID != j.SourceID || source.State == nil {
+	source, e := cli.Inspect(ctx, j.SourceID)
+	if e != nil || source.ID != j.SourceID || source.State == nil {
 		return errSwitchRecovery
 	}
-	if err = cli.ContainerRemove(ctx, c.ID, container.RemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+	if err = cli.Remove(ctx, c.ID, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
 		return errSwitchRecovery
 	}
 	return clearSwitch(db, j)

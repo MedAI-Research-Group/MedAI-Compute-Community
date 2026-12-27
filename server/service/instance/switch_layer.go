@@ -11,8 +11,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 var errSwitchLayer = errors.New("系统盘包含无法安全迁移的删除、特殊文件或权限变更，已保留原环境")
@@ -128,15 +129,16 @@ func streamSwitchLayer(src io.Reader, dst io.Writer, changes []container.Filesys
 	return tw.Close()
 }
 
-func transferSwitchLayer(ctx context.Context, cli *client.Client, old, next string, uid int, gpuSource bool) error {
-	changes, err := cli.ContainerDiff(ctx, old)
+func transferSwitchLayer(ctx context.Context, cli *engine.Client, old, next string, uid int, gpuSource bool) error {
+	diff, err := cli.ContainerDiff(ctx, old, client.ContainerDiffOptions{})
+	changes := diff.Changes
 	if err != nil {
 		return errSwitchLayer
 	}
 	if len(changes) == 0 {
 		return nil
 	}
-	src, err := cli.ContainerExport(ctx, old)
+	src, err := cli.ContainerExport(ctx, old, client.ContainerExportOptions{})
 	if err != nil {
 		return errSwitchLayer
 	}
@@ -149,7 +151,7 @@ func transferSwitchLayer(ctx context.Context, cli *client.Client, old, next stri
 		writer.CloseWithError(e)
 		done <- e
 	}()
-	err = cli.CopyToContainer(ctx, next, "/", reader, container.CopyToContainerOptions{CopyUIDGID: true})
+	_, err = cli.CopyToContainer(ctx, next, client.CopyToContainerOptions{DestinationPath: "/", Content: reader, CopyUIDGID: true})
 	reader.Close()
 	src.Close()
 	if e := <-done; e != nil {
@@ -161,7 +163,7 @@ func transferSwitchLayer(ctx context.Context, cli *client.Client, old, next stri
 	if len(expected) == 0 {
 		return nil
 	}
-	verify, err := cli.ContainerExport(ctx, next)
+	verify, err := cli.ContainerExport(ctx, next, client.ContainerExportOptions{})
 	if err != nil {
 		return errSwitchLayer
 	}

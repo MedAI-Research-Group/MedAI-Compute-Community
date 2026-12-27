@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
+	"github.com/moby/moby/client"
 )
 
 var gitEvidence = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64}) ([01?])$`)
@@ -42,7 +42,7 @@ with sp.Popen(git+["status","--porcelain","--ignore-submodules=all","--", ".", "
 print(sha.decode("ascii"), dirty)
 `
 
-func probeProjectGit(ctx context.Context, cli *client.Client, id, user, project string) (string, *bool) {
+func probeProjectGit(ctx context.Context, cli *engine.Client, id, user, project string) (string, *bool) {
 	if project == "" {
 		project = "/data"
 	}
@@ -51,14 +51,14 @@ func probeProjectGit(ctx context.Context, cli *client.Client, id, user, project 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	exec, err := cli.ContainerExecCreate(ctx, id, container.ExecOptions{
-		User: user, WorkingDir: "/data", AttachStdout: true, Tty: true,
+	exec, err := cli.ExecCreate(ctx, id, client.ExecCreateOptions{
+		User: user, WorkingDir: "/data", AttachStdout: true, TTY: true,
 		Cmd: []string{"python3", "-I", "-S", "-c", gitProbe, project},
 	})
 	if err != nil || exec.ID == "" {
 		return "", nil
 	}
-	stream, err := cli.ContainerExecAttach(ctx, exec.ID, container.ExecStartOptions{Tty: true})
+	stream, err := cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{TTY: true})
 	if err != nil {
 		return "", nil
 	}

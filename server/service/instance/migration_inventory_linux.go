@@ -261,12 +261,12 @@ func (r *MigrationItem) inspectLegacy(ctx context.Context) string {
 		return "unknown_container"
 	}
 	defer cli.Close()
-	c, err := cli.ContainerInspect(ctx, r.Container)
-	if err != nil || c.ContainerJSONBase == nil || c.ID != r.Container || c.State == nil || c.Config == nil || c.HostConfig == nil || c.Name != "/"+r.ContainerName {
+	c, err := cli.Inspect(ctx, r.Container)
+	if err != nil || c.ID != r.Container || c.State == nil || c.Config == nil || c.HostConfig == nil || c.Name != "/"+r.ContainerName {
 		return "unknown_container"
 	}
 	recorded := r.State
-	r.State = c.State.Status
+	r.State = string(c.State.Status)
 	r.User = c.Config.User
 	if c.State.Running || r.State == "running" || recorded == "running" {
 		return "running"

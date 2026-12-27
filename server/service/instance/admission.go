@@ -71,8 +71,8 @@ func (s *InstanceService) changeContainerState(ctx context.Context, id, action s
 		defer cli.Close()
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		c, err := cli.ContainerInspect(check, value(inst.ContainerId))
-		if err != nil || c.ContainerJSONBase == nil || c.ID == "" || c.ID != value(inst.ContainerId) || c.HostConfig == nil || len(c.Mounts) != 0 || len(c.HostConfig.Binds) != 0 || len(c.HostConfig.Mounts) != 0 || len(c.HostConfig.VolumesFrom) != 0 {
+		c, err := cli.Inspect(check, value(inst.ContainerId))
+		if err != nil || c.ID == "" || c.ID != value(inst.ContainerId) || c.HostConfig == nil || len(c.Mounts) != 0 || len(c.HostConfig.Binds) != 0 || len(c.HostConfig.Mounts) != 0 || len(c.HostConfig.VolumesFrom) != 0 {
 			return errMemberMounts
 		}
 		return apply()

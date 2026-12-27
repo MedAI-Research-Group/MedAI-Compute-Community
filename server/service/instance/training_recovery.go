@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/docker/docker/api/types"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/audit"
+	"github.com/moby/moby/api/types/container"
 	"gorm.io/gorm"
 )
 
-func trainingDevicesMatch(r *model.TrainingRun, inst *model.Instance, info types.ContainerJSON) bool {
+func trainingDevicesMatch(r *model.TrainingRun, inst *model.Instance, info container.InspectResponse) bool {
 	// Older runs have no snapshot. Still check the current assignment against
 	// the original container generation and the requested card count.
 	ids := inst.GPUDeviceIDs

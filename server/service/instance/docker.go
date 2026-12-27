@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,18 +20,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	instanceModel "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/networkpolicy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
 	"go.uber.org/zap"
-
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/errdefs"
-	"github.com/docker/docker/pkg/stdcopy"
 )
 
 // DockerService Docker服务
@@ -93,7 +94,7 @@ func engineEndpoint() string {
 }
 
 // CreateDockerClient 创建Docker客户端
-func (d *DockerService) CreateDockerClient(node *computenode.ComputeNode) (*client.Client, error) {
+func (d *DockerService) CreateDockerClient(node *computenode.ComputeNode) (*engine.Client, error) {
 	if node.DockerAddress == nil || *node.DockerAddress == "" {
 		return nil, fmt.Errorf("节点Docker连接地址为空")
 	}
@@ -131,17 +132,15 @@ func (d *DockerService) CreateDockerClient(node *computenode.ComputeNode) (*clie
 			Timeout: 30 * time.Second,
 		}
 
-		return client.NewClientWithOpts(
+		return engine.New(
 			client.WithHost(dockerHost),
 			client.WithHTTPClient(httpClient),
-			client.WithAPIVersionNegotiation(),
 		)
 	}
 
 	// 不使用TLS
-	return client.NewClientWithOpts(
+	return engine.New(
 		client.WithHost(dockerHost),
-		client.WithAPIVersionNegotiation(),
 	)
 }
 
@@ -211,7 +210,7 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 	}
 	defer cli.Close()
 
-	image, _, err := cli.ImageInspectWithRaw(ctx, config.Image)
+	image, err := cli.ImageInspect(ctx, config.Image)
 	if err != nil {
 		return "", fmt.Errorf("本地镜像不可用 %s: %w", config.Image, err)
 	}
@@ -309,7 +308,11 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 
 	if dns != "" {
 		hostConfig.NetworkMode = networkpolicy.Network
-		hostConfig.DNS = []string{dns}
+		addr, err := netip.ParseAddr(dns)
+		if err != nil {
+			return "", fmt.Errorf("隔离网络 DNS 地址无效")
+		}
+		hostConfig.DNS = []netip.Addr{addr}
 		hostConfig.CapDrop = []string{"ALL"}
 		hostConfig.SecurityOpt = []string{"no-new-privileges=true"}
 		hostConfig.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyDisabled}
@@ -363,7 +366,7 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 		}
 		hostConfig.SecurityOpt = append(hostConfig.SecurityOpt, storageProfile)
 	}
-	resp, err := cli.ContainerCreate(ctx, containerConfig, hostConfig, nil, nil, config.Name)
+	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: containerConfig, HostConfig: hostConfig, Name: config.Name})
 	if err != nil {
 		if config.SystemDiskGB > 0 {
 			return "", diskUnavailable(fmt.Errorf("设置系统盘配额并创建容器失败: %w", err))
@@ -382,7 +385,7 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 		err = verifyLayer(ctx, cli, resp.ID, config.SystemDiskGB)
 	}
 	if err == nil && config.restore != nil {
-		if cli.CopyToContainer(ctx, resp.ID, "/", config.restore.layer, container.CopyToContainerOptions{CopyUIDGID: true}) != nil {
+		if _, err := cli.CopyToContainer(ctx, resp.ID, client.CopyToContainerOptions{DestinationPath: "/", Content: config.restore.layer, CopyUIDGID: true}); err != nil {
 			err = errors.New("恢复环境失败，请检查系统盘额度和快照")
 		}
 	}
@@ -390,7 +393,7 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 		_, err = CheckNetworkIsolation(ctx, cli, resp.ID)
 	}
 	if err == nil {
-		err = cli.ContainerStart(ctx, resp.ID, container.StartOptions{})
+		_, err = cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{})
 	}
 	if err == nil {
 		// Docker can report a successful start of docker-init even when the
@@ -400,8 +403,8 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 		case <-ctx.Done():
 			err = ctx.Err()
 		case <-time.After(250 * time.Millisecond):
-			info, inspectErr := cli.ContainerInspect(ctx, resp.ID)
-			if inspectErr != nil || info.ContainerJSONBase == nil || info.ID != resp.ID ||
+			info, inspectErr := cli.Inspect(ctx, resp.ID)
+			if inspectErr != nil || info.ID != resp.ID ||
 				info.State == nil || !info.State.Running || info.State.Status != "running" {
 				err = errors.New("未确认容器持续运行，请核对镜像启动命令和节点状态")
 			}
@@ -410,7 +413,7 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 	if err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		cleanupErr := cli.ContainerRemove(cleanupCtx, resp.ID, container.RemoveOptions{RemoveVolumes: true})
+		cleanupErr := cli.Remove(cleanupCtx, resp.ID, client.ContainerRemoveOptions{RemoveVolumes: true})
 		if cleanupErr != nil && !errdefs.IsNotFound(cleanupErr) {
 			return resp.ID, errors.Join(fmt.Errorf("启动容器失败: %w", err), cleanupErr)
 		}
@@ -430,7 +433,7 @@ func (d *DockerService) DeleteContainer(ctx context.Context, node *computenode.C
 
 	// Only the instance's own /data volume belongs to its lifecycle.
 	var dataVolume string
-	inspect, err := cli.ContainerInspect(ctx, containerID)
+	inspect, err := cli.Inspect(ctx, containerID)
 	if err == nil {
 		for _, m := range inspect.Mounts {
 			if m.Type == mount.TypeVolume && m.Destination == "/data" && m.Name == containerName+"-data" {
@@ -448,10 +451,10 @@ func (d *DockerService) DeleteContainer(ctx context.Context, node *computenode.C
 
 	// 先停止容器
 	timeout := 10
-	_ = cli.ContainerStop(ctx, containerID, container.StopOptions{Timeout: &timeout})
+	_ = cli.Stop(ctx, containerID, client.ContainerStopOptions{Timeout: &timeout})
 
 	// 删除容器
-	err = cli.ContainerRemove(ctx, containerID, container.RemoveOptions{
+	err = cli.Remove(ctx, containerID, client.ContainerRemoveOptions{
 		Force:         true,
 		RemoveVolumes: true, // 同时删除匿名卷
 	})
@@ -459,7 +462,7 @@ func (d *DockerService) DeleteContainer(ctx context.Context, node *computenode.C
 		return fmt.Errorf("删除容器失败: %w", err)
 	}
 	if dataVolume != "" {
-		if err := cli.VolumeRemove(ctx, dataVolume, false); err != nil && !errdefs.IsNotFound(err) {
+		if _, err := cli.VolumeRemove(ctx, dataVolume, client.VolumeRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
 			global.GVA_LOG.Warn("删除数据卷失败", zap.String("volume", dataVolume), zap.Error(err))
 		}
 	}
@@ -476,7 +479,7 @@ func (d *DockerService) StopContainer(ctx context.Context, node *computenode.Com
 	defer cli.Close()
 
 	timeout := 30
-	err = cli.ContainerStop(ctx, containerID, container.StopOptions{Timeout: &timeout})
+	err = cli.Stop(ctx, containerID, client.ContainerStopOptions{Timeout: &timeout})
 	if err == nil {
 		rememberContainerStats(node, containerID, time.Now(), nil)
 	}
@@ -496,7 +499,7 @@ func (d *DockerService) StartContainer(ctx context.Context, node *computenode.Co
 			return err
 		}
 	}
-	err = cli.ContainerStart(ctx, containerID, container.StartOptions{})
+	_, err = cli.ContainerStart(ctx, containerID, client.ContainerStartOptions{})
 	if err == nil {
 		rememberContainerStats(node, containerID, time.Now(), nil)
 	}
@@ -517,7 +520,7 @@ func (d *DockerService) RestartContainer(ctx context.Context, node *computenode.
 			return err
 		}
 	}
-	err = cli.ContainerRestart(ctx, containerID, container.StopOptions{Timeout: &timeout})
+	_, err = cli.ContainerRestart(ctx, containerID, client.ContainerRestartOptions{Timeout: &timeout})
 	if err == nil {
 		rememberContainerStats(node, containerID, time.Now(), nil)
 	}
@@ -539,18 +542,18 @@ func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode
 	}
 	defer cli.Close()
 
-	inspect, err := cli.ContainerInspect(ctx, containerID)
+	inspect, err := cli.Inspect(ctx, containerID)
 	if err != nil {
 		return "", nil, fmt.Errorf("获取容器信息失败: %v", err)
 	}
 
-	if inspect.ContainerJSONBase == nil || inspect.State == nil || inspect.HostConfig == nil {
+	if inspect.State == nil || inspect.HostConfig == nil {
 		return "", nil, fmt.Errorf("容器状态不完整")
 	}
 	// Older workspaces used unless-stopped. Disable restart before releasing
 	// capacity so Docker cannot reclaim it behind the scheduler's back.
 	if policy := inspect.HostConfig.RestartPolicy.Name; policy != "" && policy != container.RestartPolicyDisabled {
-		if _, err := cli.ContainerUpdate(ctx, containerID, container.UpdateConfig{RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled}}); err != nil {
+		if _, err := cli.ContainerUpdate(ctx, containerID, client.ContainerUpdateOptions{RestartPolicy: &container.RestartPolicy{Name: container.RestartPolicyDisabled}}); err != nil {
 			return "", nil, err
 		}
 	}
@@ -566,10 +569,10 @@ func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode
 	if inspect.State.Restarting {
 		return "restarting", devices, nil
 	}
-	if inspect.State.Running && computeReleased(inspect.State.Status) {
+	if inspect.State.Running && computeReleased(string(inspect.State.Status)) {
 		return "", nil, fmt.Errorf("容器状态不一致")
 	}
-	return inspect.State.Status, devices, nil
+	return string(inspect.State.Status), devices, nil
 }
 
 // BuildContainerConfig 根据实例信息构建容器配置
@@ -641,12 +644,12 @@ func (d *DockerService) GetContainerLogs(ctx context.Context, node *computenode.
 	}
 	defer cli.Close()
 
-	details, err := cli.ContainerInspect(ctx, containerID)
+	details, err := cli.Inspect(ctx, containerID)
 	if err != nil {
 		return "", fmt.Errorf("读取容器日志配置失败: %w", err)
 	}
 
-	options := container.LogsOptions{
+	options := client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Tail:       tail,
@@ -729,8 +732,8 @@ func cpuSetCount(set string) int {
 
 // getAssignedCPUs 计算容器分配（可用）的 CPU 核数
 // 优先顺序：cpuset -> NanoCPUs -> CPUQuota/CPUPeriod -> CPUCount -> 0(未知)
-func (d *DockerService) getAssignedCPUs(ctx context.Context, cli *client.Client, containerID string) float64 {
-	inspect, err := cli.ContainerInspect(ctx, containerID)
+func (d *DockerService) getAssignedCPUs(ctx context.Context, cli *engine.Client, containerID string) float64 {
+	inspect, err := cli.Inspect(ctx, containerID)
 	if err != nil || inspect.HostConfig == nil {
 		return 0
 	}
@@ -770,7 +773,7 @@ func (d *DockerService) TestDockerConnection(ctx context.Context, node *computen
 	defer cli.Close()
 
 	// 尝试ping Docker服务
-	_, err = cli.Ping(ctx)
+	_, err = cli.Ping(ctx, client.PingOptions{})
 	if err != nil {
 		return false, fmt.Sprintf("Docker连接失败: %v", err)
 	}
@@ -819,7 +822,7 @@ func rememberContainerStats(node *computenode.ComputeNode, containerID string, a
 
 // getGPUMemoryInfo 获取GPU显存信息
 // 返回值: (显存大小GB, 显存使用率%)
-func (d *DockerService) getGPUMemoryInfo(ctx context.Context, cli *client.Client, containerID string, stats *ContainerStats) (float64, float64) {
+func (d *DockerService) getGPUMemoryInfo(ctx context.Context, cli *engine.Client, containerID string, stats *ContainerStats) (float64, float64) {
 	start := time.Now()
 
 	// 优先尝试无单位输出
@@ -850,7 +853,7 @@ func (d *DockerService) getGPUMemoryInfo(ctx context.Context, cli *client.Client
 	}
 
 	// Fallback：如果容器设置了 CUDA_DEVICE_MEMORY_LIMIT 环境变量，至少返回总显存大小
-	inspect, err := cli.ContainerInspect(ctx, containerID)
+	inspect, err := cli.Inspect(ctx, containerID)
 	if err == nil {
 		limitGB := int64(0)
 		for _, e := range inspect.Config.Env {
@@ -874,13 +877,13 @@ func (d *DockerService) getGPUMemoryInfo(ctx context.Context, cli *client.Client
 }
 
 // tryParseNvidiaSmi 在容器内执行 nvidia-smi 并解析（兼容多GPU、多行与带单位）
-func (d *DockerService) tryParseNvidiaSmi(ctx context.Context, cli *client.Client, containerID string, stats *ContainerStats, cmd []string) (float64, float64, bool) {
-	execConfig := container.ExecOptions{Cmd: cmd, AttachStdout: true, AttachStderr: true}
-	execResp, err := cli.ContainerExecCreate(ctx, containerID, execConfig)
+func (d *DockerService) tryParseNvidiaSmi(ctx context.Context, cli *engine.Client, containerID string, stats *ContainerStats, cmd []string) (float64, float64, bool) {
+	execConfig := client.ExecCreateOptions{Cmd: cmd, AttachStdout: true, AttachStderr: true}
+	execResp, err := cli.ExecCreate(ctx, containerID, execConfig)
 	if err != nil {
 		return 0, 0, false
 	}
-	a, err := cli.ContainerExecAttach(ctx, execResp.ID, container.ExecStartOptions{})
+	a, err := cli.ExecAttach(ctx, execResp.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return 0, 0, false
 	}
@@ -922,8 +925,8 @@ func (d *DockerService) tryParseNvidiaSmi(ctx context.Context, cli *client.Clien
 }
 
 // tryHostNvidiaSmiWithVisibleDevices 尝试在宿主机执行 nvidia-smi 作为兜底方案（仅当服务与Docker宿主同机时可用）
-func (d *DockerService) tryHostNvidiaSmiWithVisibleDevices(ctx context.Context, cli *client.Client, containerID string) (float64, float64, bool) {
-	inspect, err := cli.ContainerInspect(ctx, containerID)
+func (d *DockerService) tryHostNvidiaSmiWithVisibleDevices(ctx context.Context, cli *engine.Client, containerID string) (float64, float64, bool) {
+	inspect, err := cli.Inspect(ctx, containerID)
 	if err != nil {
 		return 0, 0, false
 	}
@@ -1218,7 +1221,7 @@ func (d *DockerService) GetContainerStats(ctx context.Context, node *computenode
 
 	statsCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	stream, err := cli.ContainerStats(statsCtx, containerID, true)
+	stream, err := cli.ContainerStats(statsCtx, containerID, client.ContainerStatsOptions{Stream: true})
 	if err != nil {
 		return nil, fmt.Errorf("获取容器统计信息失败: %v", err)
 	}

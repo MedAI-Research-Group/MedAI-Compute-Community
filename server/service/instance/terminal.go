@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -19,6 +17,8 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"go.uber.org/zap"
 )
 
@@ -35,7 +35,7 @@ type TerminalMessage struct {
 }
 
 // PersonalRuntimeUser matches the registered workspace and its actual owner to the Docker user and bind mount.
-func PersonalRuntimeUser(ctx context.Context, inst *model.Instance, details types.ContainerJSON) (string, error) {
+func PersonalRuntimeUser(ctx context.Context, inst *model.Instance, details container.InspectResponse) (string, error) {
 	var dir model.WorkDirectory
 	owner := uint(value(inst.UserId))
 	if value(inst.WorkDirectoryID) == 0 || global.GVA_DB.WithContext(ctx).First(&dir, *inst.WorkDirectoryID).Error != nil ||
@@ -106,8 +106,8 @@ func (s *InstanceService) HandleTerminal(c *gin.Context, inst *model.Instance, s
 			return
 		}
 	}
-	details, err := cli.ContainerInspect(ctx, *inst.ContainerId)
-	if err != nil || details.ContainerJSONBase == nil || details.ID != *inst.ContainerId || details.State == nil || !details.State.Running || details.State.Status != "running" {
+	details, err := cli.Inspect(ctx, *inst.ContainerId)
+	if err != nil || details.ID != *inst.ContainerId || details.State == nil || !details.State.Running || details.State.Status != "running" {
 		response.FailWithMessage("请先启动实例", c)
 		return
 	}
@@ -139,15 +139,15 @@ func (s *InstanceService) HandleTerminal(c *gin.Context, inst *model.Instance, s
 	if shell == "sh" {
 		shellCommand = "/bin/sh"
 	}
-	exec, err := cli.ContainerExecCreate(ctx, *inst.ContainerId, container.ExecOptions{
-		User: user, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true,
+	exec, err := cli.ExecCreate(ctx, *inst.ContainerId, client.ExecCreateOptions{
+		User: user, AttachStdin: true, AttachStdout: true, AttachStderr: true, TTY: true,
 		Cmd: []string{shellCommand}, Env: []string{"TERM=xterm-256color"},
 	})
 	if err != nil {
 		errorMessage("无法启动终端，请确认容器正在运行")
 		return
 	}
-	attached, err := cli.ContainerExecAttach(ctx, exec.ID, container.ExecStartOptions{Tty: true})
+	attached, err := cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{TTY: true})
 	if err != nil {
 		errorMessage("无法连接容器终端")
 		return
@@ -238,7 +238,7 @@ func (s *InstanceService) HandleTerminal(c *gin.Context, inst *model.Instance, s
 			}
 		case "resize":
 			if msg.Cols > 0 && msg.Cols <= 1000 && msg.Rows > 0 && msg.Rows <= 1000 {
-				_ = cli.ContainerExecResize(ctx, exec.ID, container.ResizeOptions{
+				_, _ = cli.ExecResize(ctx, exec.ID, client.ExecResizeOptions{
 					Height: uint(msg.Rows), Width: uint(msg.Cols),
 				})
 			}

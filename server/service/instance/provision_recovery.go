@@ -7,12 +7,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
@@ -73,7 +72,8 @@ func recoverProvision(ctx context.Context, inst *model.Instance) error {
 	defer cli.Close()
 	// The label survives Docker rename. Never treat a failed name lookup,
 	// short ID, or name reused by an unrelated container as proof of absence.
-	matches, err := cli.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "instance="+name))})
+	listed, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", "instance="+name)})
+	matches := listed.Items
 	if err != nil || len(matches) > 1 {
 		return errProvisionUnknown
 	}
@@ -81,16 +81,16 @@ func recoverProvision(ctx context.Context, inst *model.Instance) error {
 	if lookup == "" {
 		lookup = name
 	}
-	details, err := cli.ContainerInspect(ctx, lookup)
+	details, err := cli.Inspect(ctx, lookup)
 	if errdefs.IsNotFound(err) && len(matches) == 0 {
 		if id != "" {
-			if _, e := cli.ContainerInspect(ctx, name); !errdefs.IsNotFound(e) {
+			if _, e := cli.Inspect(ctx, name); !errdefs.IsNotFound(e) {
 				return errProvisionUnknown
 			}
 		}
 		return releaseProvision(db, inst, path, identity.UnixID)
 	}
-	if err != nil || details.ContainerJSONBase == nil || details.State == nil || details.Config == nil || len(matches) != 1 ||
+	if err != nil || details.State == nil || details.Config == nil || len(matches) != 1 ||
 		len(details.ID) != 64 || matches[0].ID != details.ID || (id != "" && id != details.ID) || details.Name != "/"+name ||
 		details.Config.Labels["managed-by"] != "medai-tianqi" || details.Config.Labels["instance"] != name ||
 		details.Config.User != fmt.Sprintf("%d:%d", identity.UnixID, identity.UnixID) {
@@ -124,7 +124,7 @@ func recoverProvision(ctx context.Context, inst *model.Instance) error {
 		return errProvisionUnknown
 	}
 	// Non-forced removal fails closed if Docker started the task after inspect.
-	if err := cli.ContainerRemove(ctx, details.ID, container.RemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+	if err := cli.Remove(ctx, details.ID, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
 		return errProvisionUnknown
 	}
 	return releaseProvision(db, inst, path, identity.UnixID)

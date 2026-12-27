@@ -19,11 +19,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 type Snapshot struct {
@@ -309,8 +310,8 @@ func readEnvironment(ctx context.Context, inst model.Instance, layer *tar.Writer
 		return "", err
 	}
 	defer cli.Close()
-	details, err := cli.ContainerInspect(ctx, id)
-	if err != nil || details.ContainerJSONBase == nil || !probeImageID.MatchString(details.Image) {
+	details, err := cli.Inspect(ctx, id)
+	if err != nil || !probeImageID.MatchString(details.Image) {
 		return "", errSnapshot
 	}
 	if _, err = PersonalRuntimeUser(ctx, &inst, details); err != nil {
@@ -318,11 +319,11 @@ func readEnvironment(ctx context.Context, inst model.Instance, layer *tar.Writer
 	}
 	changed := map[string]bool{}
 	if layer != nil {
-		diff, err := cli.ContainerDiff(ctx, id)
+		diff, err := cli.ContainerDiff(ctx, id, client.ContainerDiffOptions{})
 		if err != nil {
 			return "", err
 		}
-		for _, d := range diff {
+		for _, d := range diff.Changes {
 			name := strings.TrimPrefix(d.Path, "/")
 			if name == "data" || name == "datasets" || strings.HasPrefix(name, "data/") || strings.HasPrefix(name, "datasets/") || credentialPath(name) {
 				continue
@@ -334,7 +335,7 @@ func readEnvironment(ctx context.Context, inst model.Instance, layer *tar.Writer
 			changed[name] = true
 		}
 	}
-	stream, err := cli.ContainerExport(ctx, id)
+	stream, err := cli.ContainerExport(ctx, id, client.ContainerExportOptions{})
 	if err != nil {
 		return "", err
 	}

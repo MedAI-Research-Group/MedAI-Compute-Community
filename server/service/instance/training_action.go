@@ -9,13 +9,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/audit"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
@@ -26,18 +27,18 @@ func trainingMember(ctx context.Context, db *gorm.DB, r *model.TrainingRun) bool
 
 // Only a verified, otherwise empty container may be interrupted. In
 // particular, unlike idle classification, even resident editors veto this.
-func trainingQuiet(ctx context.Context, cli *client.Client, info types.ContainerJSON) bool {
+func trainingQuiet(ctx context.Context, cli *engine.Client, info container.InspectResponse) bool {
 	cmd := path.Base(info.Path)
 	if !(cmd == "sleep" && slices.Equal(info.Args, []string{"infinity"}) || cmd == "tail" && slices.Equal(info.Args, []string{"-f", "/dev/null"})) {
 		return false
 	}
-	top, err := cli.ContainerTop(ctx, info.ID, []string{"-eo", "pid,ppid,comm"})
+	top, err := cli.ContainerTop(ctx, info.ID, client.ContainerTopOptions{Arguments: []string{"-eo", "pid,ppid,comm"}})
 	return err == nil && info.HostConfig != nil && onlyKeepalive(top.Processes, strconv.Itoa(info.State.Pid), cmd, value(info.HostConfig.Init))
 }
 
 // Caller holds provisionMu. Commit the claim before handing off to Docker.
 // A crash beyond this point requires inspection, never an automatic replay.
-func completeTraining(ctx context.Context, db *gorm.DB, inst *model.Instance, node *computenode.ComputeNode, cli *client.Client, info types.ContainerJSON, r *model.TrainingRun) error {
+func completeTraining(ctx context.Context, db *gorm.DB, inst *model.Instance, node *computenode.ComputeNode, cli *engine.Client, info container.InspectResponse, r *model.TrainingRun) error {
 	skip := func(reason string) error { return finishTraining(db, r, "success", "已跳过："+reason) }
 	if r.Action != "stop" && r.Action != "cpu" || r.StartedAt == nil {
 		return skip("未确认动作或开始时间")
@@ -90,7 +91,7 @@ func completeTraining(ctx context.Context, db *gorm.DB, inst *model.Instance, no
 	if !trainingQuiet(check, cli, info) {
 		return skip("存在其他进程或进程状态不明")
 	}
-	latest, err := cli.ContainerInspect(check, r.Container)
+	latest, err := cli.Inspect(check, r.Container)
 	if err != nil || !runningTrainingContainer(latest, r.Container) || latest.State.StartedAt != r.Boot || !trainingDevicesMatch(r, inst, latest) {
 		return skip("运行批次或设备分配已变化")
 	}
@@ -147,11 +148,11 @@ type trainingSwitchKey struct{}
 
 // Candidate creation can be slow. A new editor, shell, boot or permission
 // change during that interval vetoes stopping the source.
-func checkTrainingSwitch(ctx context.Context, db *gorm.DB, cli *client.Client, inst *model.Instance, r *model.TrainingRun) error {
+func checkTrainingSwitch(ctx context.Context, db *gorm.DB, cli *engine.Client, inst *model.Instance, r *model.TrainingRun) error {
 	if r.InstanceID != inst.ID || value(inst.ContainerId) != r.Container || !trainingMember(ctx, db, r) {
 		return errSwitchChanged
 	}
-	info, err := cli.ContainerInspect(ctx, r.Container)
+	info, err := cli.Inspect(ctx, r.Container)
 	if err != nil || !runningTrainingContainer(info, r.Container) || info.State.StartedAt != r.Boot || !trainingDevicesMatch(r, inst, info) || !trainingQuiet(ctx, cli, info) {
 		return errSwitchBusy
 	}

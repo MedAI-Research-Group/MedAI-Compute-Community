@@ -2,15 +2,15 @@ package instance
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-
 	"strings"
 	"testing"
 
-	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
+	"github.com/moby/moby/api/pkg/stdcopy"
 )
 
 func TestContainerLogStreams(t *testing.T) {
@@ -27,7 +27,12 @@ func TestContainerLogStreams(t *testing.T) {
 					if tty {
 						fmt.Fprint(w, line)
 					} else {
-						_, _ = stdcopy.NewStdWriter(w, stdcopy.Stdout).Write([]byte(line))
+						// Docker multiplexes non-TTY output with an 8-byte frame header.
+						var header [8]byte
+						header[0] = byte(stdcopy.Stdout)
+						binary.BigEndian.PutUint32(header[4:], uint32(len(line)))
+						_, _ = w.Write(header[:])
+						_, _ = w.Write([]byte(line))
 					}
 				default:
 					http.NotFound(w, r)

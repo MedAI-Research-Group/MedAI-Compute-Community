@@ -11,6 +11,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -157,8 +158,9 @@ func SystemDiskReport(ctx context.Context) (diskReport, error) {
 		var used *int64
 		verified := false
 		if node != nil && cli != nil && value(inst.ContainerId) != "" && inspect.Err() == nil {
-			details, _, e := cli.ContainerInspectWithRaw(inspect, *inst.ContainerId, true)
-			if e == nil && details.ContainerJSONBase != nil {
+			result, e := cli.ContainerInspect(inspect, *inst.ContainerId, client.ContainerInspectOptions{Size: true})
+			details := result.Container
+			if e == nil {
 				if details.SizeRw != nil && *details.SizeRw >= 0 {
 					used = details.SizeRw
 				}

@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/training"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
@@ -76,8 +76,8 @@ func TrainingHistory(ctx context.Context, owner, id uint, run string) (any, erro
 	return log.Text, nil
 }
 
-func runningTrainingContainer(info types.ContainerJSON, id string) bool {
-	return id != "" && info.ContainerJSONBase != nil && info.ID == id && info.State != nil && info.State.Running && info.State.Status == "running" && !info.State.Paused && !info.State.Restarting && info.State.StartedAt != "" && info.State.Pid > 0
+func runningTrainingContainer(info container.InspectResponse, id string) bool {
+	return id != "" && info.ID == id && info.State != nil && info.State.Running && info.State.Status == "running" && !info.State.Paused && !info.State.Restarting && info.State.StartedAt != "" && info.State.Pid > 0
 }
 
 func ChangeTraining(ctx context.Context, owner uint, c TrainingChange) error {
@@ -111,7 +111,7 @@ func ChangeTraining(ctx context.Context, owner uint, c TrainingChange) error {
 		}
 		defer cli.Close()
 		id := value(inst.ContainerId)
-		info, err := cli.ContainerInspect(ctx, id)
+		info, err := cli.Inspect(ctx, id)
 		if err != nil || !runningTrainingContainer(info, id) {
 			return errTraining
 		}
@@ -294,13 +294,13 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 		return unknown()
 	}
 	defer cli.Close()
-	var info types.ContainerJSON
+	var info container.InspectResponse
 	inspect := func() (bool, error) {
-		current, err := cli.ContainerInspect(check, r.Container)
-		if err != nil || current.ContainerJSONBase == nil || current.ID != r.Container || current.State == nil {
+		current, err := cli.Inspect(check, r.Container)
+		if err != nil || current.ID != r.Container || current.State == nil {
 			return false, unknown()
 		}
-		if computeReleased(current.State.Status) || current.State.StartedAt != "" && current.State.StartedAt != r.Boot {
+		if computeReleased(string(current.State.Status)) || current.State.StartedAt != "" && current.State.StartedAt != r.Boot {
 			return false, finishTraining(db, r, "interrupted", "运行批次已结束，未执行动作")
 		}
 		if !runningTrainingContainer(current, r.Container) || value(inst.ContainerStatus) != "running" {
@@ -321,8 +321,8 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 		}
 		return launchTraining(check, db, cli, &inst, info, r)
 	}
-	exec, err := cli.ContainerExecInspect(check, r.ExecID)
-	if err != nil || exec.ContainerID != r.Container || exec.ExecID != r.ExecID {
+	exec, err := cli.ExecInspect(check, r.ExecID, client.ExecInspectOptions{})
+	if err != nil || exec.ContainerID != r.Container || exec.ID != r.ExecID {
 		return trainingObservation(db, r, "unknown", "receipt", "进程回执无法核实")
 	}
 	status := training.Outcome(exec.ExitCode, r.CancelRequested)
@@ -366,7 +366,7 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 	return completeTraining(ctx, db, &inst, node, cli, info, r)
 }
 
-func launchTraining(ctx context.Context, db *gorm.DB, cli *client.Client, inst *model.Instance, info types.ContainerJSON, r *model.TrainingRun) error {
+func launchTraining(ctx context.Context, db *gorm.DB, cli *engine.Client, inst *model.Instance, info container.InspectResponse, r *model.TrainingRun) error {
 	var dir model.WorkDirectory
 	if db.First(&dir, r.DirectoryID).Error != nil || dir.IdleSince != nil || dir.NodeID != r.NodeID {
 		return finishTraining(db, r, "interrupted", "工作目录无法核实")
@@ -413,9 +413,9 @@ func launchTraining(ctx context.Context, db *gorm.DB, cli *client.Client, inst *
 	return startTrainingExec(ctx, db, cli, r, user, prefix)
 }
 
-func startTrainingExec(ctx context.Context, db *gorm.DB, cli *client.Client, r *model.TrainingRun, user, prefix string, args ...string) error {
+func startTrainingExec(ctx context.Context, db *gorm.DB, cli *engine.Client, r *model.TrainingRun, user, prefix string, args ...string) error {
 	cmd := append([]string{"python3", "-I", "-S", "-c", training.Supervisor, prefix}, args...)
-	exec, err := cli.ContainerExecCreate(ctx, r.Container, container.ExecOptions{User: user, WorkingDir: "/data", Cmd: cmd})
+	exec, err := cli.ExecCreate(ctx, r.Container, client.ExecCreateOptions{User: user, WorkingDir: "/data", Cmd: cmd})
 	if err != nil || exec.ID == "" {
 		return finishTraining(db, r, "failed", "无法创建训练进程")
 	}
@@ -440,7 +440,7 @@ func startTrainingExec(ctx context.Context, db *gorm.DB, cli *client.Client, r *
 	if claim.RowsAffected != 1 {
 		return errTraining
 	}
-	if err = cli.ContainerExecStart(ctx, exec.ID, container.ExecStartOptions{Detach: true}); err != nil {
+	if _, err = cli.ExecStart(ctx, exec.ID, client.ExecStartOptions{Detach: true}); err != nil {
 		return nil
 	}
 	r.StartedAt, r.Status, r.Action, r.Result = &now, "running", action, ""

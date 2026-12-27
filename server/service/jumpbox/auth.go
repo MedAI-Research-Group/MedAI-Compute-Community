@@ -8,9 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/client"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
@@ -18,6 +17,7 @@ import (
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 )
@@ -237,27 +237,27 @@ func authorizedInstance(ctx context.Context, p *ssh.Permissions) (instance.Insta
 	return inst, nil
 }
 
-func inspectRunning(ctx context.Context, inst instance.Instance) (*client.Client, types.ContainerJSON, error) {
+func inspectRunning(ctx context.Context, inst instance.Instance) (*engine.Client, container.InspectResponse, error) {
 	if inst.NodeId == nil || *inst.NodeId <= 0 || inst.ContainerId == nil || *inst.ContainerId == "" {
-		return nil, types.ContainerJSON{}, ssh.ErrNoAuth
+		return nil, container.InspectResponse{}, ssh.ErrNoAuth
 	}
 	var node computenode.ComputeNode
 	if global.GVA_DB.WithContext(ctx).First(&node, *inst.NodeId).Error != nil {
-		return nil, types.ContainerJSON{}, ssh.ErrNoAuth
+		return nil, container.InspectResponse{}, ssh.ErrNoAuth
 	}
 	cli, err := new(instances.DockerService).CreateDockerClient(&node)
 	if err != nil {
-		return nil, types.ContainerJSON{}, err
+		return nil, container.InspectResponse{}, err
 	}
-	info, err := cli.ContainerInspect(ctx, *inst.ContainerId)
-	if err != nil || info.ContainerJSONBase == nil || info.ID != *inst.ContainerId || info.State == nil || info.State.Status != "running" || !info.State.Running || info.State.Paused || info.State.Restarting || info.State.Dead {
+	info, err := cli.Inspect(ctx, *inst.ContainerId)
+	if err != nil || info.ID != *inst.ContainerId || info.State == nil || info.State.Status != "running" || !info.State.Running || info.State.Paused || info.State.Restarting || info.State.Dead {
 		cli.Close()
-		return nil, types.ContainerJSON{}, ssh.ErrNoAuth
+		return nil, container.InspectResponse{}, ssh.ErrNoAuth
 	}
 	return cli, info, nil
 }
 
-func runningClient(ctx context.Context, inst instance.Instance, p *ssh.Permissions) (*client.Client, error) {
+func runningClient(ctx context.Context, inst instance.Instance, p *ssh.Permissions) (*engine.Client, error) {
 	cli, info, err := inspectRunning(ctx, inst)
 	if err != nil {
 		return nil, err
@@ -325,7 +325,7 @@ func recordSSHTarget(p *ssh.Permissions, action, result, reason, target string) 
 }
 
 // AuthorizeExecution gates shell and remote commands. Caller closes the Docker client.
-func AuthorizeExecution(ctx context.Context, p *ssh.Permissions) (*client.Client, instance.Instance, string, error) {
+func AuthorizeExecution(ctx context.Context, p *ssh.Permissions) (*engine.Client, instance.Instance, string, error) {
 	if p == nil || p.Extensions["binding"] == "" {
 		return nil, instance.Instance{}, "", ssh.ErrNoAuth
 	}
@@ -343,8 +343,8 @@ func AuthorizeExecution(ctx context.Context, p *ssh.Permissions) (*client.Client
 	}
 	var user string
 	if err == nil && member {
-		details, inspectErr := cli.ContainerInspect(ctx, *inst.ContainerId)
-		if inspectErr != nil || details.ContainerJSONBase == nil || details.State == nil ||
+		details, inspectErr := cli.Inspect(ctx, *inst.ContainerId)
+		if inspectErr != nil || details.ID == "" || details.State == nil ||
 			details.ID != *inst.ContainerId || details.State.StartedAt != p.Extensions["startedAt"] || !details.State.Running {
 			err = ssh.ErrNoAuth
 		} else {

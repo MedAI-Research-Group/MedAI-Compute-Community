@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/docker/docker/api/types"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
@@ -24,6 +23,7 @@ import (
 	productService "github.com/flipped-aurora/gin-vue-admin/server/service/product"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
 )
 
 func (f fileFixture) testCustomInstanceScheduling(t *testing.T) {
@@ -441,7 +441,7 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 			if !slices.Equal(limits, []string{strconv.FormatInt(cores*1e9, 10), strconv.FormatInt(memory<<30, 10)}) {
 				t.Fatalf("unexpected Docker CPU/memory limits: %v", limits)
 			}
-			var mounts []types.MountPoint
+			var mounts []container.MountPoint
 			if err := json.Unmarshal([]byte(dockerOutput(t, "inspect", "--format", "{{json .Mounts}}", created.ContainerName)), &mounts); err != nil {
 				t.Fatal(err)
 			}

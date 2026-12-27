@@ -8,16 +8,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	registry "github.com/flipped-aurora/gin-vue-admin/server/service/imageregistry"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -41,8 +41,8 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if trainingRun != nil && (run == "" || run != trainingRun.Boot || oldID != trainingRun.Container) {
 		return errSwitchChanged
 	}
-	old, err := cli.ContainerInspect(ctx, oldID)
-	if err != nil || old.ContainerJSONBase == nil || old.ID != oldID || old.State == nil || old.Config == nil || old.HostConfig == nil || !probeImageID.MatchString(old.Image) || old.State.Running != (run != "") || run != "" && old.State.StartedAt != run {
+	old, err := cli.Inspect(ctx, oldID)
+	if err != nil || old.ID != oldID || old.State == nil || old.Config == nil || old.HostConfig == nil || !probeImageID.MatchString(old.Image) || old.State.Running != (run != "") || run != "" && old.State.StartedAt != run {
 		return errSwitchChanged
 	}
 	if spec.GpuCount > 0 {
@@ -82,7 +82,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 			err = rollbackSwitch(cli, handoff, inst, node, stopped, err)
 		}
 	}()
-	result, err := cli.ContainerCreate(ctx, &cfg, &host, nil, nil, handoff.CandidateName)
+	result, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &cfg, HostConfig: &host, Name: handoff.CandidateName})
 	if err != nil || result.ID == "" {
 		return errors.New("无法创建新环境，请核对镜像、磁盘和引擎状态")
 	}
@@ -106,7 +106,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if _, err = CheckNetworkIsolation(ctx, cli, candidate); err != nil {
 		return err
 	}
-	inspect, err := cli.ContainerInspect(ctx, candidate)
+	inspect, err := cli.Inspect(ctx, candidate)
 	if err != nil || !sameSwitchConfig(old, inspect, candidate, spec) || inspect.State == nil || inspect.State.Running || inspect.State.Status != "created" {
 		return errSwitchHealth
 	}
@@ -164,7 +164,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if !slices.Equal(ids, fresh) {
 		return errSwitchChanged
 	}
-	source, inspectErr := cli.ContainerInspect(ctx, oldID)
+	source, inspectErr := cli.Inspect(ctx, oldID)
 	if inspectErr != nil || !switchStopped(source, oldID) {
 		return errSwitchChanged
 	}
@@ -179,7 +179,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if err = advanceSwitch(ctx, &handoff, candidate, true); err != nil {
 		return err
 	}
-	if err = cli.ContainerStart(ctx, candidate, container.StartOptions{}); err != nil {
+	if _, err = cli.ContainerStart(ctx, candidate, client.ContainerStartOptions{}); err != nil {
 		return errSwitchHealth
 	}
 	if err = waitSwitchHealthy(ctx, cli, old, candidate, spec); err != nil {
@@ -196,7 +196,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	committed = true
 	cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if e := cli.ContainerRemove(cleanup, oldID, container.RemoveOptions{}); e != nil && !errdefs.IsNotFound(e) {
+	if e := cli.Remove(cleanup, oldID, client.ContainerRemoveOptions{}); e != nil && !errdefs.IsNotFound(e) {
 		global.GVA_LOG.Warn("换配完成，旧容器待清理", zap.Uint("instance", inst.ID), zap.String("container", oldID))
 	}
 	return nil
@@ -223,12 +223,12 @@ func verifiedSwitchDevices(requests []container.DeviceRequest, ids []string) boo
 	return len(requests) == 1 && requests[0].Driver == "nvidia" && requests[0].Count == 0 && slices.Equal(requests[0].DeviceIDs, ids)
 }
 
-func sameSwitchConfig(old, c types.ContainerJSON, id string, spec instanceSpec) bool {
-	if c.ContainerJSONBase == nil || c.ID != id || c.Image != old.Image || c.Config == nil || c.Config.User != old.Config.User || c.HostConfig == nil || c.HostConfig.Memory != spec.MemoryGb<<30 || c.HostConfig.NanoCPUs != spec.CpuCores*1e9 || !slices.Equal(c.HostConfig.GroupAdd, old.HostConfig.GroupAdd) || len(c.Mounts) != len(old.Mounts) {
+func sameSwitchConfig(old, c container.InspectResponse, id string, spec instanceSpec) bool {
+	if c.ID != id || c.Image != old.Image || c.Config == nil || c.Config.User != old.Config.User || c.HostConfig == nil || c.HostConfig.Memory != spec.MemoryGb<<30 || c.HostConfig.NanoCPUs != spec.CpuCores*1e9 || !slices.Equal(c.HostConfig.GroupAdd, old.HostConfig.GroupAdd) || len(c.Mounts) != len(old.Mounts) {
 		return false
 	}
 	for _, m := range old.Mounts {
-		if !slices.ContainsFunc(c.Mounts, func(n types.MountPoint) bool {
+		if !slices.ContainsFunc(c.Mounts, func(n container.MountPoint) bool {
 			return n.Type == "bind" && n.Source == m.Source && n.Destination == m.Destination && n.RW == m.RW
 		}) {
 			return false
@@ -237,7 +237,7 @@ func sameSwitchConfig(old, c types.ContainerJSON, id string, spec instanceSpec) 
 	return true
 }
 
-func waitSwitchHealthy(ctx context.Context, cli *client.Client, old types.ContainerJSON, id string, spec instanceSpec) error {
+func waitSwitchHealthy(ctx context.Context, cli *engine.Client, old container.InspectResponse, id string, spec instanceSpec) error {
 	check, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	for {
@@ -246,7 +246,7 @@ func waitSwitchHealthy(ctx context.Context, cli *client.Client, old types.Contai
 			return errSwitchHealth
 		case <-time.After(300 * time.Millisecond):
 		}
-		c, err := cli.ContainerInspect(check, id)
+		c, err := cli.Inspect(check, id)
 		if err != nil || !sameSwitchConfig(old, c, id, spec) || c.State == nil || !c.State.Running || c.State.Status != "running" || c.State.Paused || c.State.Restarting {
 			return errSwitchHealth
 		}

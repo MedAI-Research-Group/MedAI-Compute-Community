@@ -6,6 +6,7 @@ import (
 	"io/fs"
 
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
@@ -24,11 +25,11 @@ func requestTrainingCancel(ctx context.Context, db *gorm.DB, inst *model.Instanc
 		return errTraining
 	}
 	defer cli.Close()
-	exec, err := cli.ContainerExecInspect(ctx, r.ExecID)
-	if err != nil || !exec.Running || exec.ExecID != r.ExecID || exec.ContainerID != r.Container {
+	exec, err := cli.ExecInspect(ctx, r.ExecID, client.ExecInspectOptions{})
+	if err != nil || !exec.Running || exec.ID != r.ExecID || exec.ContainerID != r.Container {
 		return errTraining
 	}
-	info, err := cli.ContainerInspect(ctx, r.Container)
+	info, err := cli.Inspect(ctx, r.Container)
 	if err != nil || !runningTrainingContainer(info, r.Container) || info.State.StartedAt != r.Boot || !trainingDevicesMatch(r, inst, info) {
 		return errTraining
 	}

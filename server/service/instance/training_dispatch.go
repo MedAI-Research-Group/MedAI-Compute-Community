@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
@@ -177,7 +177,7 @@ func (d *trainingDispatch) launch(ctx context.Context, db *gorm.DB, q *model.GPU
 		return err
 	}
 	attempted := false
-	err := checkSubmission(ctx, r, &TrainingPreview{}, func(cli *client.Client, user string) error {
+	err := checkSubmission(ctx, r, &TrainingPreview{}, func(cli *engine.Client, user string) error {
 		if !currentTrainingGrant(ctx, db, r) {
 			return errTraining
 		}

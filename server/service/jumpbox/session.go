@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/moby/moby/client"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 )
@@ -124,12 +124,12 @@ func handleInteractiveSession(channel ssh.Channel, permissions *ssh.Permissions,
 
 	// 创建exec实例，设置环境变量以支持vim等工具
 	// 只设置TERM，不强制设置语言环境，避免容器中没有对应locale时出现警告
-	execConfig := container.ExecOptions{
+	execConfig := client.ExecCreateOptions{
 		User:         user,
 		AttachStdin:  true,
 		AttachStdout: true,
 		AttachStderr: true,
-		Tty:          true,
+		TTY:          true,
 		Env: []string{
 			"TERM=xterm-256color", // 只设置终端类型，支持256色和现代终端特性
 		},
@@ -137,7 +137,7 @@ func handleInteractiveSession(channel ssh.Channel, permissions *ssh.Permissions,
 		// the login shell inside the container using a fixed command.
 		Cmd: []string{"/bin/sh", "-c", "if [ -x /bin/bash ]; then exec /bin/bash -l; else exec /bin/sh -l; fi"},
 	}
-	execResp, err := cli.ContainerExecCreate(check, *inst.ContainerId, execConfig)
+	execResp, err := cli.ExecCreate(check, *inst.ContainerId, execConfig)
 	if err != nil {
 		recordSSH(permissions, "ssh.shell", "failure", "execution_unavailable")
 		channel.Write([]byte("无法创建实例终端\r\n"))
@@ -145,8 +145,8 @@ func handleInteractiveSession(channel ssh.Channel, permissions *ssh.Permissions,
 	}
 
 	// 附加到exec
-	attachResp, err := cli.ContainerExecAttach(ctx, execResp.ID, container.ExecStartOptions{
-		Tty: true,
+	attachResp, err := cli.ExecAttach(ctx, execResp.ID, client.ExecAttachOptions{
+		TTY: true,
 	})
 	if err != nil {
 		recordSSH(permissions, "ssh.shell", "failure", "execution_unavailable")
@@ -162,7 +162,7 @@ func handleInteractiveSession(channel ssh.Channel, permissions *ssh.Permissions,
 		// Release the attach socket even if the shell is waiting for input.
 		defer attachResp.Close()
 		for size := range windowSizeChan {
-			err := cli.ContainerExecResize(ctx, execResp.ID, container.ResizeOptions{
+			_, err := cli.ExecResize(ctx, execResp.ID, client.ExecResizeOptions{
 				Height: size.height,
 				Width:  size.width,
 			})

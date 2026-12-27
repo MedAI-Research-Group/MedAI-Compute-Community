@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/docker/docker/client"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/toolproxy"
@@ -66,7 +66,7 @@ func tensorBoardDirectory(project, run, dir string) bool {
 	return project != "" && (dir == project || strings.HasPrefix(dir, project+"/"))
 }
 
-func toolTarget(ctx context.Context, owner, id uint, kind, dir, run string, stop bool) (toolproxy.Target, *client.Client, error) {
+func toolTarget(ctx context.Context, owner, id uint, kind, dir, run string, stop bool) (toolproxy.Target, *engine.Client, error) {
 	var target toolproxy.Target
 	var inst model.Instance
 	var workspace model.WorkDirectory
@@ -113,7 +113,7 @@ func toolTarget(ctx context.Context, owner, id uint, kind, dir, run string, stop
 		return target, nil, errTool
 	}
 	cid := value(inst.ContainerId)
-	info, err := cli.ContainerInspect(ctx, cid)
+	info, err := cli.Inspect(ctx, cid)
 	if err != nil || !runningTrainingContainer(info, cid) {
 		cli.Close()
 		return target, nil, errTool
