@@ -206,7 +206,7 @@ function choose(entry) {
   selection.value = null
 }
 async function submit() {
-  if (saving.value || !ready.value) return
+  if (saving.value || !ready.value || space.value < peak.value) return
   saving.value = true
   error.value = ''
   try {

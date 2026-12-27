@@ -890,6 +890,7 @@
           <el-icon><RefreshRight /></el-icon>手动刷新
         </el-button>
       </div>
+      <small v-if="logsUpdatedAt">上次更新 {{ logsUpdatedAt }}</small>
       <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" />
       <div class="logs-content" ref="logsContainer">
         <pre v-if="logsContent">{{ logsContent }}</pre>
@@ -1895,6 +1896,7 @@ const currentLogsInstance = ref(null)
 const logsContainer = ref(null)
 const logsAutoRefresh = ref(true) // 默认开启自动刷新
 const logsError = ref('')
+const logsUpdatedAt = ref('')
 let logsRefreshTimer
 let logsGeneration = 0
 
@@ -1905,7 +1907,7 @@ const stopLogsAutoRefresh = () => {
 }
 
 const openLogsDialog = (row) => {
-  logsContent.value = logsError.value = ''
+  logsContent.value = logsError.value = logsUpdatedAt.value = ''
   currentLogsInstance.value = row
   logsDialogVisible.value = logsAutoRefresh.value = true
   refreshLogs()
@@ -1921,6 +1923,7 @@ const refreshLogs = async () => {
     if (generation !== logsGeneration) return
     if (res.code !== 0) throw new Error(res.msg || '日志读取失败')
     logsError.value = ''
+    logsUpdatedAt.value = new Date().toLocaleTimeString()
     logsContent.value = res.data || ''
     await nextTick()
     if (generation === logsGeneration && logsContainer.value) {

@@ -414,6 +414,35 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 			})
 			return created
 		}
+		t.Run("retain data written before an early exit", func(t *testing.T) {
+			base := strings.TrimSpace(dockerOutput(t, "create", imageTag))
+			defer dockerOutput(t, "rm", "-v", base)
+			tag := "medai/early-exit:" + uuid.NewString()
+			dockerOutput(t, "commit", "--change", `ENTRYPOINT ["/bin/sh","-c","echo saved > /data/checkpoint && exit 1"]`, base, tag)
+			defer dockerOutput(t, "image", "rm", tag)
+			early := imageregistry.ImageRegistry{Name: &tag, Address: &tag, IsOnShelf: ptr(true)}
+			if err := f.db.Create(&early).Error; err != nil {
+				t.Fatal(err)
+			}
+			body := presetPayload(nil)
+			body["imageId"] = early.ID
+			msg := expectFileResponse(t, f.json("POST", create, scopedAdmin, body), 7, nil)
+			if !strings.Contains(msg, "启动容器失败") {
+				t.Fatal(msg)
+			}
+			var dir instanceModel.WorkDirectory
+			if err := f.db.Where("owner_id = ? AND name = ?", adminID, body["name"]).First(&dir).Error; err != nil || dir.IdleSince == nil {
+				t.Fatal("missing idle workspace", err)
+			}
+			content, err := os.ReadFile(filepath.Join(dir.Path, "checkpoint"))
+			if err != nil || string(content) != "saved\n" {
+				t.Fatal("lost checkpoint", err)
+			}
+			var live int64
+			if err := f.db.Model(&instanceModel.Instance{}).Where("name = ?", body["name"]).Count(&live).Error; err != nil || live != 0 {
+				t.Fatal("failed instance still reserved", live, err)
+			}
+		})
 		t.Run("joint read-only models and pinned restart", func(t *testing.T) {
 			mixed := presetPayload(qualified)
 			mixed["modelVersionIds"] = []uint{812341, 812342}

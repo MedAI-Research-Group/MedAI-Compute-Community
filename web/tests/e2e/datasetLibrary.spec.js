@@ -192,11 +192,13 @@ test('原地登记的公开数据集仅可浏览，管理员也不能删除或�
 test('管理员只核验申请版本并批准公开', async ({ page }) => {
   await files(page)
   let decision
+  const reviews = [review]
   await page.route('**/api/instance/datasetReview', route => {
     decision = route.request().postDataJSON()
-    return reply(route, {})
+    reviews[0] = { ...review, status: 'publishing' }
+    return reply(route, reviews[0])
   })
-  await openLibrary(page, { reviews: [review] })
+  await openLibrary(page, { reviews })
   await page.getByRole('tab', { name: '公开数据集' }).click()
   await button(page, '核验申请').click()
   await button(page, 'train').click()
@@ -208,7 +210,9 @@ test('管理员只核验申请版本并批准公开', async ({ page }) => {
   await expect(page.getByText('合成标注 11')).toBeVisible()
   await expect(page.getByRole('link', { name: '下载文件' })).toHaveCount(0)
   await button(page, '批准并发布').click()
-  await expect.poll(() => decision).toEqual({ id: 19, action: 'approve', reason: '' })
+  await expect.poll(() => decision).toEqual({ id: 19, action: 'approve', reason: '', background: true })
+  await expect(page.getByText(/后台发布中，可关闭页面/)).toBeVisible()
+  await expect(button(page, '核验申请')).toHaveCount(0)
 })
 
 test('管理员可重试发布，核验权限已收回', async ({ page }) => {

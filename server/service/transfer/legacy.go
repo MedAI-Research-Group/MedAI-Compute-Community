@@ -3,10 +3,11 @@ package transfer
 import (
 	"context"
 	"errors"
-	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"io/fs"
 	"strings"
 	"time"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
 )
 
 var ErrLegacyUpload = errors.New("请前往传输中心核对已批准的本地上传任务、目标路径和文件内容")

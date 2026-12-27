@@ -314,22 +314,27 @@ func cleanupVersions(db *gorm.DB, rows []Version) bool {
 func RunCleanup(ctx context.Context, db *gorm.DB) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
-	db = db.WithContext(ctx)
 	for ctx.Err() == nil {
-		var after uint
-		for ctx.Err() == nil {
-			var rows []Version
-			err := db.Unscoped().Select("id", "directory", "task_key", "cleanup_pool", "cleanup_owner").Where("deleted_at IS NOT NULL AND cleanup_pool IN ? AND id > ?", []string{"public", "private"}, after).Order("id").Limit(32).Find(&rows).Error
-			if err != nil || len(rows) == 0 {
-				break
-			}
-			cleanupVersions(db, rows)
-			after = rows[len(rows)-1].ID
-		}
+		ProcessCleanup(ctx, db)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
+	}
+}
+
+// ProcessCleanup performs one bounded-memory pass, including on startup.
+func ProcessCleanup(ctx context.Context, db *gorm.DB) {
+	db = db.WithContext(ctx)
+	var after uint
+	for ctx.Err() == nil {
+		var rows []Version
+		err := db.Unscoped().Select("id", "directory", "task_key", "cleanup_pool", "cleanup_owner").Where("deleted_at IS NOT NULL AND cleanup_pool IN ? AND id > ?", []string{"public", "private"}, after).Order("id").Limit(32).Find(&rows).Error
+		if err != nil || len(rows) == 0 {
+			break
+		}
+		cleanupVersions(db, rows)
+		after = rows[len(rows)-1].ID
 	}
 }

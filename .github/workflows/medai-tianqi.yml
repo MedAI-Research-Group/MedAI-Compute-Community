@@ -243,6 +243,8 @@ jobs:
         working-directory: server
         run: |
           sudo env MEDAI_TEST_IDLE_IMAGE=medai/ssh-test:ci "$RUNNER_TEMP/provision.test" -test.run '^TestWorkspaceFiles$/^idle_Docker$' -test.v
+      - name: Verify transfer chunks and manifests through Nginx
+        run: bash scripts/test-transfer-proxy.sh
       - name: Check deployment scripts
         run: |
           /usr/bin/python3 scripts/test_delivery.py

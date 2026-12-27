@@ -294,3 +294,31 @@ test.describe('重提和取消', () => {
     expect(actions).toEqual(['pause', 'retry', 'cancel'])
   })
 })
+
+test('慢轮询不覆盖在途请求，存储错误与硬配额停用分别提示', async ({ page }) => {
+  await signIn(page)
+  await page.clock.install()
+  let calls = 0
+  let release
+  const delayed = new Promise(resolve => { release = resolve })
+  await page.route('**/api/instance/transfers**', async route => {
+    const n = ++calls
+    if (n === 2) await delayed
+    return ok(route, {
+      ...overview,
+      space: { private: -1, workspace: -1 },
+      spaceReasons: { private: 'unavailable', workspace: 'disabled' },
+      jobs: [{ id: 7, kind: 'dataset', source: 'local', name: '慢速样本', state: n === 1 ? 'pending' : 'done', size: 7 }]
+    })
+  })
+  await page.goto('/#/layout/transfers')
+  await expect(page.getByText('尚未传输')).toBeVisible()
+  await expect(page.getByText('暂时无法核实存储与配额，请刷新重试')).toBeVisible()
+  await expect(page.getByText('硬配额未生效，请联系管理员')).toBeVisible()
+  await page.clock.fastForward(5100)
+  await expect.poll(() => calls).toBe(2)
+  await page.clock.fastForward(5100)
+  release()
+  await expect(page.getByRole('article').getByText('已完成')).toBeVisible()
+  expect(calls).toBe(2)
+})

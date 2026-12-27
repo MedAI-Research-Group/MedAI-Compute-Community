@@ -106,6 +106,26 @@ func TestModelPublicationIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Removing the public copy must unlock a fresh application, without
+	// deleting or changing the private version or the historical receipt.
+	first, err := lib.List(db, 8, false)
+	if err != nil || len(first) != 1 || len(first[0].Versions) != 1 {
+		t.Fatal(first, err)
+	}
+	if err := lib.Remove(db, 99, true, first[0].ID, 0, noUpload, first[0].Versions[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	privateList, err := lib.List(db, 7, false)
+	if err != nil || len(privateList) != 1 || len(privateList[0].Versions) != 1 || privateList[0].Versions[0].ReviewStatus != "removed" || privateList[0].Versions[0].ReviewActive {
+		t.Fatal(privateList, err)
+	}
+	next, err := lib.Apply(db, 7, in)
+	if err != nil || next.ID == r.ID {
+		t.Fatal(next, err)
+	}
+	if err := lib.Decide(t.Context(), db, 99, next.ID, "approve", "", space); err != nil {
+		t.Fatal(err)
+	}
 	if err = lib.Remove(db, 7, false, 1, id, noUpload); err != nil {
 		t.Fatal(err)
 	}
@@ -145,10 +165,60 @@ func TestModelPublicationIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	history, err := lib.Reviews(db)
-	if err != nil || len(history) != 1 || history[0].Status != "removed" {
+	if err != nil || len(history) != 2 || history[0].Status != "removed" || history[1].Status != "removed" {
 		t.Fatal(history, err)
 	}
 	if _, err := os.Stat(refs[0].Source); !os.IsNotExist(err) {
 		t.Fatal("public files retained", err)
+	}
+}
+
+func TestCleanupResumesAcrossUnavailableCollections(t *testing.T) {
+	db, root := library(t)
+	t.Setenv("EVAL_DATASETS_ROOT", root)
+	private := collection(t, instance.DatasetPrivate, 7)
+	public := collection(t, instance.DatasetPublic, 0)
+	create := func(base, key, pool string, owner uint) {
+		putWeight(t, filepath.Join(base, ".models", key))
+		row := lib.Version{ModelID: 1, Version: key, Directory: key, TaskKey: key, CleanupPool: pool, CleanupOwner: owner}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if pool != "" {
+			if err := db.Delete(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	create(private, "task-11", "private", 7)
+	create(public, "review-12", "public", 0)
+	create(public, "task-13", "", 0)
+	// Simulate downtime between a committed removal and the first cleanup.
+	if err := os.Rename(private, private+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	lib.ProcessCleanup(t.Context(), db)
+	check := func(pending int64) {
+		t.Helper()
+		var n int64
+		if err := db.Unscoped().Model(&lib.Version{}).Where("cleanup_pool <> ''").Count(&n).Error; err != nil || n != pending {
+			t.Fatal(n, err)
+		}
+		if _, err := os.Stat(filepath.Join(public, ".models", "review-12")); !os.IsNotExist(err) {
+			t.Fatal("public deletion blocked by private failure", err)
+		}
+		if _, err := os.Stat(filepath.Join(public, ".models", "task-13", "weight.pt")); err != nil {
+			t.Fatal("live version damaged", err)
+		}
+	}
+	check(1)
+	if err := os.Rename(private+".offline", private); err != nil {
+		t.Fatal(err)
+	}
+	lib.ProcessCleanup(t.Context(), db)
+	lib.ProcessCleanup(t.Context(), db)
+	check(0)
+	if _, err := os.Stat(filepath.Join(private, ".models", "task-11")); !os.IsNotExist(err) {
+		t.Fatal("retry missed private version", err)
 	}
 }

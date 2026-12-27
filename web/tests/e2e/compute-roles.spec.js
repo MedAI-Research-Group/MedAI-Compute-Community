@@ -192,8 +192,11 @@ test('窄屏取消固定操作列，恢复桌面宽度后重新固定', async ({
   const { row } = await openUsers(page)
   const cell = row.locator('td').last()
   await expect(cell).toHaveCSS('position', 'sticky')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await expect(cell).not.toHaveCSS('position', 'sticky')
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(cell).not.toHaveCSS('position', 'sticky')
+    await expect(row).toContainText('student')
+  }
   await page.setViewportSize({ width: 1720, height: 1000 })
   await expect(cell).toHaveCSS('position', 'sticky')
 })

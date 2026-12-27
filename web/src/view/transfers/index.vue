@@ -246,6 +246,7 @@ const timer = setInterval(() => {
 }, 5000)
 onBeforeUnmount(() => {
   clearInterval(timer)
+  generation++
   controller?.abort()
 })
 </script>

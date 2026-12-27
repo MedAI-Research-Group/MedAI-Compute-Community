@@ -9,6 +9,7 @@
         <el-button v-if="manage" type="primary" @click="start('create')">创建数据集</el-button>
       </div>
     </header>
+    <p v-if="user.isReadOnly">当前账号仅可浏览数据集，无法上传、删除或申请公开。</p>
     <el-tabs v-model="visibility">
       <el-tab-pane label="我的数据集" name="private" />
       <el-tab-pane label="公开数据集" name="public" />
