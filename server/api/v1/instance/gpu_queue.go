@@ -47,7 +47,7 @@ func (*InstanceApi) GPUQueue(c *gin.Context) {
 		response.Ok(c)
 		return
 	}
-	data, err := instance.QueueStatus(ctx, uid, admin)
+	data, err := instance.QueueStatus(instance.WithGPUBorrowing(ctx, c.Query("allowBorrow") == "true"), uid, admin)
 	if err != nil {
 		response.FailWithMessage("无法核实队列状态", c)
 		return

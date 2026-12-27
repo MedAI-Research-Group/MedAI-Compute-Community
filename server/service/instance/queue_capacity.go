@@ -5,6 +5,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"gorm.io/gorm"
+	"slices"
 	"time"
 )
 
@@ -55,16 +56,23 @@ func queueTarget(cards int64) amounts {
 }
 
 // Reserve fungible slots. Actual UUIDs are always checked again at handoff.
-func withhold(r *nodeResources, d amounts, reason string) {
+func withhold(r *nodeResources, d amounts, reason string, owner uint, borrow bool) {
 	r.cpu = max(0, r.cpu-d.CPU)
 	r.memory = max(0, r.memory-d.MemoryGiB)
-	for i := range r.cards {
+	if d.GPU == 0 {
+		return
+	}
+	// Select on a copy so an ineligible card stays available to its owner.
+	view := *r
+	view.cards = slices.Clone(r.cards)
+	view.forMember(owner, borrow)
+	for _, c := range view.cards {
 		if d.GPU == 0 {
 			break
 		}
-		if r.cards[i].State == "available" {
-			r.cards[i].State = "reserved"
-			r.cards[i].Reason = reason
+		if c.State == "available" {
+			card := r.card(c.UUID)
+			card.State, card.Reason = "reserved", reason
 			d.GPU--
 		}
 	}
@@ -123,10 +131,10 @@ func reserveQueue(ctx context.Context, nodes map[int64]*nodeResources, exclude u
 			if q.InstanceID == exclude {
 				delta = queueTarget(q.GPUs)
 			}
-			withhold(r, delta, "到号保留")
+			withhold(r, delta, "到号保留", q.OwnerID, q.AllowBorrow)
 		case "queued":
 			if !own.inspect && own.id == 0 && (q.StartsAt == nil || !q.StartsAt.After(now)) {
-				withhold(r, amounts{GPU: q.GPUs}, "候补优先")
+				withhold(r, amounts{GPU: q.GPUs}, "候补优先", q.OwnerID, q.AllowBorrow)
 			}
 		}
 	}
@@ -134,7 +142,7 @@ func reserveQueue(ctx context.Context, nodes map[int64]*nodeResources, exclude u
 		for node, r := range nodes {
 			n := bookingPeak(rows, uint(node), now, until)
 			if n > 0 {
-				withhold(r, queueTarget(n), "预约保留")
+				withhold(r, queueTarget(n), "预约保留", 0, false)
 			}
 		}
 	}

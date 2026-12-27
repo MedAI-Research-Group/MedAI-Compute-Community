@@ -65,7 +65,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		}
 		others = append(others, q)
 	}
-	changed := r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
+	changed := r.AllowBorrow != in.AllowBorrow || r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
 	if changed {
 		r.CreatedAt = now
 		r.Priority = false
@@ -74,6 +74,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	}
 	r.InstanceID = in.InstanceID
 	r.GPUs = in.GPUs
+	r.AllowBorrow = in.AllowBorrow
 	r.ShortJob = in.ShortJob
 	r.StartsAt = in.StartsAt
 	r.EndsAt = in.EndsAt
@@ -126,6 +127,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		return errQueueChanged
 	}
 	capacity := free[int64(node.ID)]
+	capacity.forMember(r.OwnerID, r.AllowBorrow && r.StartsAt == nil)
 	if capacity.gpuUnavailable || int64(len(capacity.cards)) < r.GPUs {
 		return errors.New("GPU 健康或容器引擎尚未通过核验")
 	}

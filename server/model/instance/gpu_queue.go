@@ -24,6 +24,7 @@ type GPURequest struct {
 	Deadline       *time.Time     `json:"deadline"`
 	FinishedAt     *time.Time     `json:"finishedAt"`
 	AutoStart      bool           `json:"autoStart"`
+	AllowBorrow    bool           `json:"allowBorrow"`
 	AllowSwitch    bool           `json:"allowSwitch"`
 	Reason         string         `json:"reason"`
 	Priority       bool           `json:"-"`

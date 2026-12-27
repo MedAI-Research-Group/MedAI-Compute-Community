@@ -16,6 +16,7 @@ import (
 )
 
 type QueueInput struct {
+	AllowBorrow                                bool `json:"allowBorrow,omitempty"`
 	minutes                                    int
 	training                                   bool
 	Action                                     string
@@ -126,7 +127,7 @@ func QueueStatus(ctx context.Context, uid uint, admin bool) (queueReport, error)
 		out.Requests[i].Mine = out.Requests[i].OwnerID == uid
 	}
 	// Capacity is advisory. A failed probe must not hide pending requests.
-	if nodes, probeErr := GPUInventory(ctx); probeErr == nil {
+	if nodes, probeErr := gpuInventoryFor(ctx, uid); probeErr == nil {
 		out.Capacity = memberGPUCapacity(nodes)
 	} else {
 		out.Capacity = &gpuCapacity{Paused: true}

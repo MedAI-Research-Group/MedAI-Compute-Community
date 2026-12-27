@@ -51,6 +51,7 @@ func claimQueue(ctx context.Context, r *model.GPURequest, allowRunning, automati
 	}
 	// A crash after this point is reconciled by inspecting the instance, never
 	// by replaying a potentially destructive switch.
+	ctx = WithGPUBorrowing(ctx, r.AllowBorrow)
 	admission := queueAdmission{id: r.ID}
 	if r.ShortJob {
 		admission.shortUntil = r.EndsAt
@@ -82,6 +83,12 @@ func queueNotice(ctx context.Context, r model.GPURequest, kind, what string) err
 	return Notify(ctx, r.OwnerID, kind, key, fmt.Sprintf("实例 #%d · %s", r.InstanceID, what))
 }
 
+type protectedQueue struct {
+	pool   uint
+	borrow bool
+	until  time.Time
+}
+
 func ProcessQueue(ctx context.Context) error {
 	return ProcessQueueWithClock(ctx, time.Now)
 }
@@ -103,7 +110,7 @@ func ProcessQueueWithClock(ctx context.Context, clock func() time.Time) error {
 		return err
 	}
 	queueOrder(db, rows, p, now)
-	blocked := map[uint]time.Time{}
+	blocked := map[uint][]protectedQueue{}
 	for i := range rows {
 		r := &rows[i]
 		if err := dispatchOne(ctx, db, r, now, p, blocked); err != nil {
@@ -112,7 +119,7 @@ func ProcessQueueWithClock(ctx context.Context, clock func() time.Time) error {
 	}
 	return nil
 }
-func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time.Time, p model.GPUQueuePolicy, blocked map[uint]time.Time) error {
+func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time.Time, p model.GPUQueuePolicy, blocked map[uint][]protectedQueue) error {
 	inst, err := queueOwner(db, r)
 	if err != nil {
 		finishRequest(r, now, "cancelled", "账号授权或实例归属已变化")
@@ -168,9 +175,7 @@ func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time
 		}
 		return queueNotice(ctx, *r, "expiry", r.Reason)
 	}
-	if limit, ok := blocked[r.NodeID]; ok && r.Status == "queued" && !canBackfill(*r, now, limit) {
-		return nil
-	}
+
 	if r.TrainingRunID != 0 && r.Status == "held" {
 		return dispatchTraining(ctx, db, r, inst)
 	}
@@ -201,6 +206,24 @@ func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time
 			return err
 		}
 		cap := free[int64(node.ID)]
+		pool := cap.pool(r.OwnerID)
+		cap.forMember(r.OwnerID, r.AllowBorrow)
+		if r.Status == "queued" {
+			for _, prior := range blocked[r.NodeID] {
+				if canBackfill(*r, now, prior.until) {
+					continue
+				}
+				if prior.pool == pool && (len(cap.owners) == 0 || prior.borrow || !r.AllowBorrow || pool != 0) {
+					return nil
+				}
+				for i := range cap.cards {
+					c := &cap.cards[i]
+					if cap.eligible(c.UUID, prior.pool, prior.borrow) && c.State == "available" && cap.holds[c.UUID].Status != "held" {
+						c.State = "reserved"
+					}
+				}
+			}
+		}
 		if cap.checkCapacity(spec) != nil || cap.gpuUnavailable {
 			if r.Status == "booked" {
 				r.Status = "queued"
@@ -214,9 +237,9 @@ func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time
 				}
 			}
 			if r.Priority || now.Sub(r.CreatedAt) >= time.Duration(p.StarveMinutes)*time.Minute {
-				if _, exists := blocked[r.NodeID]; !exists {
+				{
 					limit := estimateQueueStart(ctx, db, now, *node, cap, spec)
-					blocked[r.NodeID] = limit
+					blocked[r.NodeID] = append(blocked[r.NodeID], protectedQueue{pool, r.AllowBorrow, limit})
 					if !r.Priority && r.GPUs > 1 {
 						reason := "长期等待，优先凑齐所需显卡"
 						if !limit.IsZero() {
