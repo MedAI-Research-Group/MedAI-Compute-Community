@@ -2,11 +2,29 @@ package integration
 
 import (
 	"context"
-	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
-	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
+
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 )
+
+const sharingPath = "/instance/gpuSharing"
+
+func sharingFixtureCards(f contentionFixture) []map[string]any {
+	var cards []map[string]any
+	for i, c := range f.proof.Cards {
+		var owner uint
+		if i >= 4 {
+			owner = f.members[0].owner
+		}
+		cards = append(cards, map[string]any{"uuid": c.UUID, "ownerId": owner})
+	}
+	return cards
+}
 
 func TestGPUSharingDashboardUpdate(t *testing.T) {
 	f := newContentionFixture(t, 1)
@@ -22,15 +40,7 @@ func TestGPUSharingDashboardUpdate(t *testing.T) {
 	if before == nil || len(before.Devices) != 8 {
 		t.Fatal("missing initial eight-card snapshot")
 	}
-	var cards []map[string]any
-	for i, c := range f.proof.Cards {
-		var owner uint
-		if i >= 4 {
-			owner = f.members[0].owner
-		}
-		cards = append(cards, map[string]any{"uuid": c.UUID, "ownerId": owner})
-	}
-	req := map[string]any{"action": "preview", "nodeId": f.node, "cards": cards}
+	req := map[string]any{"action": "preview", "nodeId": f.node, "cards": sharingFixtureCards(f)}
 	var preview struct{ Token string }
 	expectFileResponse(t, f.json("POST", sharingPath, f.admin, req), 0, &preview)
 	req["action"], req["token"] = "confirm", preview.Token
@@ -44,8 +54,6 @@ func TestGPUSharingDashboardUpdate(t *testing.T) {
 	}
 	t.Fatal("dashboard still has the snapshot from before confirmation")
 }
-
-const sharingPath = "/instance/gpuSharing"
 
 func TestGPUSharingHoldUsage(t *testing.T) {
 	f := newContentionFixture(t, 2)
@@ -95,15 +103,7 @@ func TestGPUSharingOwnership(t *testing.T) {
 		t.Fatal(admin)
 	}
 	a, b := f.members[0], f.members[1]
-	var cards []map[string]any
-	for i, c := range f.proof.Cards {
-		var owner uint
-		if i >= 4 {
-			owner = a.owner
-		}
-		cards = append(cards, map[string]any{"uuid": c.UUID, "ownerId": owner})
-	}
-	input := map[string]any{"action": "preview", "nodeId": f.node, "cards": cards}
+	input := map[string]any{"action": "preview", "nodeId": f.node, "cards": sharingFixtureCards(f)}
 	var preview struct {
 		Token     string
 		Conflicts []string
@@ -176,14 +176,7 @@ func TestGPUSharingOwnership(t *testing.T) {
 func TestGPUSharingConflictAndAuthorization(t *testing.T) {
 	f := newContentionFixture(t, 2)
 	f.free(t, 8)
-	var cards []map[string]any
-	for i, c := range f.proof.Cards {
-		var owner uint
-		if i >= 4 {
-			owner = f.members[0].owner
-		}
-		cards = append(cards, map[string]any{"uuid": c.UUID, "ownerId": owner})
-	}
+	cards := sharingFixtureCards(f)
 	input := map[string]any{"action": "preview", "nodeId": f.node, "cards": cards}
 	denied := f.json("POST", sharingPath, f.members[0].token, input)
 	if denied.Code != 403 {
@@ -216,5 +209,37 @@ func TestGPUSharingConflictAndAuthorization(t *testing.T) {
 	expectFileResponse(t, f.call("GET", sharingPath, f.admin, "", nil, nil), 0, &view)
 	if view.Managed {
 		t.Fatal("conflicting change modified ownership")
+	}
+}
+
+func TestGPUSharingReindex(t *testing.T) {
+	f := newContentionFixture(t, 1)
+	f.free(t, 8)
+	in := map[string]any{"action": "preview", "nodeId": f.node, "cards": sharingFixtureCards(f)}
+	var preview struct{ Token string }
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, in), 0, &preview)
+	in["action"], in["token"] = "confirm", preview.Token
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, in), 0, nil)
+	var sample strings.Builder
+	for i, c := range f.proof.Cards {
+		fmt.Fprintf(&sample, "%d, %s, NVIDIA L20, 0, 46068, 0, 30, 0\n", 7-i, c.UUID)
+	}
+	if err := os.WriteFile(os.Getenv("MEDAI_GPU_INVENTORY_FILE"), []byte(sample.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Cards []struct {
+			Index int
+			UUID  string
+		}
+	}
+	expectFileResponse(t, f.call("GET", sharingPath, f.members[0].token, "", nil, nil), 0, &view)
+	if len(view.Cards) != 4 {
+		t.Fatal(view)
+	}
+	for _, c := range view.Cards {
+		if c.Index >= 4 || c.UUID != f.proof.Cards[7-c.Index].UUID {
+			t.Fatal(c)
+		}
 	}
 }

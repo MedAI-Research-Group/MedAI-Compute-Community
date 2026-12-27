@@ -81,6 +81,8 @@ bash scripts/build-medai-tianqi.sh HEAD
 
 ## 隔离环境中的 GPU 监控
 
+管理员可按[贡献卡单向共享说明](docs/gpu-sharing.md)设置显卡归属。该说明也介绍了成员借用、贡献者收回和预留计时规则。
+
 默认由服务直接运行 `nvidia-smi`。启用 `PrivateDevices=yes` 时，可在宿主机单独采集，无需向网页后台或学生容器开放显卡设备。先确认宿主机 `nvidia-smi` 能看到全部显卡，部署支持快照的后端后，在仓库根目录执行以下命令。重启管理服务会断开当前终端连接。
 
 ```bash
