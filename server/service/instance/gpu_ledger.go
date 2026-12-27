@@ -92,6 +92,9 @@ func SyncGPUAllocation(db *gorm.DB, inst model.Instance, at time.Time, state str
 			if err := tx.Create(&a).Error; err != nil {
 				return err
 			}
+			if err := recordSharingAllocation(tx, a); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
