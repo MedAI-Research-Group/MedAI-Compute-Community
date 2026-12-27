@@ -175,6 +175,9 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 		if req.Force != (len(h.Blockers) > 0) {
 			return out, errors.New("请重新检查进程并确认中断风险")
 		}
+		var finish func()
+		ctx, finish = trackSwitch(ctx, actor, req.InstanceID, h.Token)
+		defer finish()
 	} else if ok && h.Actor != actor {
 		return out, errors.New("该实例正在等待确认")
 	} else if ok {

@@ -87,6 +87,7 @@ func MemberContainerAPIs() [][2]string {
 		{"POST", "/instance/notices"},
 		{"GET", "/instance/gpuUsage"},
 		{"POST", "/instance/switchSpec"},
+		{"GET", "/instance/switchProgress"},
 		{http.MethodGet, "/instance/idle"},
 		{http.MethodPost, "/instance/idle"},
 		{"PUT", "/instance/files/content"},

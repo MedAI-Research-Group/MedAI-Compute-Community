@@ -21,7 +21,7 @@ var errSwitchLayer = errors.New("系统盘包含无法安全迁移的删除、�
 // Filter the exported filesystem against Docker's writable-layer diff. No
 // archive is extracted on the host, and bind mounts are never replayed.
 func copySwitchLayer(src io.Reader, dst io.Writer, changes []container.FilesystemChange, uid int) error {
-	return streamSwitchLayer(src, dst, changes, uid, make(map[string]layerEntry), false)
+	return streamSwitchLayer(context.Background(), src, dst, changes, uid, make(map[string]layerEntry), false)
 }
 
 var (
@@ -107,16 +107,17 @@ func switchLayerChanges(changes []container.FilesystemChange) (map[string]contai
 }
 
 // Compare content and permissions independent of archive order and timestamps.
-func streamSwitchLayer(src io.Reader, dst io.Writer, changes []container.FilesystemChange, uid int, manifest map[string]layerEntry, gpuSource bool) error {
+func streamSwitchLayer(ctx context.Context, src io.Reader, dst io.Writer, changes []container.FilesystemChange, uid int, manifest map[string]layerEntry, gpuSource bool) error {
 	pending, err := switchLayerChanges(changes)
 	if err != nil {
 		return err
 	}
-	return filterSwitchLayer(src, dst, pending, uid, manifest, gpuSource)
+	return filterSwitchLayer(ctx, src, dst, pending, uid, manifest, gpuSource)
 }
 
-func filterSwitchLayer(src io.Reader, dst io.Writer, pending map[string]container.ChangeType, uid int, manifest map[string]layerEntry, gpuSource bool) error {
-	tr, tw := tar.NewReader(src), tar.NewWriter(dst)
+func filterSwitchLayer(ctx context.Context, src io.Reader, dst io.Writer, pending map[string]container.ChangeType, uid int, manifest map[string]layerEntry, gpuSource bool) error {
+	progress, _ := ctx.Value(switchTrackerKey{}).(*switchTracker)
+	tr, tw := tar.NewReader(progress.scan(src, len(pending))), tar.NewWriter(dst)
 	for len(pending) > 0 {
 		h, err := tr.Next()
 		if err != nil {
@@ -129,9 +130,11 @@ func filterSwitchLayer(src io.Reader, dst io.Writer, pending map[string]containe
 		}
 		delete(pending, name)
 		if gpuSource && (gpuRuntimeArtifact(name, h, kind) || gpuRuntimeConfig(name, h, kind, tr)) {
+			progress.processed()
 			continue
 		}
 		if h.Uid == 0 && (h.Typeflag == tar.TypeDir || name == "usr/sbin/docker-init" && h.Typeflag == tar.TypeReg) {
+			progress.processed()
 			continue
 		}
 		if h.Uid != uid || h.Gid != uid || h.Mode&07000 != 0 || len(h.Xattrs) > 0 {
@@ -158,6 +161,7 @@ func filterSwitchLayer(src io.Reader, dst io.Writer, pending map[string]containe
 		if manifest == nil {
 			// Preflight validates the same metadata without hashing or copying
 			// the live filesystem. Next skips the rest of this entry.
+			progress.processed()
 			continue
 		}
 		if err := tw.WriteHeader(entry); err != nil {
@@ -168,6 +172,7 @@ func filterSwitchLayer(src io.Reader, dst io.Writer, pending map[string]containe
 			return err
 		}
 		manifest[name] = layerEntry{entry.Typeflag, entry.Mode, entry.Linkname, string(digest.Sum(nil))}
+		progress.processed()
 	}
 	return tw.Close()
 }
@@ -175,6 +180,7 @@ func filterSwitchLayer(src io.Reader, dst io.Writer, pending map[string]containe
 // Docker export excludes bind mounts. Always inspect the writable layer
 // again after stopping: it can change while the application is still live.
 func preflightSwitchLayer(ctx context.Context, cli *engine.Client, id string, uid int, gpuSource bool) error {
+	switchStage(ctx, "preflight")
 	diff, err := cli.ContainerDiff(ctx, id, client.ContainerDiffOptions{})
 	if err != nil {
 		return errors.New("无法读取系统盘变更，原实例未停机，请稍后重试")
@@ -191,7 +197,7 @@ func preflightSwitchLayer(ctx context.Context, cli *engine.Client, id string, ui
 		return errors.New("无法预检系统盘，原实例未停机，请稍后重试")
 	}
 	defer src.Close()
-	err = filterSwitchLayer(src, io.Discard, pending, uid, nil, gpuSource)
+	err = filterSwitchLayer(ctx, src, io.Discard, pending, uid, nil, gpuSource)
 	if ctx.Err() != nil {
 		return errors.New("系统盘预检超时或已取消，原实例未停机，请重新检查资源")
 	}
@@ -202,6 +208,7 @@ func preflightSwitchLayer(ctx context.Context, cli *engine.Client, id string, ui
 }
 
 func transferSwitchLayer(ctx context.Context, cli *engine.Client, old, next string, uid int, gpuSource bool) error {
+	switchStage(ctx, "copying")
 	diff, err := cli.ContainerDiff(ctx, old, client.ContainerDiffOptions{})
 	changes := diff.Changes
 	if err != nil {
@@ -219,7 +226,7 @@ func transferSwitchLayer(ctx context.Context, cli *engine.Client, old, next stri
 	expected := make(map[string]layerEntry)
 	done := make(chan error, 1)
 	go func() {
-		e := streamSwitchLayer(src, writer, changes, uid, expected, gpuSource)
+		e := streamSwitchLayer(ctx, src, writer, changes, uid, expected, gpuSource)
 		writer.CloseWithError(e)
 		done <- e
 	}()
@@ -235,6 +242,7 @@ func transferSwitchLayer(ctx context.Context, cli *engine.Client, old, next stri
 	if len(expected) == 0 {
 		return nil
 	}
+	switchStage(ctx, "verifying")
 	verify, err := cli.ContainerExport(ctx, next, client.ContainerExportOptions{})
 	if err != nil {
 		return errSwitchLayer
@@ -246,7 +254,7 @@ func transferSwitchLayer(ctx context.Context, cli *engine.Client, old, next stri
 	for name := range expected {
 		replayed = append(replayed, container.FilesystemChange{Path: "/" + name, Kind: container.ChangeAdd})
 	}
-	if err := streamSwitchLayer(verify, io.Discard, replayed, uid, actual, false); err != nil || !maps.Equal(expected, actual) {
+	if err := streamSwitchLayer(ctx, verify, io.Discard, replayed, uid, actual, false); err != nil || !maps.Equal(expected, actual) {
 		return errors.New("系统盘文件或权限校验失败，已保留原环境")
 	}
 	return nil

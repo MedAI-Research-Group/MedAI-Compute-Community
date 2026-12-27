@@ -79,6 +79,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 			return err
 		}
 	}
+	switchStage(ctx, "preparing")
 	cfg.Image = old.Image
 	if cfg.Labels == nil {
 		cfg.Labels = map[string]string{}
@@ -104,6 +105,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	stopped, committed := false, false
 	defer func() {
 		if !committed {
+			switchStage(ctx, "rollback")
 			err = rollbackSwitch(cli, handoff, inst, node, stopped, err)
 		}
 	}()
@@ -173,6 +175,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 				return err
 			}
 		}
+		switchStage(ctx, "stopping")
 		if err = applyContainerState(ctx, inst, node, "stop"); err != nil {
 			// A timeout can arrive after the daemon has already stopped the source.
 			check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -212,6 +215,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 		}
 	}
 	// A start timeout can still mean the process wrote data. Persist intent first.
+	switchStage(ctx, "starting")
 	if err = advanceSwitch(ctx, &handoff, candidate, true); err != nil {
 		return err
 	}
@@ -226,6 +230,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 		return errSwitchHealth
 	}
 	next.ContainerStatus = ptr("running")
+	switchStage(ctx, "committing")
 	if err = commitSwitch(ctx, handoff, &next); err != nil {
 		return err
 	}

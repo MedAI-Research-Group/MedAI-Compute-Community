@@ -95,7 +95,7 @@ func TestSwitchLayerSkipsOnlyGPUGeneratedEntries(t *testing.T) {
 		t.Fatal("accepted root cache without a verified GPU source")
 	}
 	manifest := make(map[string]layerEntry)
-	if err := streamSwitchLayer(&src, &dst, changes, uid, manifest, true); err != nil {
+	if err := streamSwitchLayer(t.Context(), &src, &dst, changes, uid, manifest, true); err != nil {
 		t.Fatal(err)
 	}
 	tr := tar.NewReader(&dst)
@@ -108,6 +108,56 @@ func TestSwitchLayerSkipsOnlyGPUGeneratedEntries(t *testing.T) {
 	}
 	if _, err := tr.Next(); err != io.EOF {
 		t.Fatal("copied a host driver or cache", err)
+	}
+}
+
+func TestSwitchProgressWhileStreaming(t *testing.T) {
+	const uid = 1000001
+	ctx, finish := trackSwitch(t.Context(), 1, 7, "hold")
+	defer finish()
+	switchStage(ctx, "copying")
+	src, writer := io.Pipe()
+	defer writer.Close()
+	done := make(chan error, 1)
+	changes := []container.FilesystemChange{
+		{Path: "/usr/bin/nvidia-smi", Kind: container.ChangeAdd},
+		{Path: "/home/member/file", Kind: container.ChangeAdd},
+		{Path: "/data/model", Kind: container.ChangeAdd},
+	}
+	go func() {
+		defer src.Close()
+		done <- streamSwitchLayer(ctx, src, io.Discard, changes, uid, make(map[string]layerEntry), true)
+	}()
+	tw := tar.NewWriter(writer)
+	for _, h := range []tar.Header{
+		{Name: "usr/bin/nvidia-smi", Mode: 0644},
+		{Name: "home/member/file", Mode: 0600, Uid: uid, Gid: uid, Size: 128 << 10},
+	} {
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chunk := make([]byte, 64<<10)
+	if _, err := tw.Write(chunk); err != nil {
+		t.Fatal(err)
+	}
+	// The NVIDIA placeholder was processed but the member file is incomplete.
+	p, ok := ReadSwitchProgress(1, 7, "hold")
+	if !ok || p.Stage != "copying" || p.TotalEntries != 2 || p.Entries != 1 || p.ScannedBytes <= 1024 {
+		t.Fatalf("mid-copy progress: %+v", p)
+	}
+	if _, err := tw.Write(chunk); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if end, _ := ReadSwitchProgress(1, 7, "hold"); end.Entries != 2 || end.ScannedBytes != 1024+2*int64(len(chunk)) {
+		t.Fatalf("final progress: %+v", end)
+	}
+	switchStage(ctx, "verifying")
+	if next, _ := ReadSwitchProgress(1, 7, "hold"); next != (SwitchProgress{Stage: "verifying"}) {
+		t.Fatalf("stale counters: %+v", next)
 	}
 }
 
@@ -177,7 +227,7 @@ func TestSwitchLayerNvidia620(t *testing.T) {
 			for _, kind := range []container.ChangeType{container.ChangeAdd, container.ChangeModify} {
 				var dst bytes.Buffer
 				changes := []container.FilesystemChange{{Path: "/" + tc.name, Kind: kind}}
-				err := streamSwitchLayer(bytes.NewReader(src.Bytes()), &dst, changes, 1000007, make(map[string]layerEntry), gpu)
+				err := streamSwitchLayer(t.Context(), bytes.NewReader(src.Bytes()), &dst, changes, 1000007, make(map[string]layerEntry), gpu)
 				if (err == nil) != (tc.allowed && gpu && kind == container.ChangeAdd) {
 					t.Errorf("entry %s gpu=%v kind=%v err=%v", tc.name, gpu, kind, err)
 				}

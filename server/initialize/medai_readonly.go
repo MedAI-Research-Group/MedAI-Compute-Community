@@ -122,6 +122,7 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 		{"gpuUsage", "用量报表", true, false, false},
 		{"gpuUsage", "报表查看权限", false, true, true},
 		{"switchSpec", "切换开机规格", false, true, false},
+		{"switchProgress", "查看开机规格切换进度", true, false, false},
 		{"gpuInventory", "核验 GPU 设备", true, true, true},
 	} {
 		for method, enabled := range map[string]bool{"GET": item.read, "POST": item.write} {

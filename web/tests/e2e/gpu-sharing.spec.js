@@ -120,6 +120,7 @@ test.describe('手动申请', () => {
     const row = { ID: 7, name: '训练机', userId: 1, containerId: 'running', containerStatus: 'running', spec: { gpuCount: 0 } }
     await page.route('**/api/instance/getInstanceList*', route => ok(route, { list: [row], total: 1 }))
     const actions = []
+    await page.route('**/api/instance/switchProgress?ID=7', route => ok(route, null))
     await page.route('**/api/instance/switchSpec*', route => {
       const data = route.request().postDataJSON()
       actions.push(data)

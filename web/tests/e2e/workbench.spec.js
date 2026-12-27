@@ -1,12 +1,14 @@
 import { expect, signIn, test } from './fixtures.js'
 
 const ok = (route, data) => route.fulfill({ json: { code: 0, data } })
+const progressUrl = '**/api/instance/switchProgress?ID=7'
 const sample = {
   ID: 7, userId: 1, name: 'liver-seg', containerId: 'run-a', containerStatus: 'running', hasWorkspace: true,
   spec: { cpuCores: 12, memoryGb: 24, gpuCount: 1, gpuModel: 'L20' },
   cpuUsagePercent: 25, memoryUsagePercent: 0, gpuMemoryUsageRate: 48, UpdatedAt: '2026-01-01T08:00:00Z'
 }
 async function enter(page, row = sample) {
+  await page.route(progressUrl, route => ok(route, { stage: 'preflight', entries: 0, totalEntries: 0, scannedBytes: 0 }))
   await page.route('**/api/instance/getInstanceList*', route => ok(route, { list: [row], total: 1, page: 1, pageSize: 10 }))
   await page.route('**/api/instance/computeQuota*', route => ok(route, { accounts: [{
     ownerId: 1, limit: { gpu: 2 }, used: { gpu: 1 }, reserved: { gpu: 0 }, available: { gpu: 1 }
@@ -48,6 +50,72 @@ test('administrator must acknowledge the exact busy preview before interrupting 
   ])
   expect(requests.at(-1).token).toBe('busy-hold')
 })
+
+for (const rollback of [false, true]) test(
+  rollback ? 'switch rollback restores resource checks and stops polling' : 'switch progress recovers from a missed poll and stops on success',
+  async ({ page }) => {
+    await page.clock.install()
+    const preview = { token: 'migration-7', running: true, expires: new Date(Date.now() + 60000),
+      delta: { cpu: -8, memoryGiB: -16, gpu: -1 } }
+    const confirmation = Promise.withResolvers()
+    await page.route('**/api/instance/switchSpec?ID=7', async route => {
+      const request = route.request()
+      expect(request.method()).toBe('POST')
+      const body = request.postDataJSON()
+      if (body.action === 'preview') return ok(route, preview)
+      expect(body).toMatchObject({ action: 'confirm', token: preview.token })
+      await confirmation.promise
+      return rollback ? route.fulfill({ json: { code: 7, msg: '切换失败，已恢复原实例' } }) : ok(route, {})
+    })
+    const card = await enter(page)
+    let polls = 0
+    let stage = rollback ? 'rollback' : 'preflight'
+    await page.route(progressUrl, route => {
+      const request = route.request()
+      expect(request.method()).toBe('GET')
+      expect(request.headers()['x-switch-token']).toBe(preview.token)
+      polls++
+      if (stage === 'preflight' && polls > 1) return route.abort()
+      return ok(route, { stage, entries: 37, totalEntries: 100, scannedBytes: 2 * 1024 ** 3 })
+    })
+    await card.getByRole('button', { name: '切换规格' }).click()
+    const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
+    const progress = dialog.getByRole('region', { name: '迁移进度' })
+    await dialog.getByRole('button', { name: '检查资源' }).click()
+    try {
+      await dialog.getByRole('button', { name: '已保存，确认切换' }).click()
+      await expect(progress).toContainText(rollback ? '回滚' : '系统盘预检')
+      if (!rollback) {
+        await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1500))
+        await expect(progress).toContainText('正在重试')
+        await expect(progress).toContainText(/已用 0 分 [1-9]\d* 秒/)
+        for (const [next, label] of [['copying', '迁移系统盘'], ['verifying', '校验系统盘'], ['starting', '启动新实例']]) {
+          stage = next
+          await page.clock.fastForward(1200)
+          await expect(progress).toContainText(label)
+          if (next === 'copying') {
+            await expect(progress).not.toContainText('正在重试')
+            await expect(progress).toContainText(/37.*100/)
+            await expect(progress).toContainText('2 GiB')
+          }
+        }
+        await page.clock.resume()
+      }
+    } finally {
+      confirmation.resolve()
+    }
+    if (rollback) {
+      await expect(dialog).toContainText('切换失败，已恢复原实例')
+      await expect(dialog.getByRole('button', { name: '检查资源' })).toBeEnabled()
+      await expect(progress).toBeHidden()
+      await dialog.getByRole('button', { name: '取消' }).click()
+    }
+    await expect(dialog).toBeHidden()
+    const completed = polls
+    await page.clock.runFor(3000)
+    expect(polls).toBe(completed)
+  }
+)
 
 test.describe('training protection', () => {
   test.use({ role: 'member' })

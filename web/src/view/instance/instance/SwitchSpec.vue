@@ -22,43 +22,47 @@
     :close-on-press-escape="!busy"
     @close="release"
   >
-    <p class="summary">{{ row.name }} · {{ running ? '当前运行' : '上次配置' }} · {{ row.spec?.cpuCores }} 核 / {{ row.spec?.memoryGb }} GiB / {{ row.spec?.gpuCount || 0 }} 张 GPU</p>
-    <p v-if="running && row.actualGpuDeviceIds?.length" class="summary">已分配设备 · {{ row.actualGpuDeviceIds.join('、') }}</p>
-    <p v-if="activity" role="status">{{ activity }}</p>
-    <el-radio-group v-model="gpus" :disabled="busy || !!preview || releaseOnly" class="options" aria-label="目标规格">
-      <el-radio v-for="(item, index) in specs" :key="index" :value="index" border>
-        {{ item }}
-      </el-radio>
-    </el-radio-group>
-    <p v-if="gpus === 2">双卡训练需要相应额度或有效审批。</p>
-    <BorrowConsent v-model="allowBorrow" :count="gpus" :disabled="busy || !!preview" />
-    <template v-if="preview">
-      <p v-if="preview.publicGPUs || preview.borrowedGPUs">
-        公共卡 {{ preview.publicGPUs }} 张 · 借用贡献卡 {{ preview.borrowedGPUs }} 张
-      </p>
-      <p>本次额度变化 · CPU {{ signed(preview.delta.cpu) }} 核 · 内存 {{ signed(preview.delta.memoryGiB) }} GiB · GPU {{ signed(preview.delta.gpu) }} 张</p>
-      <p v-if="!busy">{{ remaining ? '目标资源保留 ' + remaining + ' 秒' : '预留已过期，请重新检查资源' }}</p>
-      <p v-if="preview.running">网页终端 {{ preview.terminals ?? '未知' }} · 交互式 SSH 会话 {{ preview.sshSessions ?? '未知' }}。编辑器和转发连接也会断开。</p>
-      <el-alert
-        v-if="preview.running && !preview.forceRequired"
-        title="切换会中断进程及终端、SSH 会话。请先保存文件和训练检查点，切换后按原配置重连。"
-        type="warning" :closable="false"
-      />
+    <SwitchProgress v-if="confirming" :instance-id="instanceId" :token="preview.token"
+      :name="row.name" :target="specs[gpus]" />
+    <template v-else>
+      <p class="summary">{{ row.name }} · {{ running ? '当前运行' : '上次配置' }} · {{ row.spec?.cpuCores }} 核 / {{ row.spec?.memoryGb }} GiB / {{ row.spec?.gpuCount || 0 }} 张 GPU</p>
+      <p v-if="running && row.actualGpuDeviceIds?.length" class="summary">已分配设备 · {{ row.actualGpuDeviceIds.join('、') }}</p>
+      <p v-if="activity" role="status">{{ activity }}</p>
+      <el-radio-group v-model="gpus" :disabled="busy || !!preview || releaseOnly" class="options" aria-label="目标规格">
+        <el-radio v-for="(item, index) in specs" :key="index" :value="index" border>
+          {{ item }}
+        </el-radio>
+      </el-radio-group>
+      <p v-if="gpus === 2">双卡训练需要相应额度或有效审批。</p>
+      <BorrowConsent v-model="allowBorrow" :count="gpus" :disabled="busy || !!preview" />
+      <template v-if="preview">
+        <p v-if="preview.publicGPUs || preview.borrowedGPUs">
+          公共卡 {{ preview.publicGPUs }} 张 · 借用贡献卡 {{ preview.borrowedGPUs }} 张
+        </p>
+        <p>本次额度变化 · CPU {{ signed(preview.delta.cpu) }} 核 · 内存 {{ signed(preview.delta.memoryGiB) }} GiB · GPU {{ signed(preview.delta.gpu) }} 张</p>
+        <p v-if="!busy">{{ remaining ? '目标资源保留 ' + remaining + ' 秒' : '预留已过期，请重新检查资源' }}</p>
+        <p v-if="preview.running">网页终端 {{ preview.terminals ?? '未知' }} · 交互式 SSH 会话 {{ preview.sshSessions ?? '未知' }}。编辑器和转发连接也会断开。</p>
+        <el-alert
+          v-if="preview.running && !preview.forceRequired"
+          title="切换会中断进程及终端、SSH 会话。请先保存文件和训练检查点，切换后按原配置重连。"
+          type="warning" :closable="false"
+        />
+      </template>
+      <p v-if="report?.idleShells">已识别 {{ report.idleShells }} 个空闲终端，不阻止切换。</p>
+      <p>检查资源不会停机。切换后保留原工作目录 /data、环境和连接配置。</p>
+      <el-alert v-if="failure" :title="failure" type="error" :closable="false" />
+      <section v-if="report?.processes?.length" class="processes" aria-label="待核对进程">
+        <strong>切换将中断以下进程</strong>
+        <ul>
+          <li v-for="proc in report.processes" :key="proc.name"><code>{{ proc.name }}</code> × {{ proc.count }}</li>
+        </ul>
+      </section>
+      <template v-if="preview?.forceRequired && user.isAdmin">
+        <el-alert type="error" :closable="false" title="强制切换将终止运行中的任务，未保存的进度无法恢复。请先联系使用者并保存检查点。" />
+        <el-checkbox v-model="acknowledged" :disabled="busy">我已核对进程，确认可以中断任务</el-checkbox>
+      </template>
     </template>
-    <p v-if="report?.idleShells">已识别 {{ report.idleShells }} 个空闲终端，不阻止切换。</p>
-    <p>检查资源不会停机。切换后保留原工作目录 /data、环境和连接配置。</p>
-    <el-alert v-if="failure" :title="failure" type="error" :closable="false" />
-    <section v-if="report?.processes?.length" class="processes" aria-label="待核对进程">
-      <strong>切换将中断以下进程</strong>
-      <ul>
-        <li v-for="proc in report.processes" :key="proc.name"><code>{{ proc.name }}</code> × {{ proc.count }}</li>
-      </ul>
-    </section>
-    <template v-if="preview?.forceRequired && user.isAdmin">
-      <el-alert type="error" :closable="false" title="强制切换将终止运行中的任务，未保存的进度无法恢复。请先联系使用者并保存检查点。" />
-      <el-checkbox v-model="acknowledged" :disabled="busy">我已核对进程，确认可以中断任务</el-checkbox>
-    </template>
-    <template #footer>
+    <template v-if="!confirming" #footer>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
       <el-button :type="preview?.forceRequired ? 'danger' : 'primary'" :loading="busy"
         :disabled="!!preview?.forceRequired && (!user.isAdmin || !acknowledged)" @click="submit">
@@ -72,6 +76,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/pinia'
+import SwitchProgress from './SwitchProgress.vue'
 import BorrowConsent from './BorrowConsent.vue'
 import service from '@/utils/request'
 
@@ -89,6 +94,7 @@ const blocked = ref(null)
 const report = computed(() => preview.value || blocked.value)
 const acknowledged = ref(false)
 const busy = ref(false)
+const confirming = computed(() => busy.value && !!preview.value && remaining.value > 0)
 const failure = ref('')
 const remaining = ref(0)
 const signed = n => n > 0 ? '+' + n : String(n)
@@ -153,7 +159,7 @@ async function submit() {
   busy.value = true
   failure.value = ''
   blocked.value = null
-  const confirm = preview.value && remaining.value > 0
+  const confirm = confirming.value
   const token = preview.value?.token
   clearInterval(timer)
   try {

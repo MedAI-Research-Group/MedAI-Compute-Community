@@ -31,6 +31,7 @@ func (s *InstanceRouter) InitInstanceRouter(Router *gin.RouterGroup, PublicRoute
 		instanceRouterWithoutRecord.GET("gpuInventory", instanceApi.GPUInventory)
 		instanceRouterWithoutRecord.POST("gpuInventory", instanceApi.GPUInventory)
 		instanceRouterWithoutRecord.POST("switchSpec", instanceApi.SwitchSpec)
+		instanceRouterWithoutRecord.GET("switchProgress", instanceApi.SwitchProgress)
 		instanceRouterWithoutRecord.POST("gpuRecall", instanceApi.GPURecall)
 		for _, method := range []string{"GET", "POST"} {
 			instanceRouterWithoutRecord.Handle(method, "gpuQueue", instanceApi.GPUQueue)
