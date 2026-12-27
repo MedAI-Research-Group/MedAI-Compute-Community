@@ -169,7 +169,8 @@ for (const role of ['member', 'legacy', 'old-server', 'pre-lifecycle']) test.des
     await expect(connection.getByLabel('容器直连 SSH 命令')).toHaveValue('ssh -p 2222 inst-7@compute.test')
     await expect(connection.getByText('SHA256:test-personal-key')).toBeHidden()
     if (role === 'pre-lifecycle') {
-      await expect(connection.getByText(/原密码仍可登录/)).toBeVisible()
+      await expect(connection.getByText(/当前密码无法查看/)).toBeVisible()
+      await expect(connection.getByText(/旧版自定义密码超过 72 个 UTF-8 字节/)).toBeVisible()
       await expect(connection.getByRole('button', { name: '显示密码' })).toHaveCount(0)
     }
     await connection.getByRole('button', { name: '重置容器密码' }).click()

@@ -10,7 +10,7 @@ import (
 
 func TestInstanceHashCompatibility(t *testing.T) {
 	long := strings.Repeat("\u754c", 24) + "A1"
-	for _, value := range []string{strings.Repeat("\u754c", 23) + "ab" + "1", long} {
+	for _, value := range []string{strings.Repeat("\u754c", 23) + "ab1", long, strings.Repeat("\u754c", 63) + "1"} {
 		hash, err := HashInstanceSSHPassword(value)
 		if err != nil {
 			t.Fatal(err)
@@ -24,8 +24,16 @@ func TestInstanceHashCompatibility(t *testing.T) {
 	}
 	// Synthetic record created with the previous UTF-8 handling and bcrypt.
 	const old = "$2a$04$d//Jzvfhx7AJSlTyKnv5fO4oA.bSykMz3GFS89FzDiYpvdtWTZWHy"
-	if !CheckInstanceSSHPassword(old, []byte(long)) || CheckInstanceSSHPassword(old, []byte(long+"2")) {
-		t.Fatal("legacy comparison failed")
+	if CheckInstanceSSHPassword(old, []byte(long)) {
+		t.Fatal("retired legacy prehash was accepted")
+	}
+	prefix := strings.Repeat("\u754c", 23) + "ab1"
+	short, err := HashInstanceSSHPassword(prefix)
+	if err != nil || CheckInstanceSSHPassword(short, []byte(prefix+"2")) {
+		t.Fatal("bcrypt accepted a longer password sharing the same prefix")
+	}
+	if _, err := HashInstanceSSHPassword(strings.Repeat("\u754c", 64) + "1"); err == nil {
+		t.Fatal("accepted more than 64 characters")
 	}
 }
 

@@ -635,7 +635,10 @@
                 </template>
               </el-input>
               <p v-else class="m-0 text-sm text-gray-500">
-                {{ sshConnection.hasSshPassword ? '原密码仍可登录，但无法查看。手动重置一次后即可随时查看新密码。' : '请先设置容器密码。' }}
+                {{ sshConnection.hasSshPassword ? '当前密码无法查看。如已忘记，请重置容器密码。' : '请先设置容器密码。' }}
+              </p>
+              <p v-if="sshConnection.hasSshPassword" class="mt-1 text-sm text-gray-500">
+                旧版自定义密码超过 72 个 UTF-8 字节时，升级后请重置一次容器密码。
               </p>
             </div>
             <SshAuthMode v-model="sshModeDraft" :saved-mode="sshConnection.mode" :disabled="sshModeBusy" class="border-t pt-4">

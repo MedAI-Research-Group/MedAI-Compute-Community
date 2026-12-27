@@ -2,7 +2,6 @@ package utils
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"math/big"
 	"strings"
@@ -74,11 +73,9 @@ func CheckInstanceSSHPassword(hash string, password []byte) bool {
 		ok, err := argon2id.ComparePasswordAndHash(string(input), hash)
 		return err == nil && ok
 	}
+	// Never let bcrypt accept a longer password with the same 72-byte prefix.
 	if len(input) > 72 {
-		// Read-only compatibility with existing bcrypt records for long UTF-8 passwords.
-		legacy := sha256.New()
-		legacy.Write(input)
-		input = legacy.Sum([]byte{0})
+		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(hash), input) == nil
 }
