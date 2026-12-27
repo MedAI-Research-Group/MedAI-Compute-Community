@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Publish or install an authenticated release through an untrusted static cache."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -37,16 +38,44 @@ def publish(package, site):
     (site / "release.txt").write_bytes(cipher.encrypt(f"v1 {run} {attempt} {sha} {digest}".encode()))
 
 
-def fetch(name, limit):
+def request(name, limit, byte_range=None):
     # curl can truncate a file before a retry, but cannot retract partial stdout.
     with tempfile.TemporaryDirectory(dir=STATE) as temp:
         target = Path(temp) / "download"
-        subprocess.run([
+        headers = subprocess.check_output([
             "curl", "--fail", "--silent", "--show-error", "--connect-timeout", "10",
-            "--max-time", "180", "--retry", "2", "--retry-all-errors",
+            "--max-time", "35", "--retry", "3", "--retry-all-errors",
+            "--write-out", "%header{content-range}",
+            *(["--range", byte_range] if byte_range else []),
             "--max-filesize", str(limit), "--output", target, f"{SITE}/{name}",
-        ], check=True)
-        return target.read_bytes()
+        ])
+        return target.read_bytes(), headers.decode().strip()
+
+
+def fetch(name, limit):
+    # Long single transfers to campus stall. Retry bounded ranges independently
+    # and verify the assembled ciphertext in pull() before decryption.
+    chunk = 256 * 1024
+    if limit <= chunk:
+        return request(name, limit)[0]
+    first, header = request(name, chunk, f"0-{chunk - 1}")
+    match = re.fullmatch(r"bytes 0-(\d+)/(\d+)", header)
+    if not match or not 0 < int(match[2]) <= limit:
+        raise ValueError("Invalid release size")
+    total = int(match[2])
+    if len(first) != min(total, chunk) or int(match[1]) != len(first) - 1:
+        raise ValueError("Invalid first range")
+
+    def part(start):
+        stop = min(start + chunk, total)
+        span = f"{start}-{stop - 1}"
+        data, received = request(name, stop - start, span)
+        if received != f"bytes {span}/{total}" or len(data) != stop - start:
+            raise ValueError("Invalid release range")
+        return data
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        return first + b"".join(pool.map(part, range(chunk, total, chunk)))
 
 
 def installed(contents, sha):

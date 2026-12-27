@@ -83,5 +83,22 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text(), "called\n")
 
 
+class TransferTest(unittest.TestCase):
+    def test_order_and_range_validation(self):
+        payload = bytes(range(251)) * 3000
+
+        def request(name, limit, span):
+            first, last = map(int, span.split("-"))
+            return payload[first:last+1], f"bytes {span}/{len(payload)}"
+
+        with patch.object(delivery, "request", request):
+            self.assertEqual(delivery.fetch("test", delivery.LIMIT), payload)
+            with self.assertRaisesRegex(ValueError, "size"):
+                delivery.fetch("test", len(payload) - 1)
+        with patch.object(delivery, "request", return_value=request("test", 0, "0-262143")):
+            with self.assertRaisesRegex(ValueError, "range"):
+                delivery.fetch("test", delivery.LIMIT)
+
+
 if __name__ == "__main__":
     unittest.main()
