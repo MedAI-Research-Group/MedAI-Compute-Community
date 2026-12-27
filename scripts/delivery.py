@@ -44,7 +44,8 @@ def request(name, limit, byte_range=None):
         target = Path(temp) / "download"
         headers = subprocess.check_output([
             "curl", "--fail", "--silent", "--show-error", "--connect-timeout", "10",
-            "--max-time", "35", "--retry", "3", "--retry-all-errors",
+            "--max-time", "100", "--speed-limit", "1024", "--speed-time", "25",
+            "--retry", "3", "--retry-all-errors",
             "--write-out", "%header{content-range}",
             *(["--range", byte_range] if byte_range else []),
             "--max-filesize", str(limit), "--output", target, f"{SITE}/{name}",
@@ -55,7 +56,7 @@ def request(name, limit, byte_range=None):
 def fetch(name, limit):
     # Long single transfers to campus stall. Retry bounded ranges independently
     # and verify the assembled ciphertext in pull() before decryption.
-    chunk = 256 * 1024
+    chunk = 128 * 1024
     if limit <= chunk:
         return request(name, limit)[0]
     first, header = request(name, chunk, f"0-{chunk - 1}")

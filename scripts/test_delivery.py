@@ -95,7 +95,7 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(delivery.fetch("test", delivery.LIMIT), payload)
             with self.assertRaisesRegex(ValueError, "size"):
                 delivery.fetch("test", len(payload) - 1)
-        with patch.object(delivery, "request", return_value=request("test", 0, "0-262143")):
+        with patch.object(delivery, "request", return_value=request("test", 0, "0-131071")):
             with self.assertRaisesRegex(ValueError, "range"):
                 delivery.fetch("test", delivery.LIMIT)
 
