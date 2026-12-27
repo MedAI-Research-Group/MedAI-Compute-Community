@@ -2,10 +2,12 @@
 """Publish or install an authenticated release through an untrusted static cache."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -19,6 +21,8 @@ SITE = "https://medai-research-group.github.io/MedAI-Compute-Community"
 ROOT = Path("/data/medai-tianqi")
 CONFIG = Path("/etc/medai-tianqi/delivery")
 STATE = Path("/var/lib/medai-delivery")
+RELAY = Path("/var/lib/medai-relay")
+RELAY_WAIT = 120
 LIMIT = 95 * 1024 * 1024
 
 
@@ -106,16 +110,82 @@ def installed(contents, sha):
     return True
 
 
-def pull():
-    cipher = Fernet((CONFIG / "key").read_bytes().strip())
+def relay_payload(digest):
+    """Ask the desktop for ciphertext. The inbox is writable by the SSH user."""
+    inbox = RELAY / "inbox"
+    if not inbox.is_dir():
+        return None
+    request_path = RELAY / "request"
+    incoming = inbox / "payload.bin"
+    try:
+        # The setgid directory supplies the relay group despite systemd's 0077 umask.
+        with tempfile.TemporaryDirectory(dir=RELAY) as directory:
+            tmp = Path(directory) / "request"
+            tmp.write_bytes((digest + "\n").encode("ascii"))
+            tmp.chmod(0o640)
+            tmp.replace(request_path)
+        print("Requested encrypted release over SSH", flush=True)
+        deadline = time.monotonic() + RELAY_WAIT
+        while not (CONFIG / "paused").exists():
+            try:
+                flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+                if os.name == "posix":
+                    flags |= os.O_NOFOLLOW | os.O_NONBLOCK
+                fd = os.open(incoming, flags)
+            except FileNotFoundError:
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(1)
+                continue
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= LIMIT or info.st_nlink != 1:
+                    return None
+                data = stream.read(LIMIT + 1)
+            incoming.unlink(missing_ok=True)
+            if len(data) == info.st_size and hashlib.sha256(data).hexdigest() == digest:
+                print("Verified encrypted release from SSH", flush=True)
+                return data
+            # A late upload for an older request cannot satisfy this request.
+            if time.monotonic() >= deadline:
+                return None
+    except OSError:
+        print("SSH inbox unavailable", flush=True)
+    finally:
+        with suppress(OSError):
+            request_path.unlink(missing_ok=True)
+    return None
+
+
+def release_manifest(cipher):
     # One cache key per minute. Payload names are immutable even across reruns.
     manifest = cipher.decrypt(fetch(f"release.txt?t={int(time.time()) // 60}", 2048)).decode()
     match = re.fullmatch(r"v1 (\d+) (\d+) ([a-f0-9]{40}) ([a-f0-9]{64})", manifest)
     if not match:
         raise ValueError("Invalid release manifest")
-    run, attempt, sha, digest = match.groups()
+    return match.groups()
+
+
+def paused(verify_relay):
+    if not (CONFIG / "paused").exists():
+        return False
+    if verify_relay:
+        raise RuntimeError("Delivery is paused")
+    return True
+
+
+def pull(verify_relay=False):
+    if paused(verify_relay):
+        return
+    cipher = Fernet((CONFIG / "key").read_bytes().strip())
+    run, attempt, sha, digest = release_manifest(cipher)
     marker = STATE / "attempted"
-    if marker.exists():
+    if verify_relay:
+        if marker.read_text().split() != [run, attempt] or (ROOT / "REVISION").read_text().strip() != sha:
+            raise ValueError("Relay check requires the currently installed release")
+        # A diagnostic must observe a new upload, even for the same release.
+        (RELAY / "inbox" / "payload.bin").unlink(missing_ok=True)
+    elif marker.exists():
         last_run, last_attempt = marker.read_text().split()
         if (int(run), int(attempt)) <= (int(last_run), int(last_attempt)):
             return
@@ -123,7 +193,14 @@ def pull():
     with tempfile.TemporaryDirectory(dir=STATE) as temp:
         stage = Path(temp)
         archive = stage / "release.tar.gz"
-        payload = fetch(f"{digest}.bin", LIMIT)
+        payload = relay_payload(digest)
+        if paused(verify_relay):
+            return
+        if payload is None:
+            if verify_relay:
+                raise ValueError("No matching SSH delivery")
+            print("Downloading encrypted release directly from Pages", flush=True)
+            payload = fetch(f"{digest}.bin", LIMIT)
         if hashlib.sha256(payload).hexdigest() != digest:
             raise ValueError("Wrong release digest")
         archive.write_bytes(cipher.decrypt(payload))
@@ -132,6 +209,13 @@ def pull():
                 raise ValueError("Wrong release revision")
             matches = installed(contents, sha)
 
+        if verify_relay:
+            if not matches:
+                raise ValueError("Installed release does not match")
+            print(f"Verified local relay against installed {sha} without deploying")
+            return
+        if paused(verify_relay):
+            return
         # Retry transport failures, but never loop on a failed service restart.
         record = stage / "attempted"
         record.write_text(f"{run} {attempt}\n")
@@ -141,10 +225,24 @@ def pull():
             subprocess.run(["bash", CONFIG / "deploy.sh", archive], check=True)
 
 
+def run_pull(verify_relay):
+    import fcntl
+    with (STATE / "pull.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if verify_relay:
+                raise RuntimeError("Delivery already running") from None
+            return
+        with suppress(OSError):
+            (RELAY / "request").unlink(missing_ok=True)
+        pull(verify_relay)
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["pull"]:
-        pull()
+    if sys.argv[1:] in (["pull"], ["verify-relay"]):
+        run_pull(sys.argv[1] == "verify-relay")
     elif len(sys.argv) == 4 and sys.argv[1] == "publish":
         publish(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
-        sys.exit("Usage: delivery.py pull | publish PACKAGE SITE")
+        sys.exit("Usage: delivery.py pull | verify-relay | publish PACKAGE SITE")

@@ -246,6 +246,7 @@ jobs:
       - name: Check deployment scripts
         run: |
           /usr/bin/python3 scripts/test_delivery.py
+          /usr/bin/python3 scripts/test_relay_download.py
           /usr/bin/python3 scripts/test_reuse_web.py
           bash scripts/test-build-reuse-web.sh
           bash -n scripts/build-medai-tianqi.sh

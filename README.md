@@ -131,6 +131,37 @@ curl -fsS http://127.0.0.1:18880/health
 
 重建主站分发配置时，在仓库启用 Actions 模式的 Pages，将 `github-pages` 环境限定到 `main` 分支。用 `cryptography.fernet.Fernet.generate_key()` 新生成专用密钥，存入该环境的 `DELIVERY_KEY` 和服务器 `/etc/medai-tianqi/delivery/key`。密钥不得入库。服务器需安装 `python3-cryptography` 和 curl。在该 root 专属目录中放置 `scripts/delivery.py`、经审核的 `scripts/deploy-medai-tianqi.sh`（命名为 `deploy.sh`）及设置下述数据集环境变量的 `site.env`。这些文件仅由管理员更新。将 `deploy/medai-tianqi/medai-delivery.{service,timer}` 安装到 `/etc/systemd/system/` 后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now medai-delivery.timer`。保留 `/var/lib/medai-delivery/attempted` 中的工作流运行序号和重试序号，以拒绝旧包。
 
+### 通过 Windows 本机中转发布包
+
+主站服务器仍每分钟从 Pages 读取并认证小清单。发现新版本后，服务器只把加密包的 SHA-256 写入 `/var/lib/medai-relay/request`。本机计划任务每分钟通过 SSH 检查一次请求，分段下载密文，核对摘要，再通过 SSH 发送。服务器再次核对摘要、解密并检查版本，沿用原有的备份、健康检查与回退流程。发布密钥仅保存在 GitHub 发布环境和服务器上。
+
+服务器启用中转时，以管理员身份安装审核过的脚本。将下方的 `relay-user` 换成 SSH 账号，使用该账号独享的主组。保留原有的 `site.env`、部署脚本、定时器、密钥和发布记录。
+
+```bash
+user=relay-user
+group=$(id -gn "$user")
+sudo install -d -o root -g "$group" -m 2750 /var/lib/medai-relay
+sudo install -d -o "$user" -g "$group" -m 0700 /var/lib/medai-relay/inbox
+sudo install -o root -g "$group" -m 0640 scripts/relay_receive.py /var/lib/medai-relay/receive.py
+sudo install -o root -g root -m 0700 scripts/delivery.py /etc/medai-tianqi/delivery/delivery.py
+```
+
+在 Windows 上用当前用户确认 `ssh -o BatchMode=yes medai-campus` 可免交互登录且主机密钥已核对。使用 PowerShell 7、Python 3.12、Windows OpenSSH 和系统 curl。在仓库根目录运行以下命令可安装或更新任务。
+
+```powershell
+pwsh -NoProfile -File scripts/install-delivery-relay.ps1
+Get-ScheduledTaskInfo -TaskName MedAI-Compute-DeliveryRelay
+Get-Content "$env:LOCALAPPDATA\MedAI-Compute-Community\DeliveryRelay\relay.log" -Tail 10
+```
+
+任务在当前 Windows 用户登录后运行，锁屏期间仍可工作。它从本机应用数据目录运行独立副本，使用普通 SSH 权限。电脑休眠、注销或断网时，服务器等待 120 秒后自行从 Pages 下载。若要永久恢复服务器直连，先禁用本机计划任务，在无发布进行时将服务器的 `/var/lib/medai-relay` 目录改名移出原路径。
+
+在无待发布版本且定时任务空闲时，可用下列命令核对当前线上版本的中转路径。验证模式要求真实 SSH 上传成功并比对已安装文件，不会安装、重启平台或改变发布记录。
+
+```bash
+sudo /usr/bin/python3 -I /etc/medai-tianqi/delivery/delivery.py verify-relay
+```
+
 ### 手动安装与回退
 
 首次部署或升级前，请对每个计算节点运行 `bash scripts/deploy-medai-tianqi.sh --check-docker`。使用下载的发布包时，在解压目录运行 `bash deploy-medai-tianqi.sh --check-docker`。检查使用当前 Docker 上下文，专用引擎需指定对应的 DOCKER_HOST。部署命令本身不会自动检查或升级引擎。详见[引擎补丁要求](SECURITY.md#docker-engine)。
