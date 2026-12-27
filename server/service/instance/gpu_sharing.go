@@ -41,7 +41,7 @@ type sharingView struct {
 
 func sharingAccounts(db *gorm.DB) ([]sharingAccount, error) {
 	var users []system.SysUser
-	err := db.Select("id,nick_name,username,enable,external_sub,pulse_disabled,authority_id,compute_role,session_version").Where("authority_id = ? AND compute_role = ?", system.MedAIMemberAuthority, "member").Order("id").Find(&users).Error
+	err := db.Select("id,nick_name,username,enable,external_sub,pulse_disabled,authority_id,compute_role,session_version,local_self_service").Where("authority_id = ? AND compute_role = ?", system.MedAIMemberAuthority, "member").Order("id").Find(&users).Error
 	if err != nil {
 		return nil, err
 	}

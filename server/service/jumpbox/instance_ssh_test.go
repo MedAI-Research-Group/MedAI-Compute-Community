@@ -296,6 +296,20 @@ func TestInstanceSSHLogin(t *testing.T) {
 			deny(sshUser(bad), password, nil)
 		}
 	})
+	t.Run("local member", func(t *testing.T) {
+		account := system.SysUser{UUID: uuid.New(), Username: "local-member", AuthorityId: 9002, ComputeRole: "member", SessionVersion: 1, LocalSelfService: true}
+		if err := db.Create(&account).Error; err != nil {
+			t.Fatal(err)
+		}
+		row := newInstance(account.ID, "running", true)
+		key, _ := newKey(account)
+		connect(row, key).Close()
+		deny(sshUser(running), password, key)
+		if err := db.Model(&account).Update("session_version", 2).Error; err != nil {
+			t.Fatal(err)
+		}
+		deny(sshUser(row), password, key)
+	})
 	t.Run("OpenSSHTransfers", func(t *testing.T) {
 		testOpenSSHTransfers(t, listener.Addr().(*net.TCPAddr), signer.PublicKey(), user, running, password)
 	})

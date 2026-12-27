@@ -6,17 +6,20 @@ async function openUsers(page) {
   const student = { ID: 27, userName: 'student', nickName: '学生', enable: 1, pulseLinked: true, authorityId: 9002 }
   const authorities = [{ authorityId: 888, authorityName: '系统管理员' }, { authorityId: 9528, authorityName: '测试角色' }]
   const local = { ID: 28, userName: 'local', nickName: '独立账号', enable: 1, pulseLinked: false, authorityId: 888, authorities }
+  const member = { ID: 29, userName: 'historical', nickName: '旧成员', enable: 1, pulseLinked: false, authorityId: 9002,
+    authorities: [{ authorityId: 9002, authorityName: '自助成员' }], localSelfService: false }
   const writes = []
   await page.route('**/api/authority/getAuthorityList', route => route.fulfill({
-    json: { code: 0, data: authorities }
+    json: { code: 0, data: [...authorities, ...member.authorities] }
   }))
   await page.route('**/api/user/getUserList', route => route.fulfill({
-    json: { code: 0, data: { list: [student, local], total: 2, page: 1, pageSize: 10 } }
+    json: { code: 0, data: { list: [student, local, member], total: 3, page: 1, pageSize: 10 } }
   }))
   await page.route('**/api/user/{setUserAuthorities,setUserInfo}', route => {
     const body = route.request().postDataJSON()
     writes.push({ path: new URL(route.request().url()).pathname, body })
-    const account = body.ID === student.ID ? student : local
+    const account = [student, local, member].find(item => item.ID === body.ID)
+    if (typeof body.localSelfService === 'boolean') account.localSelfService = body.localSelfService
     if (body.authorityIds) account.authorityId = body.authorityIds[0]
     if (body.nickName) account.nickName = body.nickName
     if (body.enable) account.enable = body.enable
@@ -28,6 +31,26 @@ async function openUsers(page) {
   await expect(row).toContainText('自助成员')
   return { writes, row, student, drawer: page.getByRole('dialog') }
 }
+
+test('本地成员单独开通和撤销自助权限，取消确认不修改账号', async ({ page }) => {
+  const { writes, row } = await openUsers(page)
+  const member = page.getByRole('row').filter({ hasText: 'historical' })
+  await expect(member).toContainText('当前只读')
+  await expect(member).not.toContainText('自助成员')
+  await expect(row.getByRole('button', { name: '开通自助' })).toHaveCount(0)
+  const grant = member.getByRole('button', { name: '开通自助' })
+  await grant.click()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  expect(writes).toHaveLength(0)
+  await grant.click()
+  await page.getByRole('button', { name: '确认开通' }).click()
+  await expect(member).toContainText('自助成员')
+  await page.reload()
+  await member.getByRole('button', { name: '撤销自助' }).click()
+  await page.getByRole('button', { name: '确认撤销' }).click()
+  await expect(member).toContainText('当前只读')
+  expect(writes.map(w => w.body)).toEqual([{ ID: 29, localSelfService: true }, { ID: 29, localSelfService: false }])
+})
 
 async function openRoleOptions(page, container) {
   // Element Plus displays the selected label over its readonly input.

@@ -22,6 +22,7 @@ type SysUser struct {
 	CanCreateInstances  bool    `json:"canCreateInstances,omitempty" gorm:"-"`
 	CanManageInstances  bool    `json:"canManageInstances,omitempty" gorm:"-"`
 	ComputeRole         string  `json:"computeRole,omitempty" gorm:"size:16;default:''"`
+	LocalSelfService    bool    `json:"-" gorm:"default:false"`
 	PulseRole           string  `json:"-" gorm:"size:16;default:''"`
 	SessionVersion      uint64  `json:"-" gorm:"default:0"`
 	LocalAuthorityLimit uint    `json:"-" gorm:"default:0"`
@@ -76,7 +77,14 @@ func (s *SysUser) ComputeAccessEnabled() bool {
 		return false
 	}
 	if s.ExternalSub == nil {
-		return s.ComputeRole == ""
+		return s.ComputeRole == "" && !s.LocalSelfService || s.HasLocalMemberGrant()
 	}
 	return *s.ExternalSub != "" && !s.PulseDisabled && s.AuthorityId != 0 && MedAIAuthority(s.ComputeRole) == s.AuthorityId && (s.ComputeRole != "member" || s.SessionVersion > 0)
+}
+
+// Historical accounts share role 9002 with members. Only a separate,
+// explicit appointment may grant self-service to a local login.
+func (s *SysUser) HasLocalMemberGrant() bool {
+	return s.ExternalSub == nil && s.LocalSelfService && s.AuthorityId == MedAIMemberAuthority &&
+		s.ComputeRole == "member" && s.SessionVersion > 0
 }

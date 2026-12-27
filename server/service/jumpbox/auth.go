@@ -206,7 +206,8 @@ func authorizedInstance(ctx context.Context, p *ssh.Permissions) (instance.Insta
 			var account system.SysUser
 			if db.First(&account, id).Error != nil || utils.ReconcileComputeGrant(ctx, &account) != nil ||
 				account.UUID == uuid.Nil || account.AuthorityId != authority || account.ComputeRole != key.ComputeRole ||
-				account.SessionVersion < key.SessionVersion {
+				account.SessionVersion < key.SessionVersion ||
+				(account.ExternalSub == nil && (account.UUID != key.AccountUUID || account.SessionVersion != key.SessionVersion)) {
 				return inst, ssh.ErrNoAuth
 			}
 			grant := fmt.Sprintf("%s/%d", account.UUID, account.SessionVersion)

@@ -80,13 +80,25 @@ func ReconcileComputeGrant(ctx context.Context, user *system.SysUser) error {
 	return reconcileGrant(ctx, user, false)
 }
 
-// RequireCurrentComputeGrant forbids offline fallback for unattended starts.
+// RequireCurrentComputeGrant requires a current grant from the account's
+// authority. Linked accounts cannot use offline fallback for unattended starts.
 func RequireCurrentComputeGrant(ctx context.Context, user *system.SysUser) error {
 	return reconcileGrant(ctx, user, true)
 }
 
 func reconcileGrant(ctx context.Context, user *system.SysUser, online bool) error {
-	if user.ExternalSub == nil || *user.ExternalSub == "" || user.Enable != 1 {
+	if user.ExternalSub == nil {
+		// A local grant never follows a session change, even after reactivation.
+		var current system.SysUser
+		if user.ID == 0 || !user.HasLocalMemberGrant() || user.UUID == uuid.Nil ||
+			global.GVA_DB.WithContext(ctx).Where("uuid = ? AND session_version = ?", user.UUID, user.SessionVersion).First(&current, user.ID).Error != nil ||
+			!current.HasLocalMemberGrant() || !current.ComputeAccessEnabled() {
+			return ErrMedAIAccessChanged
+		}
+		*user = current
+		return nil
+	}
+	if *user.ExternalSub == "" || user.Enable != 1 {
 		return ErrMedAIAccessChanged
 	}
 	if err := MigrateSSHGrant(global.GVA_DB.WithContext(ctx), user); err != nil {

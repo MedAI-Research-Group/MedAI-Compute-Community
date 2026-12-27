@@ -47,8 +47,9 @@ type SetUserAuth struct {
 
 // SetUserAuthorities Modify user's auth structure
 type SetUserAuthorities struct {
-	ID           uint
-	AuthorityIds []uint `json:"authorityIds"` // 角色ID
+	LocalSelfService *bool `json:"localSelfService"`
+	ID               uint
+	AuthorityIds     []uint `json:"authorityIds"` // 角色ID
 }
 
 // A missing array leaves roles untouched. An explicit null is an empty selection.

@@ -137,11 +137,16 @@ func (userService *UserService) GetUserInfoList(info systemReq.GetUserList) (lis
 	err = db.Limit(limit).Offset(offset).Preload("Authorities").Preload("Authority").Find(&userList).Error
 	type listItem struct {
 		system.SysUser
-		PulseLinked bool `json:"pulseLinked"`
+		PulseLinked      bool  `json:"pulseLinked"`
+		LocalSelfService *bool `json:"localSelfService,omitempty"`
 	}
 	items := make([]listItem, len(userList))
 	for i, user := range userList {
 		items[i] = listItem{SysUser: user, PulseLinked: user.ExternalSub != nil}
+		if localMemberAccount(user) {
+			enabled := user.HasLocalMemberGrant()
+			items[i].LocalSelfService = &enabled
+		}
 	}
 	return items, total, err
 }
@@ -195,7 +200,7 @@ func (userService *UserService) SetUserAuthority(id uint, authorityId uint) (err
 	}
 
 	// A linked account cannot switch back to a previously assigned role.
-	result := global.GVA_DB.Model(&system.SysUser{}).Where("id = ? AND external_sub IS NULL", id).Update("authority_id", authorityId)
+	result := global.GVA_DB.Model(&system.SysUser{}).Where("id = ? AND external_sub IS NULL AND local_self_service = ?", id, false).Update("authority_id", authorityId)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -209,6 +214,44 @@ func (userService *UserService) SetUserAuthority(id uint, authorityId uint) (err
 type UserEditError string
 
 func (e UserEditError) Error() string { return string(e) }
+
+func localMemberAccount(user system.SysUser) bool {
+	return user.ExternalSub == nil && user.AuthorityId == system.MedAIMemberAuthority &&
+		len(user.Authorities) == 1 && user.Authorities[0].AuthorityId == system.MedAIMemberAuthority
+}
+
+// Keep the account UUID stable: local runtime identities and work directories
+// depend on it. Invalidate old sessions and SSH registrations atomically.
+func (s *UserService) SetLocalSelfService(operator, id uint, enabled bool) error {
+	if operator != system.MedAIAdminAuthority || id == 0 || AuthorityServiceApp.CheckAuthorityIDAuth(operator, system.MedAIMemberAuthority) != nil {
+		return UserEditError("仅算力管理员可设置本地自助权限")
+	}
+	return global.GVA_DB.Transaction(func(tx *gorm.DB) error {
+		var u system.SysUser
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Authorities").First(&u, id).Error; err != nil {
+			return err
+		}
+		if !localMemberAccount(u) || u.UUID == uuid.Nil || (enabled && u.Enable != 1) {
+			return UserEditError("请核对本地账号的启用状态和成员角色")
+		}
+		if u.HasLocalMemberGrant() == enabled && u.LocalSelfService == enabled {
+			return nil
+		}
+		role := ""
+		if enabled {
+			role = "member"
+		}
+		result := tx.Model(&u).Where("external_sub IS NULL AND uuid = ? AND session_version = ? AND authority_id = ?", u.UUID, u.SessionVersion, u.AuthorityId).
+			Updates(map[string]any{"compute_role": role, "local_self_service": enabled, "session_version": gorm.Expr("session_version + 1")})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return UserEditError("账号已变更，请刷新后重试")
+		}
+		return tx.Where("owner_id = ?", id).Delete(&instance.SSHKey{}).Error
+	})
+}
 
 func (userService *UserService) SetUserAuthorities(operatorAuthorityID, userID uint, authorityIDs []uint) error {
 	if len(authorityIDs) == 0 {
@@ -260,7 +303,9 @@ func updateUser(operatorAuthorityID, userID uint, authorityIDs []uint, profile *
 		}
 		// Linked keys follow Pulse session rotations. Local revocation must
 		// also end the registration so restoring the role cannot revive it.
-		if _, revoked := updates["uuid"]; revoked {
+		_, rotated := updates["uuid"]
+		_, localRevoked := updates["session_version"]
+		if rotated || (localRevoked && user.LocalSelfService) {
 			if err := tx.Where("owner_id = ?", user.ID).Delete(&instance.SSHKey{}).Error; err != nil {
 				return err
 			}
@@ -299,8 +344,14 @@ func assignUserRoles(tx *gorm.DB, operatorAuthorityID uint, user *system.SysUser
 			updates["compute_role"] = role
 			revokeUserSessions(user, updates)
 		}
-	} else if user.AuthorityId != authorityIDs[0] {
-		revokeUserSessions(user, updates)
+	} else {
+		if user.LocalSelfService && (len(authorityIDs) != 1 || authorityIDs[0] != system.MedAIMemberAuthority) {
+			updates["compute_role"] = ""
+			updates["local_self_service"] = false
+			revokeUserSessions(user, updates)
+		} else if user.AuthorityId != authorityIDs[0] {
+			revokeUserSessions(user, updates)
+		}
 	}
 	if err := tx.Where("sys_user_id = ?", user.ID).Delete(&system.SysUserAuthority{}).Error; err != nil {
 		return err

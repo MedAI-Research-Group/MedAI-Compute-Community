@@ -59,7 +59,7 @@
           min-width="180"
           prop="email"
         />
-        <el-table-column align="left" label="用户角色" min-width="200">
+        <el-table-column align="left" label="用户角色" min-width="238">
           <template #default="scope">
             <el-select
               v-if="scope.row.pulseLinked"
@@ -73,6 +73,7 @@
             <el-cascader
               v-else
               v-model="scope.row.authorityIds"
+              :disabled="savingRoles.has(scope.row.ID)"
               :options="authOptions"
               :show-all-levels="false"
               collapse-tags
@@ -96,6 +97,16 @@
                 }
               "
             />
+            <div v-if="typeof scope.row.localSelfService === 'boolean'" class="local-member-access">
+              <el-tag size="small" :type="scope.row.localSelfService ? 'success' : 'info'">
+                {{ scope.row.localSelfService ? '自助成员' : '当前只读' }}
+              </el-tag>
+              <el-button link type="primary" :loading="savingRoles.has(scope.row.ID)"
+                :disabled="scope.row.enable !== 1 && !scope.row.localSelfService"
+                @click="changeLocalAccess(scope.row)">
+                {{ scope.row.localSelfService ? '撤销自助' : '开通自助' }}
+              </el-button>
+            </div>
           </template>
         </el-table-column>
         <el-table-column align="left" label="启用" min-width="150">
@@ -249,6 +260,9 @@
             }"
             :clearable="false"
           />
+          <small v-if="!userInfo.pulseLinked && userInfo.authorityIds?.includes(9002)">
+            仅选择「本地成员」后，可在用户列表单独开通自助权限。改为其他角色或多角色会撤销自助权限。
+          </small>
         </el-form-item>
         <el-form-item label="启用" prop="disabled">
           <el-switch
@@ -321,10 +335,11 @@
   const setAuthorityOptions = (AuthorityData, optionsData) => {
     AuthorityData &&
       AuthorityData.forEach((item) => {
+        const name = item.authorityId === 9002 ? '本地成员' : item.authorityName
         if (item.children && item.children.length) {
           const option = {
             authorityId: item.authorityId,
-            authorityName: item.authorityName,
+            authorityName: name,
             children: []
           }
           setAuthorityOptions(item.children, option.children)
@@ -332,7 +347,7 @@
         } else {
           const option = {
             authorityId: item.authorityId,
-            authorityName: item.authorityName
+            authorityName: name
           }
           optionsData.push(option)
         }
@@ -382,6 +397,32 @@
     if (current.authorityId === authorityId) return true
     ElMessage.error('角色变更未生效，请核对当前角色')
     return false
+  }
+
+  const changeLocalAccess = async (row) => {
+    if (savingRoles.value.has(row.ID)) return
+    const enable = !row.localSelfService
+    const action = enable ? '开通' : '撤销'
+    const impact = enable ? '重新登录后可在配额内创建和管理自己的实例。' : '账号将恢复只读，已有实例和工作目录会保留。'
+    const confirmed = await ElMessageBox.confirm(
+      `为 ${row.userName}（#${row.ID}）${action}自助权限？${impact}原登录会话和已登记的 SSH 公钥将失效。`,
+      action + '本地自助权限',
+      { confirmButtonText: '确认' + action, cancelButtonText: '取消', type: 'warning' }
+    ).catch(() => false)
+    if (!confirmed) return
+    savingRoles.value.add(row.ID)
+    try {
+      const res = await setUserAuthorities({ ID: row.ID, localSelfService: enable })
+      const refreshed = await getTableData()
+      if (res.code !== 0) return
+      if (!refreshed || tableData.value.find(item => item.ID === row.ID)?.localSelfService !== enable) {
+        ElMessage.warning('无法确认自助权限，请刷新列表核对')
+        return
+      }
+      ElMessage.success('已' + action + '自助权限')
+    } finally {
+      savingRoles.value.delete(row.ID)
+    }
   }
 
   const changeComputeRole = async (row, authorityId) => {
@@ -631,6 +672,7 @@
       authorityIds: row.authorityIds
     })
     if (res.code === 0) {
+      await getTableData()
       ElMessage({ type: 'success', message: '角色设置成功' })
     } else {
       if (!removeAuth) {
@@ -664,6 +706,12 @@
 </script>
 
 <style lang="scss">
+  .local-member-access {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 5px;
+  }
   .header-img-box {
     @apply w-52 h-52 border border-solid border-gray-300 rounded-xl flex justify-center items-center cursor-pointer;
   }

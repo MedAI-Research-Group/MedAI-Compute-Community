@@ -271,7 +271,15 @@ func (b *BaseApi) SetUserAuthorities(c *gin.Context) {
 		return
 	}
 	authorityID := utils.GetUserAuthorityId(c)
-	err = userService.SetUserAuthorities(authorityID, sua.ID, sua.AuthorityIds)
+	if sua.LocalSelfService != nil {
+		if sua.AuthorityIds != nil {
+			response.FailWithMessage("请单独设置本地自助权限", c)
+			return
+		}
+		err = userService.SetLocalSelfService(authorityID, sua.ID, *sua.LocalSelfService)
+	} else {
+		err = userService.SetUserAuthorities(authorityID, sua.ID, sua.AuthorityIds)
+	}
 	if err != nil {
 		userEditFailed(c, err)
 		return
