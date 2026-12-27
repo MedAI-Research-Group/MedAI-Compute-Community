@@ -97,8 +97,10 @@ func readProcess(pid int) (processReading, error) {
 	_ = scan(procPath(pid, "status"), func(line string) {
 		if value, ok := strings.CutPrefix(line, "Uid:"); ok {
 			if entries := strings.Fields(value); len(entries) > 0 {
-				uid = uint32(number(entries[0]))
-				found = true
+				if n, err := strconv.ParseUint(entries[0], 10, 32); err == nil {
+					uid = uint32(n)
+					found = true
+				}
 			}
 		}
 	})
@@ -109,10 +111,18 @@ func readProcess(pid int) (processReading, error) {
 		}
 		uid = stat.Uid
 	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil || ppid < 0 {
+		return processReading{}, fs.ErrInvalid
+	}
+	threads, err := strconv.Atoi(fields[17])
+	if err != nil || threads < 0 {
+		return processReading{}, fs.ErrInvalid
+	}
 	return processReading{
 		Process: Process{
-			PID: pid, PPID: int(number(fields[1])), Name: line[start+1 : end],
-			State: fields[0], UID: uid, User: processUser(uid), Threads: int(number(fields[17])),
+			PID: pid, PPID: ppid, Name: line[start+1 : end],
+			State: fields[0], UID: uid, User: processUser(uid), Threads: threads,
 			StartTicks: number(fields[19]), MemoryBytes: number(fields[21]) * uint64(os.Getpagesize()),
 		},
 		ticks: number(fields[11]) + number(fields[12]),

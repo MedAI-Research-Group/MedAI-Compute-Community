@@ -1,7 +1,6 @@
 package system
 
 import (
-	"fmt"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/response"
 	"path/filepath"
@@ -62,16 +61,16 @@ func (a *autoCodeSqlite) GetTables(businessDB string, dbName string) (data []res
 // Author [SliverHorn](https://github.com/SliverHorn)
 func (a *autoCodeSqlite) GetColumn(businessDB string, tableName string, dbName string) (data []response.Column, err error) {
 	var entities []response.Column
-	sql := fmt.Sprintf("PRAGMA table_info(%s);", tableName)
+	const sql = "SELECT name, type, pk FROM pragma_table_info(?) ORDER BY cid"
 	var columnInfos []struct {
 		Name string `gorm:"column:name"`
 		Type string `gorm:"column:type"`
 		Pk   int    `gorm:"column:pk"`
 	}
 	if businessDB == "" {
-		err = global.GVA_DB.Raw(sql).Scan(&columnInfos).Error
+		err = global.GVA_DB.Raw(sql, tableName).Scan(&columnInfos).Error
 	} else {
-		err = global.GVA_DBList[businessDB].Raw(sql).Scan(&columnInfos).Error
+		err = global.GVA_DBList[businessDB].Raw(sql, tableName).Scan(&columnInfos).Error
 	}
 	for _, columnInfo := range columnInfos {
 		entities = append(entities, response.Column{

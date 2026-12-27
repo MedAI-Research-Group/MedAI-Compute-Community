@@ -7,19 +7,32 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 // 自动连接 SSH，匹配包含 targetID 的容器行，输入序号后执行 date。
 func main() {
-	const (
-		user     = "admin"
-		addr     = "192.168.112.148:2026"
-		targetID = "c61c436b3ef7"
-	)
+	user, addr, targetID := os.Getenv("SSH_USER"), os.Getenv("SSH_ADDR"), os.Getenv("SSH_TARGET_ID")
+	if user == "" || addr == "" || targetID == "" {
+		log.Fatal("请设置 SSH_USER、SSH_ADDR（主机和端口）和 SSH_TARGET_ID")
+	}
+	hosts := os.Getenv("SSH_KNOWN_HOSTS")
+	if hosts == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		hosts = filepath.Join(home, ".ssh", "known_hosts")
+	}
+	verify, err := knownhosts.New(hosts)
+	if err != nil {
+		log.Fatalf("读取已验证的 SSH 主机公钥失败: %v", err)
+	}
 
 	password := os.Getenv("SSH_PASSWORD")
 	if password == "" {
@@ -29,7 +42,7 @@ func main() {
 	cfg := &ssh.ClientConfig{
 		User:            user,
 		Auth:            []ssh.AuthMethod{ssh.Password(password)},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // 如需严格校验可替换
+		HostKeyCallback: verify,
 		Timeout:         10 * time.Second,
 	}
 

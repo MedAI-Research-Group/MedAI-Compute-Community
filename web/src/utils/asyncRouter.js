@@ -18,12 +18,7 @@ export const asyncRouterHandle = (asyncRouter) => {
 }
 
 function dynamicImport(dynamicViewsModules, component) {
-  const keys = Object.keys(dynamicViewsModules)
-  const matchKeys = keys.filter((key) => {
-    const k = key.replace('../', '')
-    return k === component
-  })
-  const matchKey = matchKeys[0]
-
-  return dynamicViewsModules[matchKey]
+  if (typeof component !== 'string' || component.split('/').some(part => !part || part === '.' || part === '..')) return
+  const key = '../' + component
+  return Object.hasOwn(dynamicViewsModules, key) ? dynamicViewsModules[key] : undefined
 }

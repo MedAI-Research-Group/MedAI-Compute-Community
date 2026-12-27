@@ -30,8 +30,12 @@ func (b *FileUploadAndDownloadApi) BreakpointContinue(c *gin.Context) {
 	fileMd5 := c.Request.FormValue("fileMd5")
 	fileName := c.Request.FormValue("fileName")
 	chunkMd5 := c.Request.FormValue("chunkMd5")
-	chunkNumber, _ := strconv.Atoi(c.Request.FormValue("chunkNumber"))
-	chunkTotal, _ := strconv.Atoi(c.Request.FormValue("chunkTotal"))
+	chunkNumber, numberErr := strconv.Atoi(c.Request.FormValue("chunkNumber"))
+	chunkTotal, totalErr := strconv.Atoi(c.DefaultPostForm("chunkTotal", "0"))
+	if numberErr != nil || totalErr != nil || chunkNumber < 0 || chunkTotal < 0 || chunkTotal > 0 && chunkNumber >= chunkTotal {
+		response.FailWithMessage("\u5206\u7247\u53c2\u6570\u65e0\u6548", c)
+		return
+	}
 	_, FileHeader, err := c.Request.FormFile("file")
 	if err != nil {
 		global.GVA_LOG.Error("接收文件失败!", zap.Error(err))

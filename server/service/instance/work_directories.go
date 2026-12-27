@@ -258,6 +258,10 @@ func OpenWorkDirectory(ctx context.Context, id, userID uint, admin bool) (*filem
 	return scope, err
 }
 
+func matchesStoredID(stored int64, expected uint) bool {
+	return stored >= 0 && uint64(stored) == uint64(expected)
+}
+
 func openAuthorizedWorkDirectory(dir instanceModel.WorkDirectory, userID uint, admin bool) (*filemanager.Scope, error) {
 	if !admin && (userID == 0 || value(dir.OwnerID) != userID) {
 		return nil, ErrWorkDirectoryAccess
@@ -268,7 +272,7 @@ func openAuthorizedWorkDirectory(dir instanceModel.WorkDirectory, userID uint, a
 		var attached []instanceModel.Instance
 		err := global.GVA_DB.Select("user_id", "node_id").Where("work_directory_id = ?", dir.ID).Limit(2).Find(&attached).Error
 		if err != nil || len(attached) > 1 || len(attached) == 1 &&
-			(value(attached[0].UserId) != int64(userID) || value(attached[0].NodeId) != int64(dir.NodeID) || dir.IdleSince != nil) {
+			(!matchesStoredID(value(attached[0].UserId), userID) || !matchesStoredID(value(attached[0].NodeId), dir.NodeID) || dir.IdleSince != nil) {
 			return nil, ErrWorkDirectoryAccess
 		}
 	}

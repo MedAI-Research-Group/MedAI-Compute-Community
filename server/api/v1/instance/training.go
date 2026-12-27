@@ -109,7 +109,7 @@ func (*InstanceApi) Training(c *gin.Context) {
 			return
 		}
 		if c.Query("archive") == "1" {
-			before, err := strconv.ParseUint(c.DefaultQuery("before", "0"), 10, 64)
+			before, err := strconv.ParseUint(c.DefaultQuery("before", "0"), 10, strconv.IntSize-1)
 			if err == nil {
 				rows, err := service.ExperimentArchive(ctx, owner, uint(before))
 				if err == nil {

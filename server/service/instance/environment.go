@@ -93,7 +93,16 @@ func snapshotInfo(dir, id string) (Snapshot, error) {
 	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
 		return s, errSnapshot
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, id, "info.json"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return s, errSnapshot
+	}
+	defer root.Close()
+	entry, err := root.Lstat(id)
+	if err != nil || !entry.IsDir() {
+		return s, errSnapshot
+	}
+	raw, err := root.ReadFile(filepath.Join(id, "info.json"))
 	if err != nil || json.Unmarshal(raw, &s) != nil || s.ID != id || s.Digest == "" {
 		return s, errSnapshot
 	}
@@ -108,11 +117,19 @@ func Snapshots(ctx context.Context, owner uint, remove string) ([]Snapshot, erro
 	if err != nil {
 		return nil, err
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if os.IsNotExist(err) && remove == "" {
+			return []Snapshot{}, nil
+		}
+		return nil, err
+	}
+	defer root.Close()
 	if remove != "" {
 		if _, err = snapshotInfo(dir, remove); err != nil {
 			return nil, err
 		}
-		if err = os.RemoveAll(filepath.Join(dir, remove)); err != nil {
+		if err = root.RemoveAll(remove); err != nil {
 			return nil, err
 		}
 	}
@@ -126,7 +143,7 @@ func Snapshots(ctx context.Context, owner uint, remove string) ([]Snapshot, erro
 	}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".pending-") {
-			if err = os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			if err = root.RemoveAll(entry.Name()); err != nil {
 				return nil, err
 			}
 			continue
@@ -160,7 +177,12 @@ func openSnapshot(ctx context.Context, owner uint, id string, imageID int64) (*r
 	if _, err = snapshotRoot(ctx, owner, true); err != nil {
 		return nil, err
 	}
-	layer, err := os.Open(filepath.Join(dir, id, "layer.tar"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, errSnapshot
+	}
+	defer root.Close()
+	layer, err := root.Open(filepath.Join(id, "layer.tar"))
 	if err != nil {
 		return nil, errSnapshot
 	}

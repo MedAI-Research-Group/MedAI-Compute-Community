@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"text/template"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	common "github.com/flipped-aurora/gin-vue-admin/server/model/common/request"
@@ -15,7 +14,6 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils/ast"
-	"github.com/flipped-aurora/gin-vue-admin/server/utils/autocode"
 	"github.com/pkg/errors"
 	"gorm.io/gorm"
 )
@@ -29,12 +27,10 @@ type autoCodePackage struct{}
 // @author: [SliverHorn](https://github.com/SliverHorn)
 func (s *autoCodePackage) Create(ctx context.Context, info *request.SysAutoCodePackageCreate) error {
 	switch {
-	case info.Template == "":
-		return errors.New("模板不能为空!")
+	case !validCodeNames(info.Template, info.PackageName):
+		return errors.New("无效的模板或包名")
 	case info.Template == "page":
 		return errors.New("page为表单生成器!")
-	case info.PackageName == "":
-		return errors.New("PackageName不能为空!")
 	case token.IsKeyword(info.PackageName):
 		return errors.Errorf("%s为go的关键字!", info.PackageName)
 	case info.Template == "package":
@@ -58,25 +54,22 @@ func (s *autoCodePackage) Create(ctx context.Context, info *request.SysAutoCodeP
 		if err != nil {
 			return err
 		}
+		tree, err := openCodeTree()
+		if err != nil {
+			return err
+		}
+		defer tree.root.Close()
 		for key, value := range creates { // key 为 模版绝对路径
-			var files *template.Template
-			files, err = template.New(filepath.Base(key)).Funcs(autocode.GetTemplateFuncMap()).ParseFiles(key)
+			files, err := tree.parse(key)
 			if err != nil {
-				return errors.Wrapf(err, "[filepath:%s]读取模版文件失败!", key)
+				return errors.Wrap(err, "读取模板失败")
 			}
-			err = os.MkdirAll(filepath.Dir(value), os.ModePerm)
-			if err != nil {
-				return errors.Wrapf(err, "[filepath:%s]创建文件夹失败!", value)
+			var data strings.Builder
+			if err = files.Execute(&data, code); err != nil {
+				return errors.Wrap(err, "生成代码失败")
 			}
-			var file *os.File
-			file, err = os.Create(value)
-			if err != nil {
-				return errors.Wrapf(err, "[filepath:%s]创建文件夹失败!", value)
-			}
-			err = files.Execute(file, code)
-			_ = file.Close()
-			if err != nil {
-				return errors.Wrapf(err, "[filepath:%s]生成失败!", value)
+			if err = tree.write(value, []byte(data.String()), true); err != nil {
+				return errors.Wrap(err, "写入文件失败")
 			}
 			fmt.Printf("[template:%s][filepath:%s]生成成功!\n", key, value)
 		}
@@ -305,8 +298,17 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 	code = make(map[string]string)
 	asts = make(map[string]ast.Ast)
 	creates = make(map[string]string)
+	if !validCodeNames(entity.Template, entity.PackageName) ||
+		!isPackage && (info.GenerateServer && !validCodeNames(info.HumpPackageName) || info.GenerateWeb && !validCodeNames(info.PackageName)) {
+		return nil, nil, nil, errors.New("无效的模板、包或文件名")
+	}
+	tree, err := openCodeTree()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer tree.root.Close()
 	templateDir := filepath.Join(global.GVA_CONFIG.AutoCode.Root, global.GVA_CONFIG.AutoCode.Server, "resource", entity.Template)
-	templateDirs, err := os.ReadDir(templateDir)
+	templateDirs, err := tree.readDir(templateDir)
 	if err != nil {
 		return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", templateDir)
 	}
@@ -318,7 +320,7 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 				break
 			}
 			var secondDirs []os.DirEntry
-			secondDirs, err = os.ReadDir(second)
+			secondDirs, err = tree.readDir(second)
 			if err != nil {
 				return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", second)
 			}
@@ -350,7 +352,7 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 				switch secondDirs[j].Name() {
 				case "api", "router", "service":
 					var threeDirs []os.DirEntry
-					threeDirs, err = os.ReadDir(three)
+					threeDirs, err = tree.readDir(three)
 					if err != nil {
 						return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", three)
 					}
@@ -522,7 +524,7 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 						continue
 					} // package模板不需要生成gen, config, initialize
 					var threeDirs []os.DirEntry
-					threeDirs, err = os.ReadDir(three)
+					threeDirs, err = tree.readDir(three)
 					if err != nil {
 						return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", three)
 					}
@@ -595,7 +597,7 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 					}
 				case "model":
 					var threeDirs []os.DirEntry
-					threeDirs, err = os.ReadDir(three)
+					threeDirs, err = tree.readDir(three)
 					if err != nil {
 						return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", three)
 					}
@@ -606,7 +608,7 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 						four := filepath.Join(three, threeDirs[k].Name())
 						if threeDirs[k].IsDir() {
 							var fourDirs []os.DirEntry
-							fourDirs, err = os.ReadDir(four)
+							fourDirs, err = tree.readDir(four)
 							if err != nil {
 								return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", four)
 							}
@@ -668,7 +670,7 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 				break
 			}
 			var secondDirs []os.DirEntry
-			secondDirs, err = os.ReadDir(second)
+			secondDirs, err = tree.readDir(second)
 			if err != nil {
 				return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", second)
 			}
@@ -683,7 +685,7 @@ func (s *autoCodePackage) templates(ctx context.Context, entity model.SysAutoCod
 				switch secondDirs[j].Name() {
 				case "api", "form", "view", "table":
 					var threeDirs []os.DirEntry
-					threeDirs, err = os.ReadDir(three)
+					threeDirs, err = tree.readDir(three)
 					if err != nil {
 						return nil, nil, nil, errors.Wrapf(err, "读取模版文件夹[%s]失败!", three)
 					}

@@ -36,7 +36,7 @@ func sshPasswordCipher() (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
-// Bind each encrypted copy to its owner, instance and specific bcrypt hash.
+// Bind each encrypted copy to its owner, instance and specific password hash.
 func passwordContext(owner, id uint, hash string) []byte {
 	return fmt.Appendf(nil, "instance-ssh:v1:%d:%d:%s", owner, id, hash)
 }

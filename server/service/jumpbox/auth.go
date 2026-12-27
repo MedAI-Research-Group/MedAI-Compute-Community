@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"time"
@@ -31,7 +32,7 @@ func targetID(name string) uint {
 	if m == nil {
 		return 0
 	}
-	n, err := strconv.ParseUint(m[1], 10, 63)
+	n, err := strconv.ParseUint(m[1], 10, strconv.IntSize-1)
 	if err != nil {
 		return 0
 	}
@@ -319,7 +320,12 @@ func recordSSHTarget(p *ssh.Permissions, action, result, reason, target string) 
 	if id != 0 && global.GVA_DB.Select("user_id").First(&inst, id).Error == nil && inst.UserId != nil && *inst.UserId > 0 {
 		event.OwnerID = uint(*inst.UserId)
 	}
-	if global.GVA_DB.Create(&system.SysOperationRecord{ComputeEvent: event, UserID: int(actor), Method: "SSH", Path: "/ssh"}).Error != nil {
+	// Keep the full unsigned ID in the event. Do not wrap the legacy signed field.
+	var legacyID int
+	if actor <= math.MaxInt {
+		legacyID = int(actor)
+	}
+	if global.GVA_DB.Create(&system.SysOperationRecord{ComputeEvent: event, UserID: legacyID, Method: "SSH", Path: "/ssh"}).Error != nil {
 		global.GVA_LOG.Error("SSH 审计写入失败", zap.String("requestId", event.RequestID))
 	}
 }

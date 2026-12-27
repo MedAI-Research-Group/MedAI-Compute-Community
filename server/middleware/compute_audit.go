@@ -160,7 +160,7 @@ func ComputeAudit(c *gin.Context) {
 }
 
 func auditID(s string) uint {
-	id, err := strconv.ParseUint(s, 10, 63)
+	id, err := strconv.ParseUint(s, 10, strconv.IntSize-1)
 	if err != nil {
 		return 0
 	}

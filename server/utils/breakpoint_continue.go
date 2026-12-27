@@ -2,111 +2,149 @@ package utils
 
 import (
 	"errors"
+	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
-
-// 前端传来文件片与当前片为什么文件的第几片
-// 后端拿到以后比较次分片是否上传 或者是否为不完全片
-// 前端发送每片多大
-// 前端告知是否为最后一片且是否完成
 
 const (
 	breakpointDir = "./breakpointDir/"
 	finishDir     = "./fileDir/"
 )
 
-//@author: [piexlmax](https://github.com/piexlmax)
-//@function: BreakPointContinue
-//@description: 断点续传
-//@param: content []byte, fileName string, contentNumber int, contentTotal int, fileMd5 string
-//@return: error, string
+var chunkKey = regexp.MustCompile("^[a-fA-F0-9]{32}$")
 
-func BreakPointContinue(content []byte, fileName string, contentNumber int, contentTotal int, fileMd5 string) (string, error) {
-	path := breakpointDir + fileMd5 + "/"
-	err := os.MkdirAll(path, os.ModePerm)
-	if err != nil {
-		return path, err
-	}
-	pathC, err := makeFileContent(content, fileName, path, contentNumber)
-	return pathC, err
+func validUploadName(name string) bool {
+	return name != "." && filepath.IsLocal(name) && filepath.Base(name) == name &&
+		!strings.ContainsAny(name, "/\\:\x00\r\n") && strings.TrimSpace(name) == name
 }
 
-//@author: [piexlmax](https://github.com/piexlmax)
-//@function: CheckMd5
-//@description: 检查Md5
-//@param: content []byte, chunkMd5 string
-//@return: CanUpload bool
-
-func CheckMd5(content []byte, chunkMd5 string) (CanUpload bool) {
-	fileMd5 := MD5V(content)
-	if fileMd5 == chunkMd5 {
-		return true // 可以继续上传
-	} else {
-		return false // 切片不完整，废弃
+// Only the two fixed, application-owned directories may serve as upload roots.
+func uploadRoot(dir string) (*os.Root, error) {
+	if dir != breakpointDir && dir != finishDir {
+		return nil, fs.ErrInvalid
 	}
+	dir = filepath.Clean(dir)
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return nil, fs.ErrInvalid
+	}
+	return os.OpenRoot(dir)
 }
 
-//@author: [piexlmax](https://github.com/piexlmax)
-//@function: makeFileContent
-//@description: 创建切片内容
-//@param: content []byte, fileName string, FileDir string, contentNumber int
-//@return: string, error
-
-func makeFileContent(content []byte, fileName string, FileDir string, contentNumber int) (string, error) {
-	if strings.Contains(fileName, "..") || strings.Contains(FileDir, "..") {
-		return "", errors.New("文件名或路径不合法")
+func openChunks(key string, create bool) (*os.Root, error) {
+	if !chunkKey.MatchString(key) {
+		return nil, fs.ErrInvalid
 	}
-	path := FileDir + fileName + "_" + strconv.Itoa(contentNumber)
-	f, err := os.Create(path)
+	root, err := uploadRoot(breakpointDir)
 	if err != nil {
-		return path, err
-	} else {
-		_, err = f.Write(content)
-		if err != nil {
-			return path, err
+		return nil, err
+	}
+	defer root.Close()
+	if create {
+		if err := root.Mkdir(key, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
 		}
 	}
-	defer f.Close()
-	return path, nil
+	info, err := root.Lstat(key)
+	if err != nil || !info.IsDir() {
+		return nil, fs.ErrInvalid
+	}
+	return root.OpenRoot(key)
 }
 
-//@author: [piexlmax](https://github.com/piexlmax)
-//@function: makeFileContent
-//@description: 创建切片文件
-//@param: fileName string, FileMd5 string
-//@return: error, string
+// BreakPointContinue stores a zero-based chunk. Legacy clients omit the total.
+func BreakPointContinue(content []byte, fileName string, contentNumber, contentTotal int, fileMd5 string) (string, error) {
+	if !validUploadName(fileName) || contentNumber < 0 || contentTotal < 0 || contentTotal > 0 && contentNumber >= contentTotal {
+		return "", fs.ErrInvalid
+	}
+	chunks, err := openChunks(fileMd5, true)
+	if err != nil {
+		return "", err
+	}
+	defer chunks.Close()
+	name := fileName + "_" + strconv.Itoa(contentNumber)
+	if err = chunks.WriteFile(name, content, 0600); err != nil {
+		return "", err
+	}
+	return breakpointDir + fileMd5 + "/" + name, nil
+}
 
-func MakeFile(fileName string, FileMd5 string) (string, error) {
-	rd, err := os.ReadDir(breakpointDir + FileMd5)
-	if err != nil {
-		return finishDir + fileName, err
+func CheckMd5(content []byte, chunkMd5 string) bool {
+	return MD5V(content) == chunkMd5
+}
+
+func MakeFile(fileName, fileMd5 string) (string, error) {
+	if !validUploadName(fileName) {
+		return "", fs.ErrInvalid
 	}
-	_ = os.MkdirAll(finishDir, os.ModePerm)
-	fd, err := os.OpenFile(finishDir+fileName, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
+	chunks, err := openChunks(fileMd5, false)
 	if err != nil {
-		return finishDir + fileName, err
+		return "", err
 	}
-	defer fd.Close()
-	for k := range rd {
-		content, _ := os.ReadFile(breakpointDir + FileMd5 + "/" + fileName + "_" + strconv.Itoa(k))
-		_, err = fd.Write(content)
-		if err != nil {
-			_ = os.Remove(finishDir + fileName)
-			return finishDir + fileName, err
+	defer chunks.Close()
+	entries, err := fs.ReadDir(chunks.FS(), ".")
+	if err != nil {
+		return "", err
+	}
+	if len(entries) == 0 {
+		return "", fs.ErrInvalid
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			return "", fs.ErrInvalid
 		}
 	}
+	output, err := uploadRoot(finishDir)
+	if err != nil {
+		return "", err
+	}
+	defer output.Close()
+	// Never append to, overwrite, or follow an existing destination.
+	fd, err := output.OpenFile(fileName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", err
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			fd.Close()
+			_ = output.Remove(fileName)
+		}
+	}()
+	for i := range entries {
+		input, err := chunks.Open(fileName + "_" + strconv.Itoa(i))
+		if err != nil {
+			return "", err
+		}
+		_, err = io.Copy(fd, input)
+		input.Close()
+		if err != nil {
+			return "", err
+		}
+	}
+	if err = fd.Close(); err != nil {
+		return "", err
+	}
+	complete = true
 	return finishDir + fileName, nil
 }
 
-//@author: [piexlmax](https://github.com/piexlmax)
-//@function: RemoveChunk
-//@description: 移除切片
-//@param: FileMd5 string
-//@return: error
-
-func RemoveChunk(FileMd5 string) error {
-	err := os.RemoveAll(breakpointDir + FileMd5)
-	return err
+func RemoveChunk(fileMd5 string) error {
+	if !chunkKey.MatchString(fileMd5) {
+		return fs.ErrInvalid
+	}
+	root, err := uploadRoot(breakpointDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.RemoveAll(fileMd5)
 }

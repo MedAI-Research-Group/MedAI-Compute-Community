@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math/big"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/alexedwards/argon2id"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -28,12 +30,6 @@ func instancePasswordBytes(password string) ([]byte, error) {
 	}
 	if !letter || !digitOrSymbol {
 		return nil, ErrInstancePasswordPolicy
-	}
-	if len(password) > 72 {
-		// bcrypt accepts up to 72 bytes. The zero prefix separates long UTF-8
-		// passwords from all validated short passwords.
-		digest := sha256.Sum256([]byte(password))
-		return append([]byte{0}, digest[:]...), nil
 	}
 	return []byte(password), nil
 }
@@ -61,11 +57,28 @@ func HashInstanceSSHPassword(password string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if len(input) > 72 {
+		// bcrypt only accepts 72 bytes, which can be fewer than 64 Unicode characters.
+		return argon2id.CreateHash(password, argon2id.DefaultParams)
+	}
 	hash, err := bcrypt.GenerateFromPassword(input, bcrypt.DefaultCost)
 	return string(hash), err
 }
 
 func CheckInstanceSSHPassword(hash string, password []byte) bool {
 	input, err := instancePasswordBytes(string(password))
-	return err == nil && bcrypt.CompareHashAndPassword([]byte(hash), input) == nil
+	if err != nil {
+		return false
+	}
+	if strings.HasPrefix(hash, "$argon2id$") {
+		ok, err := argon2id.ComparePasswordAndHash(string(input), hash)
+		return err == nil && ok
+	}
+	if len(input) > 72 {
+		// Read-only compatibility with existing bcrypt records for long UTF-8 passwords.
+		legacy := sha256.New()
+		legacy.Write(input)
+		input = legacy.Sum([]byte{0})
+	}
+	return bcrypt.CompareHashAndPassword([]byte(hash), input) == nil
 }

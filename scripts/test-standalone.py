@@ -60,11 +60,9 @@ with tempfile.TemporaryDirectory() as tmp:
     config = config.replace('signing-key: ""', 'signing-key: "' + secrets.token_hex(32) + '"')
     (work / "config.yaml").write_text(config.replace("addr: 18880", f"addr: {port}"))
     passwords = {name: secrets.token_hex(12) for name in ("admin", "member1")}
-    seed = work / "seed.json"
-    seed.write_text(json.dumps(passwords))
-    subprocess.run([binary, "-c", "config.yaml"], env=dict(env, MEDAI_BOOTSTRAP_FILE=str(seed)),
-                   cwd=work, check=True, timeout=45)
-    seed.unlink()
+    # Pass the one-use bootstrap data over a pipe. Never persist credentials.
+    subprocess.run([binary, "-c", "config.yaml"], env=dict(env, MEDAI_BOOTSTRAP_FILE="/dev/stdin"),
+                   input=json.dumps(passwords).encode(), cwd=work, check=True, timeout=45)
     for _ in range(2):
         with running():
             for name, password in passwords.items():

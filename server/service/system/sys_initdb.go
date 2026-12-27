@@ -9,6 +9,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
 	"gorm.io/gorm"
 	"sort"
+	"strings"
 )
 
 const (
@@ -139,7 +140,55 @@ func (initDBService *InitDBService) InitDB(conf request.InitDB) (err error) {
 }
 
 // createDatabase 创建数据库（ EnsureDB() 中调用 ）
-func createDatabase(dsn string, driver string, createSql string) error {
+// DDL identifiers cannot use value placeholders. Accept only a single, bounded
+// identifier and quote it according to the selected driver.
+func databaseDDL(driver, name, template string) (string, error) {
+	quote := func(s string) (string, error) {
+		if len(s) == 0 || len(s) > 63 {
+			return "", errors.New("invalid database identifier length")
+		}
+		var id strings.Builder
+		for _, c := range s {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+				return "", errors.New("invalid database identifier")
+			}
+			id.WriteRune(c)
+		}
+		switch driver {
+		case "pgx":
+			return `"` + id.String() + `"`, nil
+		case "mysql":
+			return "`" + id.String() + "`", nil
+		default:
+			return "", ErrDBTypeMismatch
+		}
+	}
+	db, err := quote(name)
+	if err != nil {
+		return "", err
+	}
+	if driver == "mysql" {
+		if template != "" {
+			return "", errors.New("MySQL does not support a template database")
+		}
+		return "CREATE DATABASE IF NOT EXISTS " + db + " DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_general_ci;", nil
+	}
+	statement := "CREATE DATABASE " + db
+	if template != "" {
+		source, err := quote(template)
+		if err != nil {
+			return "", err
+		}
+		statement += " WITH TEMPLATE " + source
+	}
+	return statement + ";", nil
+}
+
+func createDatabase(dsn string, driver string, name string, template string) error {
+	createSql, err := databaseDDL(driver, name, template)
+	if err != nil {
+		return err
+	}
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return err

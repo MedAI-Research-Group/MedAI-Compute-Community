@@ -275,7 +275,9 @@ func (s *Scope) openPinned(name string) (*os.File, error) {
 		}
 		return nil, err
 	}
-	file := os.NewFile(uintptr(fd), name)
+	// openat2 already resolved the path. The descriptor label must not be
+	// reused as a host pathname or disclose the requested workspace path.
+	file := os.NewFile(uintptr(fd), "pinned workspace entry")
 	if s.host {
 		if err := s.checkFilesystem(file); err != nil {
 			file.Close()

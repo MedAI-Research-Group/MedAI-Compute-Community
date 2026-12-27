@@ -23,7 +23,12 @@ func verification(address *string) imageregistry.Verification {
 	if !filepath.IsAbs(dir) {
 		return unknown
 	}
-	data, err := os.ReadFile(filepath.Join(dir, (*address)[7:]+".json"))
+	reports, err := os.OpenRoot(dir)
+	if err != nil {
+		return unknown
+	}
+	defer reports.Close()
+	data, err := reports.ReadFile((*address)[7:] + ".json")
 	if errors.Is(err, os.ErrNotExist) {
 		return unknown
 	}

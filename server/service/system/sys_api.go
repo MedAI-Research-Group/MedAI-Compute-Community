@@ -3,6 +3,7 @@ package system
 import (
 	"errors"
 	"fmt"
+	"gorm.io/gorm/clause"
 	"strings"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
@@ -208,24 +209,14 @@ func (apiService *ApiService) GetAPIInfoList(api system.SysApi, info request.Pag
 	}
 
 	db = db.Limit(limit).Offset(offset)
-	OrderStr := "id desc"
-	if order != "" {
-		orderMap := make(map[string]bool, 5)
-		orderMap["id"] = true
-		orderMap["path"] = true
-		orderMap["api_group"] = true
-		orderMap["description"] = true
-		orderMap["method"] = true
-		if !orderMap[order] {
-			err = fmt.Errorf("非法的排序字段: %v", order)
-			return apiList, total, err
-		}
-		OrderStr = order
-		if desc {
-			OrderStr = order + " desc"
-		}
+	switch order {
+	case "":
+		order, desc = "id", true
+	case "id", "path", "api_group", "description", "method":
+	default:
+		return apiList, total, fmt.Errorf("非法的排序字段: %v", order)
 	}
-	err = db.Order(OrderStr).Find(&apiList).Error
+	err = db.Order(clause.OrderByColumn{Column: clause.Column{Name: order}, Desc: desc}).Find(&apiList).Error
 	return apiList, total, err
 }
 

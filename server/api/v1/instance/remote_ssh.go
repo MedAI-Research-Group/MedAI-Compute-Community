@@ -13,7 +13,7 @@ import (
 
 func (InstanceApi) RemoteSSH(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	id, err := strconv.ParseUint(c.Query("ID"), 10, 63)
+	id, err := strconv.ParseUint(c.Query("ID"), 10, strconv.IntSize-1)
 	if err != nil || id == 0 {
 		response.NoPermission(c)
 		return

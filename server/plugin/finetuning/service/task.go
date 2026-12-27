@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"gorm.io/gorm/clause"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,17 +84,19 @@ func (s *FinetuningTaskService) GetFinetuningTaskList(info *finetuningRequest.Fi
 	}
 
 	// 排序
-	orderKey := info.OrderKey
-	if orderKey == "" {
-		orderKey = "created_at"
+	key := info.OrderKey
+	switch key {
+	case "":
+		key = "created_at"
+	case "id", "created_at", "updated_at", "started_at", "finished_at", "name", "user_id", "status", "progress", "base_model":
+	default:
+		return nil, 0, errors.New("不支持的任务排序字段")
 	}
-	if info.Desc {
-		orderKey += " DESC"
-	}
+	order := clause.OrderByColumn{Column: clause.Column{Name: key}, Desc: info.Desc}
 
 	// 分页查询
 	var taskList []finetuningModel.FinetuningTask
-	err = db.Limit(limit).Offset(offset).Order(orderKey).Find(&taskList).Error
+	err = db.Limit(limit).Offset(offset).Order(order).Find(&taskList).Error
 	return taskList, total, err
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/flipped-aurora/gin-vue-admin/server/utils/autocode"
 	"go/ast"
 	"go/format"
 	"go/parser"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"text/template"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/system"
@@ -27,26 +25,34 @@ var AutoCodeTemplate = new(autoCodeTemplate)
 type autoCodeTemplate struct{}
 
 func (s *autoCodeTemplate) checkPackage(Pkg string, template string) (err error) {
+	if !validCodeNames(Pkg, template) {
+		return errors.New("无效的包名或模板名")
+	}
+	tree, err := openCodeTree()
+	if err != nil {
+		return err
+	}
+	defer tree.root.Close()
 	switch template {
 	case "package":
 		apiEnter := filepath.Join(global.GVA_CONFIG.AutoCode.Root, global.GVA_CONFIG.AutoCode.Server, "api", "v1", Pkg, "enter.go")
-		_, err = os.Stat(apiEnter)
+		_, err = tree.stat(apiEnter)
 		if err != nil {
 			return fmt.Errorf("package结构异常,缺少api/v1/%s/enter.go", Pkg)
 		}
 		serviceEnter := filepath.Join(global.GVA_CONFIG.AutoCode.Root, global.GVA_CONFIG.AutoCode.Server, "service", Pkg, "enter.go")
-		_, err = os.Stat(serviceEnter)
+		_, err = tree.stat(serviceEnter)
 		if err != nil {
 			return fmt.Errorf("package结构异常,缺少service/%s/enter.go", Pkg)
 		}
 		routerEnter := filepath.Join(global.GVA_CONFIG.AutoCode.Root, global.GVA_CONFIG.AutoCode.Server, "router", Pkg, "enter.go")
-		_, err = os.Stat(routerEnter)
+		_, err = tree.stat(routerEnter)
 		if err != nil {
 			return fmt.Errorf("package结构异常,缺少router/%s/enter.go", Pkg)
 		}
 	case "plugin":
 		pluginEnter := filepath.Join(global.GVA_CONFIG.AutoCode.Root, global.GVA_CONFIG.AutoCode.Server, "plugin", Pkg, "plugin.go")
-		_, err = os.Stat(pluginEnter)
+		_, err = tree.stat(pluginEnter)
 		if err != nil {
 			return fmt.Errorf("plugin结构异常,缺少plugin/%s/plugin.go", Pkg)
 		}
@@ -75,14 +81,14 @@ func (s *autoCodeTemplate) Create(ctx context.Context, info request.AutoCode) er
 	if err != nil {
 		return err
 	}
+	tree, err := openCodeTree()
+	if err != nil {
+		return err
+	}
+	defer tree.root.Close()
 	for key, builder := range generate {
-		err = os.MkdirAll(filepath.Dir(key), os.ModePerm)
-		if err != nil {
-			return errors.Wrapf(err, "[filepath:%s]创建文件夹失败!", key)
-		}
-		err = os.WriteFile(key, []byte(builder.String()), 0666)
-		if err != nil {
-			return errors.Wrapf(err, "[filepath:%s]写入文件失败!", key)
+		if err = tree.write(key, []byte(builder.String()), true); err != nil {
+			return errors.Wrap(err, "写入文件失败")
 		}
 	}
 
@@ -222,10 +228,14 @@ func (s *autoCodeTemplate) generate(ctx context.Context, info request.AutoCode, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	tree, err := openCodeTree()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer tree.root.Close()
 	code := make(map[string]strings.Builder)
 	for key, create := range templates {
-		var files *template.Template
-		files, err = template.New(filepath.Base(key)).Funcs(autocode.GetTemplateFuncMap()).ParseFiles(key)
+		files, err := tree.parse(key)
 		if err != nil {
 			return nil, nil, nil, errors.Wrapf(err, "[filpath:%s]读取模版文件失败!", key)
 		}
@@ -272,6 +282,9 @@ func (s *autoCodeTemplate) generate(ctx context.Context, info request.AutoCode, 
 }
 
 func (s *autoCodeTemplate) AddFunc(info request.AutoFunc) error {
+	if !validCodeNames(info.Package, info.PackageName, info.HumpPackageName) {
+		return errors.New("无效的包或文件名")
+	}
 	autoPkg := model.SysAutoCodePackage{}
 	err := global.GVA_DB.First(&autoPkg, "package_name = ?", info.Package).Error
 	if err != nil {
@@ -323,7 +336,12 @@ func (s *autoCodeTemplate) GetApiAndServer(info request.AutoFunc) (map[string]st
 
 func (s *autoCodeTemplate) getTemplateStr(t string, info request.AutoFunc) (string, error) {
 	tempPath := filepath.Join(global.GVA_CONFIG.AutoCode.Root, global.GVA_CONFIG.AutoCode.Server, "resource", "function", t+".tpl")
-	files, err := template.New(filepath.Base(tempPath)).Funcs(autocode.GetTemplateFuncMap()).ParseFiles(tempPath)
+	tree, err := openCodeTree()
+	if err != nil {
+		return "", err
+	}
+	defer tree.root.Close()
+	files, err := tree.parse(tempPath)
 	if err != nil {
 		return "", errors.Wrapf(err, "[filepath:%s]读取模版文件失败!", tempPath)
 	}
@@ -352,7 +370,12 @@ func (s *autoCodeTemplate) addTemplateToAst(t string, info request.AutoFunc) err
 		funcName = "Init"
 	}
 
-	src, err := os.ReadFile(tPath)
+	tree, err := openCodeTree()
+	if err != nil {
+		return err
+	}
+	defer tree.root.Close()
+	src, err := tree.read(tPath)
 	if err != nil {
 		return err
 	}
@@ -387,17 +410,11 @@ func (s *autoCodeTemplate) addTemplateToAst(t string, info request.AutoFunc) err
 		}
 	}
 
-	// 创建一个新的文件
-	f, err := os.Create(tPath)
-	if err != nil {
+	var output strings.Builder
+	if err = format.Node(&output, fileSet, astFile); err != nil {
 		return err
 	}
-	defer f.Close()
-
-	if err := format.Node(f, fileSet, astFile); err != nil {
-		return err
-	}
-	return err
+	return tree.write(tPath, []byte(output.String()), false)
 }
 
 func (s *autoCodeTemplate) addTemplateToFile(t string, info request.AutoFunc) error {
@@ -436,7 +453,12 @@ func (s *autoCodeTemplate) addTemplateToFile(t string, info request.AutoFunc) er
 	}
 
 	// 打开文件，如果不存在则返回错误
-	file, err := os.OpenFile(target, os.O_WRONLY|os.O_APPEND, 0644)
+	tree, err := openCodeTree()
+	if err != nil {
+		return err
+	}
+	defer tree.root.Close()
+	file, err := tree.openOutput(target, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		return err
 	}

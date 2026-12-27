@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm/clause"
 	"mime/multipart"
 	"net/url"
 	"strconv"
@@ -266,20 +267,14 @@ func (sysExportTemplateService *SysExportTemplateService) ExportExcel(templateID
 	}
 
 	if order != "" {
-		checkOrderArr := strings.Split(order, " ")
-		orderStr := ""
-		// 检查请求的排序字段是否在字段列表中
-		if _, ok := fields[checkOrderArr[0]]; !ok {
-			return nil, "", fmt.Errorf("order by %s is not in the fields", order)
+		parts := strings.Fields(order)
+		if len(parts) < 1 || len(parts) > 2 || !fields[parts[0]] {
+			return nil, "", fmt.Errorf("invalid export sort column")
 		}
-		orderStr = checkOrderArr[0]
-		if len(checkOrderArr) > 1 {
-			if checkOrderArr[1] != "asc" && checkOrderArr[1] != "desc" {
-				return nil, "", fmt.Errorf("order by %s is not secure", order)
-			}
-			orderStr = orderStr + " " + checkOrderArr[1]
+		if len(parts) == 2 && parts[1] != "asc" && parts[1] != "desc" {
+			return nil, "", fmt.Errorf("invalid export sort direction")
 		}
-		db = db.Order(orderStr)
+		db = db.Order(clause.OrderByColumn{Column: clause.Column{Name: parts[0]}, Desc: len(parts) == 2 && parts[1] == "desc"})
 	}
 
 	err = db.Debug().Find(&tableMap).Error
@@ -317,14 +312,14 @@ func (sysExportTemplateService *SysExportTemplateService) ExportExcel(templateID
 		for j, colCell := range row {
 			cell := fmt.Sprintf("%s%d", getColumnName(j+1), i+1)
 
- 			var sErr error
- 			if v, err := strconv.ParseFloat(colCell, 64); err == nil {
- 			    sErr = f.SetCellValue("Sheet1", cell, v)
- 			} else if v, err := strconv.ParseInt(colCell, 10, 64); err == nil {
- 			    sErr = f.SetCellValue("Sheet1", cell, v)
- 			} else {
- 			    sErr = f.SetCellValue("Sheet1", cell, colCell)
- 			}
+			var sErr error
+			if v, err := strconv.ParseFloat(colCell, 64); err == nil {
+				sErr = f.SetCellValue("Sheet1", cell, v)
+			} else if v, err := strconv.ParseInt(colCell, 10, 64); err == nil {
+				sErr = f.SetCellValue("Sheet1", cell, v)
+			} else {
+				sErr = f.SetCellValue("Sheet1", cell, colCell)
+			}
 
 			if sErr != nil {
 				return nil, "", sErr

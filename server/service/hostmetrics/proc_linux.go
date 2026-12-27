@@ -116,7 +116,9 @@ func readSample() (sample, error) {
 		case strings.HasPrefix(name, "cpu") && len(name) > 3:
 			s.cores++
 		case name == "btime" && len(fields) == 2:
-			s.boot = int64(number(fields[1]))
+			if boot, err := strconv.ParseInt(fields[1], 10, 64); err == nil && boot >= 0 {
+				s.boot = boot
+			}
 		}
 	})
 	if err != nil {
