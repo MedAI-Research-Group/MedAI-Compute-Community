@@ -222,6 +222,8 @@ jobs:
       - name: Check deployment scripts
         run: |
           /usr/bin/python3 scripts/test_delivery.py
+          /usr/bin/python3 scripts/test_reuse_web.py
+          bash scripts/test-build-reuse-web.sh
           bash -n scripts/build-medai-tianqi.sh
           bash -n scripts/deploy-medai-tianqi.sh
           bash -n scripts/test-deploy-medai-tianqi.sh
@@ -230,14 +232,38 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Select verified frontend for a backend-only release
+        id: frontend
+        if: >-
+          github.repository == 'MedAI-Research-Group/MedAI-Compute-Community' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          vars.MEDAI_FULL_RELEASE != '1' &&
+          !contains(github.event.head_commit.message, '[full-release]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: |
+          if timeout 60s python3 scripts/reuse_web.py "$RUNNER_TEMP/verified-web"; then
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+            printf 'Backend fast path · reused the verified web build from `%s`\n' "$PREVIOUS_SHA" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Full release · building and testing the frontend" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
+          # Keep the -trimpath release build cache separate from Go test jobs.
+          cache-dependency-path: |
+            server/go.sum
+            scripts/build-medai-tianqi.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -247,10 +273,15 @@ jobs:
         working-directory: web
         run: node --test tests/*.test.mjs
       - name: Build and verify the compute release package
+        env:
+          REUSE_WEB: ${{ steps.frontend.outputs.reused }}
         run: |
           package="$RUNNER_TEMP/compute-package"
           release="$RUNNER_TEMP/compute-release"
           archive="medai-tianqi-$GITHUB_SHA.tar.gz"
+          if [[ "$REUSE_WEB" == true ]]; then
+            export MEDAI_VERIFIED_WEB="$RUNNER_TEMP/verified-web"
+          fi
           bash scripts/build-medai-tianqi.sh "$GITHUB_SHA" "$package"
           (cd server && CGO_ENABLED=0 go build -trimpath -o "$package/networkguard" ./cmd/networkguard)
           install -m 0755 scripts/deploy-medai-tianqi.sh "$package/"
@@ -276,6 +307,7 @@ jobs:
           sudo install -d /data
           PLAYWRIGHT_WEB_ROOT="$RUNNER_TEMP/compute-release/web" python3 scripts/test-standalone.py "$RUNNER_TEMP/compute-release/server"
       - name: Run browser tests on the packaged web build
+        if: steps.frontend.outputs.reused != 'true'
         working-directory: web
         env:
           VITE_MEDAI_COMPUTE_ORIGIN: https://weekly-login.test

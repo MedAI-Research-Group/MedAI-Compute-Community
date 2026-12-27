@@ -75,7 +75,7 @@ cmp train.py train.check.py && cmp train.py train.scp.py
 )
 ```
 
-Ubuntu 上可为 Chromium 安装命令加 `--with-deps`，同时安装系统依赖。GitHub Actions 的 `release` 作业从 Git 提交构建一次发布包，校验后解压，再用 `PLAYWRIGHT_WEB_ROOT` 指向包内的 `web` 目录跑浏览器测试。`compute` 作业并行执行全量 Go 测试。
+Ubuntu 上可为 Chromium 安装命令加 `--with-deps`，同时安装系统依赖。GitHub Actions 的 `release` 作业从 Git 提交构建一次发布包，校验后解压，再用 `PLAYWRIGHT_WEB_ROOT` 指向包内的 `web` 目录验证登录。完整发布还会运行全套浏览器回归测试。`compute` 作业并行执行全量 Go 测试。
 
 用以下命令从指定 Git 提交生成 Linux amd64 发布包。发布包不包含实际站点配置，部署时按下文配置。省略第二个参数时，发布包写到仓库根目录的 `dist/medai-tianqi/`。
 
@@ -113,6 +113,12 @@ sudo -u medai-tianqi cat /run/medai-gpu-metrics/gpus.csv
 ### 主站自动发布
 
 主仓库推送到 `main` 后，GitHub 托管机器构建一次。等 `medai-tianqi` 工作流的四个验证作业通过，`publish` 再核对分支最新提交，取出同一次运行的发布包并校验。分支推送、PR 和手动触发的验证不会发布。GitHub Pages 仅分发经过 Fernet 认证加密的清单和包。工作流成功表示分发完成，线上版本以服务器的 `REVISION` 和健康检查为准。
+
+**后端快速通道**随 `main` 推送自动选择，无需额外命令。只有本次推送的全部改动都属于 `server/service/` 下的 Go 文件或 `server/integration/` 下的 `*_test.go` 时，才会尝试复用前端。工作流检查推送前后的完整差异、提交祖先关系和 `web` 源码树，再从推送前那个版本成功的主站工作流中取回发布包，核对产物摘要、版本和文件清单，只复用尚未注入站点配置的前端。
+
+快速通道跳过 Vue 构建和使用模拟接口的整套浏览器回归。当前提交的后端、源码归档、版本号和校验文件仍重新生成。全量 Go 测试、容器与网络检查、真实登录与重启验证、回滚演练和线上备份照常执行。任何必需检查失败都会阻止发布。
+
+前端、接口层、依赖或部署流程有改动，或前次构建尚未成功、产物过期、下载超时或校验失败时，自动改走完整流程。在 `release` 作业摘要中查看所选通道。要强制完整发布，在推送的最后一条提交消息中加入 `[full-release]`，或将仓库 Actions 变量 `MEDAI_FULL_RELEASE` 设为 `1`。
 
 服务器每分钟检查一次，网络错误自动重试。安装会重启管理服务，断开平台 SSH 和网页终端连接，容器继续运行。失败回退后同一次发布不会反复重启。修复后可在 Actions 重新运行最新主分支推送的所有作业。要暂停自动安装，创建 `/etc/medai-tianqi/delivery/paused`，恢复时移除。手工回退前先暂停并确认没有正在执行的安装。
 

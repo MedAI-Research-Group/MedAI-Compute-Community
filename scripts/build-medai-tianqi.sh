@@ -22,9 +22,22 @@ tar -czf "$work/release/source.tar.gz" -C "$work" source
   cd "$work/source/server"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$work/release/server" .
 )
-npm ci --prefix "$work/source/web" --include=dev --no-audit --no-fund
-npm run build --prefix "$work/source/web"
-mv "$work/source/web/dist" "$work/release/web"
+if [[ -n "${MEDAI_VERIFIED_WEB:-}" ]]; then
+  # The release job only sets this for a verified, unconfigured web build.
+  # Keep the current commit's sources and binary even on a frontend cache hit.
+  test -s "$MEDAI_VERIFIED_WEB/index.html"
+  test ! -e "$MEDAI_VERIFIED_WEB/.retained-assets"
+  if grep -Fq 'name="medai-site"' "$MEDAI_VERIFIED_WEB/index.html" ||
+     [[ -n "$(find "$MEDAI_VERIFIED_WEB" ! -type d ! -type f -print -quit)" ]]; then
+    echo 'Expected a clean web build with regular files only.' >&2
+    exit 1
+  fi
+  cp -R -- "$MEDAI_VERIFIED_WEB" "$work/release/web"
+else
+  npm ci --prefix "$work/source/web" --include=dev --no-audit --no-fund
+  npm run build --prefix "$work/source/web"
+  mv "$work/source/web/dist" "$work/release/web"
+fi
 printf '%s\n' "$revision" >"$work/release/REVISION"
 (
   cd "$work/release"
