@@ -154,6 +154,34 @@ if [[ -f "$root/web-config.json" ]]; then
   configure_web "$release/web/index.html" "$root/web-config.json"
 fi
 
+# Keep lazy imports working in tabs opened before the rollout. Record only
+# inherited filenames so the next rollout drops them, even after a rollback.
+python3 - "$root/web" "$release/web" <<'PY'
+from pathlib import Path
+import re
+import shutil
+import sys
+
+old, new = map(Path, sys.argv[1:])
+manifest = ".retained-assets"
+prior = old / manifest
+inherited = set(prior.read_text().splitlines()) if prior.is_file() and not prior.is_symlink() else set()
+retained = []
+assets = old / "assets"
+if assets.is_dir() and not assets.is_symlink():
+    for src in assets.iterdir():
+        if src.name in inherited or src.is_symlink() or not src.is_file():
+            continue
+        if not re.fullmatch(r"[\w.-]+-[\w-]{8}\.(?:js|css|png|svg|webp|woff2?)", src.name):
+            continue
+        dest = new / "assets" / src.name
+        if not dest.exists():
+            dest.parent.mkdir(exist_ok=True)
+            shutil.copyfile(src, dest)
+            retained.append(src.name)
+(new / manifest).write_text("\n".join(sorted(retained)))
+PY
+
 if [[ "$dataset_root" != /* || "$dataset_root" == / ||
       "$dataset_root" != "$(realpath -m -- "$dataset_root")" ]]; then
   echo "EVAL_DATASETS_ROOT must point to an absolute, non-symlink directory." >&2

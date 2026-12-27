@@ -47,6 +47,13 @@ install -d -m 0777 /data/datasets
 printf '#!/bin/sh\n# previous server\n' > "$root/bin/server"
 chmod 0755 "$root/bin/server"
 printf 'previous web\n' > "$root/web/index.html"
+mkdir "$root/web/assets"
+printf 'previous route\n' > "$root/web/assets/route-abcdefgh.js"
+printf 'previous style\n' > "$root/web/assets/style-1234_x-y.css"
+printf 'expired\n' > "$root/web/assets/route-expired1.js"
+printf 'route-expired1.js\n' > "$root/web/.retained-assets"
+ln -s ../index.html "$root/web/assets/link-abcdefgh.js"
+touch "$root/web/assets/unversioned.js"
 printf '%040d\n' 0 > "$root/REVISION"
 printf 'test database contents\n' > "$root/data/fixture.txt"
 tar -czf "$root/source.tar.gz" -C "$root" web/index.html
@@ -73,6 +80,13 @@ case "$*" in
     else
       cmp "$ROLLBACK_APP_ROOT/bin/server" "$sandbox/candidate-server"
       grep -q 'compute-example' "$ROLLBACK_APP_ROOT/web/index.html"
+      web=$ROLLBACK_APP_ROOT/web
+      grep -qx 'previous route' "$web/assets/route-abcdefgh.js"
+      grep -qx 'previous style' "$web/assets/style-1234_x-y.css"
+      grep -Fxq 'route-abcdefgh.js' "$web/.retained-assets"
+      test ! -e "$web/assets/route-expired1.js"
+      test ! -e "$web/assets/link-abcdefgh.js"
+      test ! -e "$web/assets/unversioned.js"
       echo candidate >> "$sandbox/lifecycle"
       echo 503 > "$sandbox/status"
     fi
@@ -128,6 +142,8 @@ test -s "$backup"
 tar -xOf "$backup" data/fixture.txt | cmp "$root/data/fixture.txt" -
 diff -u <(printf 'previous\nstop\ncandidate\nstop\nprevious\n') "$sandbox/lifecycle"
 (cd "$root" && sha256sum -c "$sandbox/previous.sha256")
+test -f "$root/web/assets/route-expired1.js"
+grep -Fxq 'route-expired1.js' "$root/web/.retained-assets"
 test -z "$(find "$root" -maxdepth 1 -name '.release.*' -print -quit)"
 systemctl is-active --quiet medai-tianqi
 curl -fsS -o /dev/null "$health"

@@ -1,5 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/pinia/modules/user'
 import { flattenMenu } from './menu'
 
@@ -59,6 +59,28 @@ router.beforeEach(async (to) => {
   ElMessage.warning('没有权限访问此页面')
   const landing = pages.find((page) => authorized.has(page.name) && (!(page.systemPath || page.adminOnly) || user.isAdmin))
   return { name: landing?.name || 'dashboard' }
+})
+
+// Tabs can outlive the hashed route bundles they started with. Never reload
+// without consent: the current view may contain edits or a live terminal.
+let askingToReload = false
+router.onError((error, to) => {
+  const loadFailure = /failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|unable to preload css/i
+  if (!loadFailure.test(error?.message)) {
+    console.error(error)
+    return
+  }
+  if (askingToReload) return
+  askingToReload = true
+  ElMessageBox.confirm('网站可能已更新，或网络连接暂时中断。刷新会丢失未保存的内容，请先保存再继续。', '页面资源加载失败', {
+    confirmButtonText: '刷新并打开',
+    cancelButtonText: '暂不刷新',
+    type: 'warning'
+  }).then(() => {
+    // A failed hash navigation has not committed the intended URL yet.
+    window.history.replaceState(window.history.state, '', '#' + to.fullPath)
+    window.location.reload()
+  }, () => {}).finally(() => { askingToReload = false })
 })
 
 router.afterEach((to) => {
