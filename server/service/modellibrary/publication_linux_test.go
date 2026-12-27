@@ -78,7 +78,7 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if n, err := f.Read(first); err != nil || n != 1 || first[0] != 'a' {
 		t.Fatal("cannot begin review download", err)
 	}
-	unavailable := func(context.Context, int64, func(string) error) error { return errors.New("no space") }
+	unavailable := func(context.Context, int64, func(context.Context, string) error) error { return errors.New("no space") }
 	if err = lib.Decide(t.Context(), db, 99, r.ID, "approve", "", unavailable); err == nil {
 		t.Fatal("approved without public space")
 	}
@@ -95,11 +95,11 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if err := lib.Remove(db, 7, false, 1, id, noUpload); err == nil {
 		t.Fatal("deleted retryable source")
 	}
-	space := func(_ context.Context, n int64, fn func(string) error) error {
+	space := func(_ context.Context, n int64, fn func(context.Context, string) error) error {
 		if n != 3 {
 			t.Fatal(n)
 		}
-		return fn(public)
+		return fn(t.Context(), public)
 	}
 	for range 2 {
 		if err = lib.Decide(t.Context(), db, 99, r.ID, "retry", "", space); err != nil {
@@ -132,7 +132,23 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if err = db.Create(&i).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err = lib.Remove(db, 99, true, got[0].ID, 0, noUpload); err == nil {
+	if err = lib.Remove(db, 99, true, got[0].ID, 0, noUpload, published.ID); err == nil {
 		t.Fatal("deleted referenced version")
+	}
+	if err := db.Delete(&i).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = lib.Remove(db, 99, true, got[0].ID, 0, noUpload, published.ID+1); err == nil {
+		t.Fatal("accepted a stale version set")
+	}
+	if err = lib.Remove(db, 99, true, got[0].ID, 0, noUpload, published.ID); err != nil {
+		t.Fatal(err)
+	}
+	history, err := lib.Reviews(db)
+	if err != nil || len(history) != 1 || history[0].Status != "removed" {
+		t.Fatal(history, err)
+	}
+	if _, err := os.Stat(refs[0].Source); !os.IsNotExist(err) {
+		t.Fatal("public files retained", err)
 	}
 }

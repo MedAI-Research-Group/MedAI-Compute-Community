@@ -2,7 +2,9 @@ package transfer
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
@@ -20,29 +22,79 @@ func notifyWorker() {
 // Run restores in-flight server copies, verifies completed uploads and retries
 // durable cleanup independently of the submitting browser's lifetime.
 func Run(ctx context.Context) {
+	// Keep housekeeping independent of the two bounded copy/verification
+	// workers. Deduplicate across periodic scans and explicit wakeups.
+	var active sync.Map
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	work := make(chan uint)
+	for range 2 {
+		workers.Go(func() {
+			for id := range work {
+				if ctx.Err() == nil {
+					runJob(ctx, id)
+				}
+				active.Delete(id)
+			}
+		})
+	}
+	defer close(work)
+	var queue []uint
+	scan := func() {
+		scanJobs(ctx, func(id uint, heavy bool) {
+			if _, busy := active.Load(id); busy {
+				return
+			}
+			if !heavy {
+				runJob(ctx, id)
+				return
+			}
+			active.Store(id, true)
+			queue = append(queue, id)
+		})
+	}
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	scan()
 	for ctx.Err() == nil {
-		recoverJobs(ctx)
+		var send chan uint
+		var next uint
+		if len(queue) > 0 {
+			send, next = work, queue[0]
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case send <- next:
+			queue = queue[1:]
 		case <-wake:
+			scan()
 		case <-tick.C:
+			scan()
 		}
 	}
 }
 
 func recoverJobs(ctx context.Context) {
-	var ids []uint
-	if global.GVA_DB.WithContext(ctx).Model(&Record{}).Where("cleanup = ? OR state IN ?", true, []string{"preparing", "running", "waiting", "paused", "failed", "verifying"}).Order("id").Pluck("id", &ids).Error != nil {
+	scanJobs(ctx, func(id uint, _ bool) { runJob(ctx, id) })
+}
+
+func scanJobs(ctx context.Context, schedule func(uint, bool)) {
+	var rows []Record
+	if global.GVA_DB.WithContext(ctx).Select("id", "state", "cleanup", "summary").Where("cleanup = ? OR state IN ?", true, []string{"preparing", "running", "waiting", "paused", "failed", "verifying"}).Order("id").Find(&rows).Error != nil {
 		return
 	}
-	for _, id := range ids {
+	for _, row := range rows {
 		if ctx.Err() != nil {
 			return
 		}
-		runJob(ctx, id)
+		var j Job
+		known := row.Summary != "" && json.Unmarshal([]byte(row.Summary), &j) == nil && row.State == j.State
+		if known && !row.Cleanup && row.State == "failed" && j.ExpiresAt == nil {
+			continue
+		}
+		heavy := !row.Cleanup && (row.State == "verifying" || row.State == "running" && (!known || !j.clientUpload()))
+		schedule(row.ID, heavy)
 	}
 }
 

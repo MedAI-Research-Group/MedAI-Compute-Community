@@ -43,7 +43,7 @@
 无卡提交传 cards=2 和 allowSwitch=true。缺少授权时保留原训练编号，外层状态为 queued，queue.status 为 authorization。此时不保留容量、排位或优先权。批准后按重新核验时刻入队。申请被撤回、驳回或过期后可重新申请，或直接撤回训练。已进入调度的任务在启动前失去授权会终止本次请求。
 
 - 预约提交附 startsAt 和 endsAt（RFC 3339），冲突时允许候补可传 waitlist=true。改期使用 /instance/gpuQueue 的 reschedule 操作，传 id、version、requestId 和新时段。改期失败保留原预约。
-- 短任务仅传 endsAt 并同时传 shortJob=true 和 confirmShutdown=true。确认后会按该时间强制关机，训练可能中断。
+- 短任务仅传 endsAt 并同时传 shortJob=true 和 confirmShutdown=true。确认后会按该时间强制关机，训练可能中断。短任务的定时关机只能提前，不可取消、延后或关闭中断。原无卡会话停止或更换后，调度巡检将释放失效的训练预约。
 - 升级通过 AutoMigrate 增加 GPURequest.TrainingWaitlist。双卡及预约命令的加密绑定包含时段与短任务选择。回退前先撤回待授权、排队和预约的训练。
 
 ## 结束动作和通知

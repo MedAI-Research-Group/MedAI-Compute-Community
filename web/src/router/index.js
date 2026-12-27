@@ -47,9 +47,13 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   if (to.name === 'SSO') return true
   const user = useUserStore()
-  const authenticated = await user.restore()
-  if (!authenticated) return to.name === 'Login' || { name: 'Login' }
-  if (to.name === 'Login') return { name: 'dashboard' }
+  if (to.name === 'Login' && user.restoreFailed) return true
+  if (!await user.restore()) {
+    if (to.name === 'Login') return true
+    user.rememberTarget(to)
+    return { name: 'Login' }
+  }
+  if (to.name === 'Login') return user.takeTarget()
   if (user.isAdmin && to.name === 'person') return true
   const authorized = new Set(flattenMenu(user.menu).map((item) => item.name))
   const allowed = authorized.has(to.name) && (!to.meta.adminOnly || user.isAdmin)

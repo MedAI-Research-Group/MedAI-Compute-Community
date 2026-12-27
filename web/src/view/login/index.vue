@@ -1,6 +1,10 @@
 <template>
   <WorkspaceAuth>
     <h1 class="medai-page-title">登录算力工作空间</h1>
+    <p v-if="user.restoreFailed" class="hint" role="alert">
+      暂时无法恢复会话，请检查网络后重试。
+      <el-button link type="primary" :disabled="busy" @click="retrySession">重试恢复</el-button>
+    </p>
     <div v-if="pulseLogin" class="login-source" role="group" aria-label="登录方式">
       <button v-for="option in methods" :key="option.value" type="button"
               :aria-pressed="method === option.value" :disabled="busy" @click="choose(option.value)">
@@ -82,6 +86,15 @@ async function loginWithPulse(credentials) {
   return true
 }
 
+async function retrySession() {
+  busy.value = true
+  try {
+    if (await user.restore()) await router.replace(user.takeTarget())
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submit() {
   if (busy.value || !username.value || !password.value) return
   busy.value = true
@@ -89,7 +102,7 @@ async function submit() {
   try {
     const credentials = { username: username.value, password: password.value }
     const ok = weekly.value ? await loginWithPulse(credentials) : await user.LoginIn(credentials)
-    if (ok) await router.replace({ name: 'dashboard' })
+    if (ok) await router.replace(user.takeTarget())
   } catch (failure) {
     error.value = failure.message || '登录失败，请稍后重试。'
   } finally {

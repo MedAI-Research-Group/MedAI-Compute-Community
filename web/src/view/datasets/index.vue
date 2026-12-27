@@ -5,7 +5,7 @@
       <div class="actions">
         <StorageQuota />
         <el-button @click="refresh">刷新</el-button>
-        <el-button @click="transfer()">传输中心</el-button>
+        <el-button v-if="canTransfer" @click="transfer()">传输中心</el-button>
         <el-button v-if="manage" type="primary" @click="start('create')">创建数据集</el-button>
       </div>
     </header>
@@ -56,12 +56,13 @@
     </div>
     <div v-if="visibleTasks.length" class="panel medai-card">
       <h2>关联传输任务</h2>
-      <div v-for="task in visibleTasks" :key="task.id" class="bar row">
+      <div v-for="task in visibleTasks.slice(0, taskLimit)" :key="task.id" class="bar row">
         <div>{{ task.name }} {{ task.number ? 'v' + task.number : '' }} · {{ label(task.status) }}
           <p v-if="task.reason">{{ task.reason }}</p>
         </div>
-        <el-button link type="primary" @click="router.push({ name: 'transfers', query: { id: task.id } })">查看任务</el-button>
+        <el-button v-if="canTransfer" link type="primary" @click="router.push({ name: 'transfers', query: { id: task.id } })">查看任务</el-button>
       </div>
+      <el-button v-if="visibleTasks.length > taskLimit" @click="taskLimit += 50">加载更多任务</el-button>
     </div>
     <div class="medai-card panel">
       <p v-if="!library && !error" role="status">正在读取数据集…</p>
@@ -120,9 +121,10 @@ import PublicationReviews from './PublicationReviews.vue'
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
-const visibility = ref('private')
+const visibility = ref(user.isReadOnly && !route.query.versionId ? 'public' : 'private')
 const personal = computed(() => visibility.value === 'private')
-const manage = computed(() => personal.value || user.isAdmin)
+const canTransfer = computed(() => user.isAdmin || user.isSelfServiceMember)
+const manage = computed(() => user.isAdmin || (personal.value && user.isSelfServiceMember))
 const library = shallowRef()
 const quota = computed(() => library.value?.quota)
 const datasets = computed(() => library.value?.datasets || [])
@@ -153,6 +155,8 @@ const labels = {
 }
 const label = state => labels[state] || state
 const matches = item => item.name.toLowerCase().includes(query.value.trim().toLowerCase())
+const taskLimit = ref(50)
+watch([query, status, visibility], () => { taskLimit.value = 50 })
 const visibleTasks = computed(() => tasks.value.filter(task => matches(task) && (!status.value || task.status === status.value)))
 const rows = computed(() => {
   const related = new Set(visibleTasks.value.map(task => task.datasetId))
@@ -191,7 +195,9 @@ async function refresh() {
     if (!selected.value) details.value = false
     if (status.value !== 'ready' && !states.value.includes(status.value)) status.value = ''
   } catch (err) {
-    if (!signal.aborted) throw err
+    if (!signal.aborted) error.value = '读取失败，请刷新重试'
+  } finally {
+    if (request?.signal === signal) request = undefined
   }
 }
 watch(() => route.query.versionId, id => {
@@ -210,7 +216,7 @@ watch(visibility, () => {
   refresh()
 }, { immediate: true })
 const timer = setInterval(() => {
-  if (!document.hidden && !creating.value && !details.value) refresh()
+  if (!request && !document.hidden && !creating.value && !details.value) refresh()
 }, 15000)
 onBeforeUnmount(() => {
   clearInterval(timer)

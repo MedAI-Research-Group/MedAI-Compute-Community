@@ -179,3 +179,21 @@ for (const entry of ['列表', '编辑']) {
     })
   }
 }
+
+test('禁用失败不会把启用中的账号显示为已禁用', async ({ page }) => {
+  const { row } = await openUsers(page)
+  await page.route('**/api/user/setUserInfo', route => route.fulfill({ json: { code: 7, msg: '未能禁用账号' } }))
+  await row.locator('.el-switch').click()
+  await expect(page.getByText('未能禁用账号')).toBeVisible()
+  await expect(row.getByRole('switch')).toBeChecked()
+})
+
+test('窄屏取消固定操作列，恢复桌面宽度后重新固定', async ({ page }) => {
+  const { row } = await openUsers(page)
+  const cell = row.locator('td').last()
+  await expect(cell).toHaveCSS('position', 'sticky')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(cell).not.toHaveCSS('position', 'sticky')
+  await page.setViewportSize({ width: 1720, height: 1000 })
+  await expect(cell).toHaveCSS('position', 'sticky')
+})

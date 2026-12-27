@@ -95,6 +95,7 @@ func (*InstanceApi) ModelQuota(c *gin.Context) {
 func (*InstanceApi) DeleteModel(c *gin.Context) {
 	var in struct {
 		ModelID, VersionID uint
+		VersionIDs         []uint
 		Confirm            bool
 	}
 	if !modelInput(c, &in) {
@@ -111,7 +112,7 @@ func (*InstanceApi) DeleteModel(c *gin.Context) {
 		response.FailWithMessage("请先确认删除范围", c)
 		return
 	}
-	err := lib.Remove(db, utils.GetUserID(c), modelAdmin(c), in.ModelID, in.VersionID, modeldelivery.Uploading)
+	err := lib.Remove(db, utils.GetUserID(c), modelAdmin(c), in.ModelID, in.VersionID, modeldelivery.Uploading, in.VersionIDs...)
 	modelResult(c, gin.H{}, err)
 }
 
@@ -188,14 +189,14 @@ func (*InstanceApi) ModelReviewFile(c *gin.Context) {
 	c.DataFromReader(http.StatusOK, size, "application/octet-stream", f, nil)
 }
 
-func withModelSpace(ctx context.Context, size int64, publish func(string) error) error {
-	return transfer.WithPublicSpace(ctx, size, func() error {
+func withModelSpace(ctx context.Context, size int64, publish func(context.Context, string) error) error {
+	return transfer.WithPublicSpace(ctx, size, func(ctx context.Context) error {
 		scope, err := instance.TransferTarget(ctx, "public", 0, 0)
 		if err != nil {
 			return err
 		}
 		defer scope.Close()
-		return publish(scope.LibraryRoot())
+		return publish(ctx, scope.LibraryRoot())
 	})
 }
 

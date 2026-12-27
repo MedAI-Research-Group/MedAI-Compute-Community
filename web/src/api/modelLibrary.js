@@ -2,7 +2,7 @@ import service from '@/utils/request'
 
 export const listModels = () => service.get('/models')
 export const getModelQuota = () => service.get('/models/quota')
-export const deleteModel = (modelId, versionId) => service.delete('/models', { data: { modelId, versionId, confirm: true } })
+export const deleteModel = (modelId, versionId, versionIds) => service.delete('/models', { data: { modelId, versionId, versionIds, confirm: true } })
 export const applyForPublication = data => service.post('/models/reviews', data)
 export const listModelReviews = () => service.get('/models/reviews')
 export const decideModelReview = data => service.post('/models/reviews/decision', data, { timeout: 0 })

@@ -890,9 +890,10 @@
           <el-icon><RefreshRight /></el-icon>手动刷新
         </el-button>
       </div>
+      <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" />
       <div class="logs-content" ref="logsContainer">
         <pre v-if="logsContent">{{ logsContent }}</pre>
-        <el-empty v-else-if="!logsLoading" description="暂无日志" />
+        <el-empty v-else-if="!logsLoading && !logsError" description="暂无日志" />
         <div v-if="logsLoading && !logsContent" class="logs-loading">
           <el-icon class="is-loading"><Loading /></el-icon>
           <span>加载中...</span>
@@ -1893,71 +1894,53 @@ const logsTail = ref('100')
 const currentLogsInstance = ref(null)
 const logsContainer = ref(null)
 const logsAutoRefresh = ref(true) // 默认开启自动刷新
-let logsRefreshTimer = null
+const logsError = ref('')
+let logsRefreshTimer
+let logsGeneration = 0
+
+const stopLogsAutoRefresh = () => {
+  clearTimeout(logsRefreshTimer)
+  logsGeneration++
+  logsLoading.value = false
+}
 
 const openLogsDialog = (row) => {
-  logsContent.value = ''
+  logsContent.value = logsError.value = ''
   currentLogsInstance.value = row
-  logsDialogVisible.value = true
-  logsAutoRefresh.value = true
+  logsDialogVisible.value = logsAutoRefresh.value = true
   refreshLogs()
-  startLogsAutoRefresh()
 }
 
 const refreshLogs = async () => {
-  const target = currentLogsInstance.value
-  if (!target) return
+  if (!logsDialogVisible.value || !currentLogsInstance.value) return
+  clearTimeout(logsRefreshTimer)
+  const generation = ++logsGeneration
   logsLoading.value = true
   try {
-    const res = await getContainerLogs({ 
-      ID: target.ID,
-      tail: logsTail.value 
-    })
-    if (currentLogsInstance.value !== target) return
-    if (res.code !== 0) {
-      logsContent.value = ''
-      stopLogsAutoRefresh()
-    } else {
-      logsContent.value = res.data || ''
-      // 滚动到底部
-      nextTick(() => {
-        if (logsContainer.value) {
-          logsContainer.value.scrollTop = logsContainer.value.scrollHeight
-        }
-      })
+    const res = await getContainerLogs({ ID: currentLogsInstance.value.ID, tail: logsTail.value })
+    if (generation !== logsGeneration) return
+    if (res.code !== 0) throw new Error(res.msg || '日志读取失败')
+    logsError.value = ''
+    logsContent.value = res.data || ''
+    await nextTick()
+    if (generation === logsGeneration && logsContainer.value) {
+      logsContainer.value.scrollTop = logsContainer.value.scrollHeight
     }
-  } catch (e) {
-    if (currentLogsInstance.value === target) logsContent.value = ''
+  } catch (error) {
+    if (generation !== logsGeneration) return
+    logsAutoRefresh.value = false
+    logsError.value = (error.message || '日志读取失败') + '，请手动刷新或重新开启自动刷新。'
   } finally {
-    if (currentLogsInstance.value === target) logsLoading.value = false
+    if (generation === logsGeneration) {
+      logsLoading.value = false
+      if (logsAutoRefresh.value) logsRefreshTimer = setTimeout(refreshLogs, 1000)
+    }
   }
 }
 
-// 开始自动刷新日志
-const startLogsAutoRefresh = () => {
-  stopLogsAutoRefresh()
-  if (logsAutoRefresh.value) {
-    logsRefreshTimer = setInterval(() => {
-      refreshLogs()
-    }, 1000)
-  }
-}
-
-// 停止自动刷新日志
-const stopLogsAutoRefresh = () => {
-  if (logsRefreshTimer) {
-    clearInterval(logsRefreshTimer)
-    logsRefreshTimer = null
-  }
-}
-
-// 切换自动刷新
-const toggleLogsAutoRefresh = (val) => {
-  if (val) {
-    startLogsAutoRefresh()
-  } else {
-    stopLogsAutoRefresh()
-  }
+const toggleLogsAutoRefresh = (enabled) => {
+  if (enabled) refreshLogs()
+  else clearTimeout(logsRefreshTimer)
 }
 
 // ============== 终端相关 ==============

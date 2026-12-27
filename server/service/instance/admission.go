@@ -122,6 +122,19 @@ func applyContainerState(ctx context.Context, inst *model.Instance, node *comput
 		if action == "start" && before == "running" {
 			return nil
 		}
+		if action == "restart" && before == "running" && len(inst.GPUDeviceIDs) > 0 {
+			var plan model.ShutdownPlan
+			if err := global.GVA_DB.WithContext(ctx).Where("instance_id = ? AND status = ?", inst.ID, "pending").Find(&plan).Error; err != nil {
+				return errPlan
+			}
+			restoreShortDeadline(&plan)
+			if plan.HardDeadline != nil {
+				key, _, err := shutdownRun(ctx, *inst, node)
+				if err != nil || key == plan.RunKey {
+					return errors.New("短任务不能直接重启，请先关机释放资源")
+				}
+			}
+		}
 		if node.DeletedAt.Valid || !value(node.IsOnShelf) {
 			return fmt.Errorf("节点未上架，请联系管理员")
 		}

@@ -97,7 +97,7 @@
           <p v-if="draft.visibility === 'private'" class="hint">仅本人可见。公开共享需在入库后另行申请。</p>
         </template>
         <p class="estimate"><span v-if="ssh">提交清单后核算用量</span><span v-else>预计峰值 <b>{{ displayBytes(peak) }}</b></span>&emsp;可用 <b>{{ space >= 0 ? displayBytes(space) : '未核实' }}</b></p>
-        <p v-if="space === -1 || space < peak" role="alert">{{ space === -1 ? '硬配额未生效，请联系管理员' : '空间不足，请减少文件或清理存储' }}</p>
+        <p v-if="space === -1 || space < peak" role="alert">{{ space === -1 ? spaceMessage(overview, pool) : '空间不足，请减少文件或清理存储' }}</p>
       </section>
     </div>
     <h3>03&emsp;用途与授权</h3>
@@ -116,7 +116,7 @@ import { computed, reactive, ref, shallowRef } from 'vue'
 import { useUserStore } from '@/pinia/modules/user'
 import { displayBytes } from '@/utils/hostFormat'
 import LocalFiles from './LocalFiles.vue'
-import { request, kinds, sources } from './transfer'
+import { request, kinds, sources, spaceMessage } from './transfer'
 
 const props = defineProps({ initial: Object, overview: Object })
 const emit = defineEmits(['close', 'submitted'])
@@ -151,7 +151,8 @@ const join = name => [folder.value, name].filter(Boolean).join('/')
 const size = computed(() => selection.value?.files.reduce((n, f) => n + f.size, 0) || 0)
 const archive = computed(() => draft.kind === 'dataset' && !selection.value?.folder && /\.(zip|tar\.gz)$/i.test(selection.value?.files[0]?.path || ''))
 const peak = computed(() => size.value + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
-const space = computed(() => props.overview.space?.[workspace.value ? 'workspace' : draft.visibility])
+const pool = computed(() => workspace.value ? 'workspace' : draft.visibility)
+const space = computed(() => props.overview.space?.[pool.value] ?? -1)
 let revision = 0
 function resetSource() {
   revision++

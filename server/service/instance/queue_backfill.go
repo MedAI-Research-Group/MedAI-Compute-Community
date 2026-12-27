@@ -61,5 +61,5 @@ func queueShutdown(ctx context.Context, next model.Instance) (*model.ShutdownPla
 	if err != nil || !a.shortUntil.After(time.Now().Add(5*time.Minute)) {
 		return nil, errPlan
 	}
-	return &model.ShutdownPlan{InstanceID: next.ID, OwnerID: uint(value(next.UserId)), RunKey: key, Revision: uuid.NewString(), At: a.shortUntil.UTC(), Interrupt: true, Status: "pending", Reason: "短任务已同意到点关机"}, nil
+	return &model.ShutdownPlan{InstanceID: next.ID, OwnerID: uint(value(next.UserId)), RunKey: key, Revision: uuid.NewString(), At: a.shortUntil.UTC(), HardDeadline: a.shortUntil, Interrupt: true, Status: "pending", Reason: "短任务已同意到点关机"}, nil
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -377,4 +378,37 @@ func TestDeliveryIncompleteModel(t *testing.T) {
 		t.Fatal("incomplete model published", err)
 	}
 	d.stage(0)
+}
+
+func TestPublicCopySharesCapacityWithoutBlockingAdmission(t *testing.T) {
+	ctx := setup(t)
+	old := capacity
+	defer func() { capacity = old }()
+	free := int64(100)
+	capacity = func(context.Context, string, uint) (int64, int64, uint64, error) { return free, free, 1, nil }
+	err := WithPublicSpace(ctx, 60, func(copyCtx context.Context) error {
+		if !admission.TryLock() {
+			t.Fatal("copy held the admission lock")
+		}
+		admission.Unlock()
+		if _, err := filemanager.PublicationWriter(copyCtx, io.Discard).Write(make([]byte, 20)); err != nil {
+			return err
+		}
+		free -= 20
+		for _, pool := range []string{"private", "public"} {
+			if n, _, err := available(ctx, pool, 0, 0); err != nil || n != 40 {
+				t.Fatal(pool, n, err)
+			}
+		}
+		if err := WithPublicSpace(ctx, 41, func(context.Context) error { return nil }); !errors.Is(err, errCapacity) {
+			t.Fatal(err)
+		}
+		return errConflict
+	})
+	if !errors.Is(err, errConflict) {
+		t.Fatal(err)
+	}
+	if n, _, err := available(ctx, "public", 0, 0); err != nil || n != free {
+		t.Fatal(n, err)
+	}
 }

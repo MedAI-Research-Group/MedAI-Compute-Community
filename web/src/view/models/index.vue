@@ -223,7 +223,7 @@ async function remove(all) {
   if (!ok) return
   busy.value = true
   try {
-    const res = await deleteModel(item.id, all ? undefined : target.id)
+    const res = await deleteModel(item.id, all ? undefined : target.id, all ? item.versions.map(v => v.id) : undefined)
     if (res.code === 0) {
       await showVersion()
       ElMessage.success('删除成功')

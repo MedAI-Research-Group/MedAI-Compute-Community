@@ -112,20 +112,17 @@
         <el-table-column align="left" label="启用" min-width="150">
           <template #default="scope">
             <el-switch
-              v-model="scope.row.enable"
+              :model-value="scope.row.enable"
+              :loading="savingEnable.has(scope.row.ID)"
               inline-prompt
               :active-value="1"
               :inactive-value="2"
-              @change="
-                () => {
-                  switchEnable(scope.row)
-                }
-              "
+              @change="value => switchEnable(scope.row, value)"
             />
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" :min-width="appStore.operateMinWith" fixed="right">
+        <el-table-column label="操作" :min-width="appStore.operateMinWith" :fixed="appStore.compactTable ? false : 'right'">
           <template #default="scope">
             <el-button
               type="primary"
@@ -692,15 +689,19 @@
     addUserDialog.value = true
   }
 
-  const switchEnable = async (row) => {
-    const req = userProfile(row)
-    const res = await setUserInfo(req)
-    if (res.code === 0) {
-      ElMessage({
-        type: 'success',
-        message: `${req.enable === 2 ? '禁用' : '启用'}成功`
-      })
+  const savingEnable = ref(new Set())
+  const switchEnable = async (row, enable) => {
+    if (savingEnable.value.has(row.ID)) return
+    savingEnable.value.add(row.ID)
+    try {
+      const res = await setUserInfo(userProfile({ ...row, enable }, row.enable))
+      if (res.code === 0) {
+        row.enable = enable
+        ElMessage.success(enable === 2 ? '禁用成功' : '启用成功')
+      }
       await getTableData()
+    } finally {
+      savingEnable.value.delete(row.ID)
     }
   }
 </script>

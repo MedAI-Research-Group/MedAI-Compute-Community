@@ -127,7 +127,8 @@ func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
 	if global.GVA_DB.WithContext(ctx).Model(&model.WorkDirectory{}).Select("id", "name").Where("owner_id = ?", actor).Order("id").Find(&dirs).Error != nil {
 		return nil, errors.New("工作目录不可用")
 	}
-	return gin.H{"jobs": jobs, "sources": sources, "directories": dirs, "space": transfer.Space(ctx, actor, admin), "chunkSize": transfer.ChunkSize, "ssh": jumpbox.Status()}, nil
+	space, reasons := transfer.Space(ctx, actor, admin)
+	return gin.H{"jobs": jobs, "sources": sources, "directories": dirs, "space": space, "spaceReasons": reasons, "chunkSize": transfer.ChunkSize, "ssh": jumpbox.Status()}, nil
 }
 
 func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {

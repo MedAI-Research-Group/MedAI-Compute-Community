@@ -313,6 +313,11 @@ func provisionInstance(ctx context.Context, inst *instanceModel.Instance, passwo
 		if len(inst.ModelMounts) != 0 && strings.Contains(err.Error(), filemanager.DatasetRoot()) {
 			err = errors.New("模型挂载失败，请核对版本文件和读取权限")
 		}
+		if containerID == "" && containerConfig.workspacePath != "" {
+			// The container is gone, but its entrypoint may have written /data.
+			// If registration fails the creating row remains for normal recovery.
+			return errors.Join(fmt.Errorf("创建Docker容器失败: %w", err), releaseProvision(global.GVA_DB, inst, containerConfig.workspacePath, identity.UnixID))
+		}
 		return errors.Join(fmt.Errorf("创建Docker容器失败: %w", err),
 			finishFailedProvision(inst, containerID, containerName, containerConfig.workspacePath))
 	}

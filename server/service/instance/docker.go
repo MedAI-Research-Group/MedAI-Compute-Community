@@ -285,8 +285,8 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 		config.workspacePath = dataPath
 		defer func() {
 			if err != nil && containerID == "" {
-				if cleanupErr := storage.Remove(name); cleanupErr != nil {
-					err = errors.Join(err, cleanupErr)
+				if cleanupErr := storage.RemoveEmpty(name); cleanupErr != nil {
+					err = errors.Join(err, errors.New("工作目录未清空，已保留并进入恢复流程"))
 				} else {
 					config.workspacePath = ""
 				}
@@ -387,7 +387,7 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 		err = verifyLayer(ctx, cli, resp.ID, config.SystemDiskGB)
 	}
 	if err == nil && config.restore != nil {
-		if _, err := cli.CopyToContainer(ctx, resp.ID, client.CopyToContainerOptions{DestinationPath: "/", Content: config.restore.layer, CopyUIDGID: true}); err != nil {
+		if _, err = cli.CopyToContainer(ctx, resp.ID, client.CopyToContainerOptions{DestinationPath: "/", Content: config.restore.layer, CopyUIDGID: true}); err != nil {
 			err = errors.New("恢复环境失败，请检查系统盘额度和快照")
 		}
 	}

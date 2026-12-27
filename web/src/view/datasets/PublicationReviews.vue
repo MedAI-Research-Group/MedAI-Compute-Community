@@ -4,7 +4,7 @@
     <article v-for="review in reviews" :key="review.id">
       <strong>{{ review.name }} v{{ review.number }}</strong> · {{ labels[review.status] || review.status }}
       <p v-if="review.reason">{{ review.reason }}</p>
-      <el-button v-if="admin" link type="primary" @click="open(review)">{{ review.status === 'failed' ? '处理发布失败' : '核验申请' }}</el-button>
+      <el-button v-if="admin && review.status !== 'publishing'" link type="primary" @click="open(review)">{{ review.status === 'failed' ? '处理发布失败' : '核验申请' }}</el-button>
     </article>
     <el-dialog v-if="selected" v-model="show" title="公开审核" width="min(1060px, 96vw)" destroy-on-close>
       <strong>{{ selected.name }} v{{ selected.number }}</strong>
@@ -39,7 +39,7 @@ import FileManager from '@/components/fileManager/index.vue'
 
 const props = defineProps({ reviews: Array, admin: Boolean })
 const emit = defineEmits(['changed'])
-const labels = { pending: '待审核', failed: '发布失败', approved: '已公开', rejected: '已驳回', cancelled: '已终止', removed: '公开副本已删除' }
+const labels = { pending: '待审核', publishing: '后台发布中，可关闭页面', failed: '发布失败', approved: '已公开', rejected: '已驳回', cancelled: '已终止', removed: '公开副本已删除' }
 const show = ref(false)
 const busy = ref(false)
 const reason = ref('')
@@ -56,8 +56,8 @@ async function decide(action) {
   if (busy.value) return
   busy.value = true
   try {
-    const result = await decidePublication({ id: selected.value.id, action, reason: reason.value.trim() })
-    if (result.code === 0) ElMessage.success('已处理公开申请')
+    const result = await decidePublication({ id: selected.value.id, action, reason: reason.value.trim(), background: ['approve', 'retry'].includes(action) || undefined })
+    if (result.code === 0) ElMessage.success(result.data?.status === 'publishing' ? '已提交后台发布，可关闭页面' : '已处理公开申请')
     show.value = false
     emit('changed')
   } finally {

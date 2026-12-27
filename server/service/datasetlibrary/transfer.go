@@ -47,16 +47,11 @@ func (v Viewer) tasks(db *gorm.DB, visibility model.DatasetVisibility) ([]Task, 
 	}
 	tasks := []Task{}
 	if visibility == model.DatasetPrivate || v.Admin {
-		var rows []transfer.Record
-		query := db.Select("id", "job")
-		if visibility == model.DatasetPrivate {
-			query = query.Where("owner_id = ?", v.ID)
-		}
-		if query.Order("id desc").Find(&rows).Error != nil {
+		jobs, err := transfer.List(db.Statement.Context, v.ID, visibility == model.DatasetPublic)
+		if err != nil {
 			return nil, 0, errUnavailable
 		}
-		for _, r := range rows {
-			j := r.Job
+		for _, j := range jobs {
 			if j.Kind != "dataset" || j.Visibility != string(visibility) {
 				continue
 			}
@@ -66,7 +61,7 @@ func (v Viewer) tasks(db *gorm.DB, visibility model.DatasetVisibility) ([]Task, 
 			if j.State == "failed" {
 				reason = j.Message
 			}
-			tasks = append(tasks, Task{r.ID, dataset, j.Name, number, j.State, reason})
+			tasks = append(tasks, Task{j.ID, dataset, j.Name, number, j.State, reason})
 		}
 	}
 	return tasks, uint64(reserved), nil

@@ -61,8 +61,12 @@ func CurrentShutdownPlan(ctx context.Context, id, owner uint, change *ShutdownCh
 	if db.Where("instance_id = ? AND owner_id = ?", id, owner).Find(&p).Error != nil {
 		return p, errPlan
 	}
+	restoreShortDeadline(&p)
 	// Cancellation must remain available during an outage.
 	if change != nil && change.Cancel {
+		if p.HardDeadline != nil {
+			return p, errors.New("短任务的强制关机计划不能取消")
+		}
 		if p.Status != "pending" || change.Revision != p.Revision || change.RunKey != p.RunKey {
 			return p, errPlan
 		}
@@ -76,7 +80,7 @@ func CurrentShutdownPlan(ctx context.Context, id, owner uint, change *ShutdownCh
 	key, _, err := shutdownRun(ctx, inst, node)
 	if err != nil || value(inst.ContainerStatus) != "running" {
 		if change == nil && p.Status == "pending" {
-			p.Reason = "暂时无法核实运行，可取消计划"
+			p.Reason = "暂时无法核实运行，请稍后重试"
 			return p, nil
 		}
 		return p, errPlan
@@ -93,8 +97,19 @@ func CurrentShutdownPlan(ctx context.Context, id, owner uint, change *ShutdownCh
 	if !change.At.After(time.Now()) || change.At.Year() > 9999 {
 		return p, errors.New("请选择未来的关机时间")
 	}
+	if p.Status == "pending" && p.HardDeadline != nil && (!change.Interrupt || change.At.After(*p.HardDeadline)) {
+		return p, errors.New("短任务须允许中断，且不得晚于原定截止时间")
+	}
 	p.At, p.Interrupt, p.Revision, p.Reminded, p.Status, p.Reason = change.At.UTC(), change.Interrupt, uuid.NewString(), false, "pending", ""
 	return p, saveShutdown(db, p)
+}
+
+// Recognize short jobs admitted before the deadline column existed.
+func restoreShortDeadline(p *model.ShutdownPlan) {
+	if p.Status == "pending" && p.HardDeadline == nil && p.Reason == "短任务已同意到点关机" {
+		deadline := p.At
+		p.HardDeadline = &deadline
+	}
 }
 
 func saveShutdown(db *gorm.DB, p model.ShutdownPlan) error {
@@ -128,6 +143,7 @@ func runShutdown(ctx context.Context, clock func() time.Time, expected model.Shu
 	if err := db.Where("instance_id = ? AND revision = ? AND status = ?", expected.InstanceID, expected.Revision, expected.Status).Find(&p).Error; err != nil || p.InstanceID == 0 {
 		return err
 	}
+	restoreShortDeadline(&p)
 	notify := func(kind, msg string) error {
 		return Notify(ctx, p.OwnerID, "timer", p.Revision+"-"+kind, fmt.Sprintf("实例 #%d · %s", p.InstanceID, msg))
 	}
@@ -187,7 +203,14 @@ func runShutdown(ctx context.Context, clock func() time.Time, expected model.Shu
 		return finish("expired", "run_changed", "运行批次已变化，原定时关机已失效")
 	}
 	postpone := func(code, msg string) error {
+		if p.HardDeadline != nil && !clock().Before(*p.HardDeadline) {
+			// Keep the deadline intact and retry identity verification next tick.
+			return errors.New(msg)
+		}
 		p.At, p.Revision, p.Reminded = clock().UTC().Add(10*time.Minute), uuid.NewString(), false
+		if p.HardDeadline != nil && p.At.After(*p.HardDeadline) {
+			p.At = *p.HardDeadline
+		}
 		return finish("pending", code, msg+"，关机延期至 "+planTime(p.At))
 	}
 	if err != nil || value(inst.ContainerStatus) != "running" {
@@ -195,6 +218,13 @@ func runShutdown(ctx context.Context, clock func() time.Time, expected model.Shu
 			return nil
 		}
 		return postpone("unknown_state", "无法核实实例身份或状态")
+	}
+	due := p.HardDeadline != nil && !now.Before(*p.HardDeadline)
+	if due && !p.Reminded {
+		p.Reminded = true
+		if err := saveShutdown(db, p); err != nil {
+			return err
+		}
 	}
 	if !p.Reminded {
 		if !now.Before(p.At) {
@@ -213,7 +243,7 @@ func runShutdown(ctx context.Context, clock func() time.Time, expected model.Shu
 	if now.Before(p.At) {
 		return nil
 	}
-	if now.Sub(p.At) > 2*time.Minute {
+	if !due && now.Sub(p.At) > 2*time.Minute {
 		return postpone("delayed", "巡检延迟，重新提醒")
 	}
 	if !p.Interrupt {
@@ -235,7 +265,7 @@ func runShutdown(ctx context.Context, clock func() time.Time, expected model.Shu
 		return postpone("unknown_run", "无法再次核实运行批次")
 	}
 	checked := clock()
-	if checked.Before(p.At) || checked.Sub(p.At) > 2*time.Minute {
+	if checked.Before(p.At) || !due && checked.Sub(p.At) > 2*time.Minute {
 		return postpone("delayed", "复核时间超出计划范围")
 	}
 	if err := claimShutdown(db, inst, &p, checked, run); err != nil {

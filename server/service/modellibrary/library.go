@@ -34,8 +34,8 @@ type Model struct {
 
 type Version struct {
 	ID           uint              `json:"id"`
-	ModelID      uint              `json:"modelId" gorm:"uniqueIndex:library_model_version"`
-	Version      string            `json:"version" gorm:"size:80;uniqueIndex:library_model_version"`
+	ModelID      uint              `json:"modelId" gorm:"uniqueIndex:library_live_version"`
+	Version      string            `json:"version" gorm:"size:80;uniqueIndex:library_live_version"`
 	Source       string            `json:"source" gorm:"size:200"`
 	Size         int64             `json:"size"`
 	Files        []File            `json:"files" gorm:"serializer:json;type:text"`
@@ -43,6 +43,9 @@ type Version struct {
 	ReadyAt      time.Time         `json:"readyAt"`
 	Directory    string            `json:"-" gorm:"size:64"`
 	TaskKey      string            `json:"-" gorm:"size:64;uniqueIndex"`
+	RetiredID    uint              `json:"-" gorm:"not null;default:0;uniqueIndex:library_live_version"`
+	CleanupPool  string            `json:"-" gorm:"size:12;index"`
+	CleanupOwner uint              `json:"-"`
 	DeletedAt    gorm.DeletedAt    `json:"-"`
 	MountPath    string            `json:"mountPath" gorm:"-"`
 	Instances    []Reference       `json:"instances" gorm:"-"`

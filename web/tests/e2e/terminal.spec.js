@@ -71,3 +71,24 @@ for (const role of ['member', 'second member', 'admin', 'legacy']) test.describe
     await page.keyboard.press('Escape')
   })
 })
+
+test('自动刷新失败时保留已有日志，重新打开开关后恢复', async ({ page }) => {
+  const list = [{ ID: 8, name: 'training-a', userId: 1, containerId: 'a', containerStatus: 'running' }]
+  await page.route('**/api/instance/getInstanceList*', route => route.fulfill({ json: { code: 0, data: { list, total: 1 } } }))
+  let count = 0
+  await page.route('**/api/instance/getContainerLogs*', route => {
+    count++
+    return route.fulfill({ json: count === 2 ? { code: 7, msg: '读取中断' } : { code: 0, data: count === 1 ? '第一行' : '第二行' } })
+  })
+  await page.goto('/#/sso?code=' + 't'.repeat(43))
+  await expect(page.getByRole('heading', { name: /算力总览/ })).toBeVisible()
+  await page.goto('/#/layout/instance')
+  await page.getByRole('row', { name: /training-a/ }).getByRole('button', { name: '日志' }).click()
+  const dialog = page.getByRole('dialog', { name: '容器日志' })
+  await expect(dialog).toContainText('重新开启自动刷新')
+  await expect(dialog).toContainText('第一行')
+  await expect(dialog.getByRole('switch')).not.toBeChecked()
+  await dialog.locator('.el-switch__core').click()
+  await expect(dialog).toContainText('第二行')
+  await expect(dialog.getByRole('switch')).toBeChecked()
+})

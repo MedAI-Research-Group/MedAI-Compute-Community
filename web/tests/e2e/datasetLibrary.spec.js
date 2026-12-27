@@ -222,5 +222,5 @@ test('管理员可重试发布，核验权限已收回', async ({ page }) => {
   await button(page, '处理发布失败').click()
   await expect(page.getByRole('region', { name: '在线文件管理器' })).toHaveCount(0)
   await button(page, '重试发布').click()
-  await expect.poll(() => decision).toEqual({ id: 19, action: 'retry', reason: '' })
+  await expect.poll(() => decision).toEqual({ id: 19, action: 'retry', reason: '', background: true })
 })

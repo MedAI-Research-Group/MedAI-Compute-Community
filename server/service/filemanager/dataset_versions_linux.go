@@ -237,7 +237,7 @@ func (s *Scope) scanVersion(ctx context.Context, dst *os.Root, grant bool) ([]in
 				return err
 			}
 			defer out.Close()
-			w = io.MultiWriter(out, hash)
+			w = io.MultiWriter(PublicationWriter(ctx, out), hash)
 		}
 		size, err := io.Copy(w, transferReader{ctx, f})
 		if err != nil {

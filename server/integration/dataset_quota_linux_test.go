@@ -131,7 +131,13 @@ func TestDatasetProjectQuota(t *testing.T) {
 		t.Fatal("unmetered public copy")
 	}
 	limit("public")
-	decide("retry", 0)
+	expectFileResponse(t, f.json("PUT", reviewURL, f.admin, map[string]any{"id": review.ID, "action": "retry", "background": true}), 0, &review)
+	if review.Status != "publishing" {
+		t.Fatal("expected durable publication", review.Status)
+	}
+	// A fresh worker can finish the request without the original browser.
+	datasetlibrary.ProcessPublications(t.Context())
+	datasetlibrary.ProcessPublications(t.Context())
 	decide("approve", 0)
 	public := library(other, "public")
 	if len(public.Datasets) != 1 || len(public.Datasets[0].Versions) != 1 || public.Datasets[0].Versions[0].Number != 1 {

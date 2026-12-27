@@ -58,6 +58,15 @@ func (s *WorkspaceStorage) Create(name string) error {
 	return s.scope.root.Mkdir(name, 0700)
 }
 
+// RemoveEmpty rolls back a failed allocation without unlinking files written
+// by an entrypoint that ran before the initial health check.
+func (s *WorkspaceStorage) RemoveEmpty(name string) error {
+	if err := checkStorageName(name); err != nil {
+		return err
+	}
+	return s.scope.root.Remove(name)
+}
+
 func (s *WorkspaceStorage) Remove(name string) error {
 	workspace, err := s.Open(name)
 	if errors.Is(err, fs.ErrNotExist) {

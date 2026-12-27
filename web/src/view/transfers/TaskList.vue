@@ -10,7 +10,7 @@
         <option value="all">全部申请</option><option value="pending">待我审批</option><option value="reviewed">已处理</option>
       </select>
     </div>
-    <article v-for="item in filtered" :key="item.id" class="row task">
+    <article v-for="item in filtered.slice(0, limit)" :key="item.id" class="row task">
       <div class="summary">
         <strong>{{ item.name }}</strong>
         <div class="hint">#{{ item.id }} · {{ sources[item.source] }} → {{ kinds[item.kind] }} {{ item.version }}
@@ -27,6 +27,7 @@
       <button v-if="item.ownerId === actor && ['preparing', 'pending'].includes(item.state)" :disabled="busy" @click="$emit('withdraw', item)">撤回</button>
       <button @click="$emit('detail', item.id)">详情</button>
     </article>
+    <button v-if="filtered.length > limit" @click="limit += 50">加载更多任务</button>
     <div v-if="!filtered.length" class="empty">
       <h3>{{ jobs.length ? '没有符合条件的任务' : '暂无传输任务' }}</h3>
       <p class="hint">{{ jobs.length ? '请检查名称和筛选条件' : '新建传输，选择本地上传、SSH 直传、工作目录或已授权的服务器来源。' }}</p>
@@ -34,7 +35,7 @@
   </section>
 </template>
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { displayBytes } from '@/utils/hostFormat'
 import { kinds, sources, states, progressValue } from './transfer'
 
@@ -43,6 +44,8 @@ defineEmits(['withdraw', 'detail'])
 const search = ref('')
 const state = ref('')
 const view = ref('all')
+const limit = ref(50)
+watch([search, state, view], () => { limit.value = 50 })
 const filtered = computed(() => props.jobs.filter(j =>
   (!search.value || j.name.toLowerCase().includes(search.value.toLowerCase())) &&
   (!state.value || j.state === state.value) &&

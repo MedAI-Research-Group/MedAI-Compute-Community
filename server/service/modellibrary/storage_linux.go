@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
@@ -197,8 +198,8 @@ func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
 
 // Remove holds the same row locks as admission and review submission. Hide
 // content in the database before unlinking so a rollback never loses files.
-func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading func(*gorm.DB, uint, map[string]bool) (bool, error)) error {
-	var paths []string
+func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading func(*gorm.DB, uint, map[string]bool) (bool, error), expected ...uint) error {
+	var pending []Version
 	remove := func(tx *gorm.DB) error {
 		var m Model
 		if modelID == 0 || tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, modelID).Error != nil ||
@@ -206,8 +207,19 @@ func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, upload
 			return ErrDenied
 		}
 		var versions []Version
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("model_id = ?", modelID).Find(&versions).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("model_id = ?", modelID).Order("id").Find(&versions).Error; err != nil {
 			return err
+		}
+		if versionID == 0 {
+			slices.Sort(expected)
+			if len(versions) != len(expected) {
+				return Message("模型版本已变化，请刷新后重新确认")
+			}
+			for i, v := range versions {
+				if v.ID != expected[i] {
+					return Message("模型版本已变化，请刷新后重新确认")
+				}
+			}
 		}
 		whole := versionID == 0 || len(versions) == 1
 		keys := make(map[string]bool)
@@ -245,16 +257,22 @@ func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, upload
 			if n != 0 {
 				return Message("请先完成公开审核、重试或终止发布")
 			}
-			p, err := versionPath(m, v)
-			if err != nil {
+			if _, err := versionPath(m, v); err != nil {
 				return err
 			}
-			paths = append(paths, p)
-			if err = tx.Delete(&v).Error; err != nil {
-				return err
+			if m.Visibility == "public" {
+				if err := tx.Model(&Review{}).Where("published_id = ? AND status = ?", v.ID, "published").Update("status", "removed").Error; err != nil {
+					return err
+				}
 			}
+			v.CleanupPool, v.CleanupOwner = m.Visibility, m.OwnerID
+			res := tx.Model(&v).Updates(map[string]any{"retired_id": v.ID, "cleanup_pool": v.CleanupPool, "cleanup_owner": v.CleanupOwner, "deleted_at": tx.NowFunc()})
+			if res.Error != nil || res.RowsAffected != 1 {
+				return ErrStorage
+			}
+			pending = append(pending, v)
 		}
-		if len(paths) == 0 {
+		if len(pending) == 0 {
 			return ErrDenied
 		}
 		if whole {
@@ -268,10 +286,50 @@ func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, upload
 	if err != nil {
 		return err
 	}
-	for _, p := range paths {
-		if err = os.RemoveAll(p); err != nil {
-			return Message("版本已下架，部分文件清理失败，请联系管理员")
-		}
+	if !cleanupVersions(db.WithContext(context.WithoutCancel(db.Statement.Context)), pending) {
+		return Message("版本已下架，部分文件清理未完成，系统将自动重试")
 	}
 	return nil
+}
+
+// Task and review directories have globally unique, never-reused names.
+// Persist their scope before deleting the parent model, and acknowledge each
+// unlink independently so a single offline collection cannot block the rest.
+func cleanupVersions(db *gorm.DB, rows []Version) bool {
+	ok := true
+	for _, v := range rows {
+		root, err := Collection(v.CleanupPool, v.CleanupOwner)
+		store := filepath.Join(root, ".models")
+		if err != nil || !validDirectory(v.Directory) || v.Directory != v.TaskKey || verifyRoot(store) != nil || os.RemoveAll(filepath.Join(store, v.Directory)) != nil {
+			ok = false
+			continue
+		}
+		if db.Unscoped().Model(&Version{}).Where("id = ? AND deleted_at IS NOT NULL", v.ID).Updates(map[string]any{"cleanup_pool": "", "cleanup_owner": 0}).Error != nil {
+			ok = false
+		}
+	}
+	return ok
+}
+
+func RunCleanup(ctx context.Context, db *gorm.DB) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	db = db.WithContext(ctx)
+	for ctx.Err() == nil {
+		var after uint
+		for ctx.Err() == nil {
+			var rows []Version
+			err := db.Unscoped().Select("id", "directory", "task_key", "cleanup_pool", "cleanup_owner").Where("deleted_at IS NOT NULL AND cleanup_pool IN ? AND id > ?", []string{"public", "private"}, after).Order("id").Limit(32).Find(&rows).Error
+			if err != nil || len(rows) == 0 {
+				break
+			}
+			cleanupVersions(db, rows)
+			after = rows[len(rows)-1].ID
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }

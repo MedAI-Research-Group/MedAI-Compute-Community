@@ -19,6 +19,11 @@ func datasetViewer(c *gin.Context) datasetlibrary.Viewer {
 	return datasetlibrary.Viewer{ID: utils.GetUserID(c), Admin: utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority}
 }
 
+func canManageDatasets(c *gin.Context, viewer datasetlibrary.Viewer) bool {
+	claims := utils.GetUserInfo(c)
+	return viewer.Admin || claims != nil && claims.IsSelfServiceMember()
+}
+
 func datasetResult(c *gin.Context, result any, err error) {
 	if errors.Is(err, datasetlibrary.ErrAccess) {
 		response.NoPermission(c)
@@ -43,6 +48,10 @@ func (*InstanceApi) DatasetLibrary(c *gin.Context) {
 
 func (*InstanceApi) DatasetImpact(c *gin.Context) {
 	viewer := datasetViewer(c)
+	if !canManageDatasets(c, viewer) {
+		response.NoPermission(c)
+		return
+	}
 	id, err := utils.ParseComputeID(c.Query("datasetId"))
 	version, e := utils.ParseComputeID(c.DefaultQuery("versionId", "0"))
 	if err != nil || id == 0 || e != nil || len(c.QueryArray("datasetId")) != 1 || len(c.QueryArray("versionId")) > 1 {
@@ -55,6 +64,10 @@ func (*InstanceApi) DatasetImpact(c *gin.Context) {
 
 func (*InstanceApi) DeleteDataset(c *gin.Context) {
 	viewer := datasetViewer(c)
+	if !canManageDatasets(c, viewer) {
+		response.NoPermission(c)
+		return
+	}
 	var input struct {
 		DatasetID, VersionID uint
 		Confirmation         string
@@ -70,6 +83,10 @@ func (*InstanceApi) DeleteDataset(c *gin.Context) {
 
 func (*InstanceApi) DatasetReview(c *gin.Context) {
 	viewer := datasetViewer(c)
+	if !canManageDatasets(c, viewer) {
+		response.NoPermission(c)
+		return
+	}
 	if c.Request.Method == http.MethodPost {
 		var input datasetlibrary.Application
 		if c.ShouldBindJSON(&input) != nil || input.VersionID == 0 {
@@ -89,6 +106,7 @@ func (*InstanceApi) DatasetReview(c *gin.Context) {
 	var input struct {
 		ID             uint
 		Action, Reason string
+		Background     bool
 	}
 	if c.ShouldBindJSON(&input) != nil || input.ID == 0 {
 		response.FailWithMessage("请核对审核操作", c)
@@ -99,7 +117,13 @@ func (*InstanceApi) DatasetReview(c *gin.Context) {
 	case "approve", "reject", "cancel", "retry":
 		c.Set("datasetDecision", input.Action)
 	}
-	review, err := viewer.Decide(c.Request.Context(), input.ID, input.Action, input.Reason)
+	var review model.DatasetReview
+	var err error
+	if input.Background && (input.Action == "approve" || input.Action == "retry") {
+		review, err = viewer.QueuePublication(c.Request.Context(), input.ID, input.Action)
+	} else {
+		review, err = viewer.Decide(c.Request.Context(), input.ID, input.Action, input.Reason)
+	}
 	if review.VersionID != 0 {
 		c.Set("auditOwnerID", review.OwnerID)
 		c.Set("datasetTarget", fmt.Sprintf("dataset/review/%d/version/%d", review.ID, review.VersionID))

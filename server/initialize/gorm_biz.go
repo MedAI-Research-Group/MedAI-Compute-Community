@@ -63,6 +63,20 @@ func bizModel() error {
 	); err != nil {
 		return err
 	}
+	// Keep old receipts, but let a removed public copy be reviewed again.
+	versions := &modellibrary.Version{}
+	if db.Migrator().HasIndex(versions, "library_model_version") {
+		if err := db.Unscoped().Model(versions).Where("deleted_at IS NOT NULL AND retired_id = 0").Update("retired_id", gorm.Expr("id")).Error; err != nil {
+			return err
+		}
+		if err := db.Migrator().DropIndex(versions, "library_model_version"); err != nil {
+			return err
+		}
+	}
+	deleted := db.Unscoped().Model(versions).Select("id").Where("deleted_at IS NOT NULL")
+	if err := db.Model(&modellibrary.Review{}).Where("status = ? AND published_id IN (?)", "published", deleted).Update("status", "removed").Error; err != nil {
+		return err
+	}
 	return migrateDatasetNumbers(db)
 }
 

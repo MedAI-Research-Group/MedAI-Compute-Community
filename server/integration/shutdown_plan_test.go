@@ -95,6 +95,15 @@ func TestShutdownPlan(t *testing.T) {
 	}
 	read()
 	write(true, false, 0)
+	read()
+	if err := f.db.Model(&model.ShutdownPlan{}).Where("instance_id = ?", inst.ID).Update("hard_deadline", at).Error; err != nil {
+		t.Fatal(err)
+	}
+	write(true, true, 7)
+	write(false, false, 7)
+	at = at.Add(time.Hour)
+	write(true, false, 7)
+	at = at.Add(-time.Hour)
 	tick(at.Add(-time.Minute))
 	tick(at)
 	tick(at.Add(time.Hour))

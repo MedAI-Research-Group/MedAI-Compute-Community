@@ -38,6 +38,8 @@
 
 ## 使用 SFTP 和 SCP 传输文件
 
+上传前先在「传输中心」选择「本地上传」和「工作目录」，选择原文件，填写本人实例对应的工作目录和一个不存在的相对落点，提交申请并等待批准。批准后可直接使用 SFTP 或 SCP，无需同时在网页开始上传。目标路径必须唯一匹配一份已批准、待开始或传输中的申请，文件大小和内容必须与清单一致。下载不需要申请。下面的上传示例假定已批准的落点为 `train.py`，两种客户端任选一种。若要同时练习两种上传方式，请为第二个新落点另行申请。
+
 按上面的步骤登记密钥、启动实例并核对主机指纹。使用 SSH 连接页给出的实例 ID、地址和端口，按提示输入实例密码。下例使用 OpenSSH 9.6p1 客户端验证过的交互式 SFTP 和默认 SCP 模式。两者都使用 SFTP 子系统，不支持旧协议 `scp -O`。远端根目录 `/` 就是该实例的 `/data`，文件也会出现在网页工作目录中。无需挂载数据集，传输入口不开放数据集、宿主机和其他实例的目录。
 
 ```sh
@@ -47,15 +49,17 @@ put train.py
 ls
 get train.py train.check.py
 bye
+# 退出 sftp 后在本地检查
+cmp train.py train.check.py
 ```
 
 ```sh
 scp -P 2026 -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes train.py inst-7@compute.example.org:train.py
 scp -P 2026 -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes inst-7@compute.example.org:train.py train.scp.py
-cmp train.py train.check.py && cmp train.py train.scp.py
+cmp train.py train.scp.py
 ```
 
-支持列目录和整文件传输。先在网页或实例中创建所需目录，清理文件也从这两个入口操作。请勿使用追加、断点续传、远程改权限或递归模式。覆盖时在同目录暂存完整新文件，旧文件和暂存文件同时占用[个人工作目录配额](storage-quota.md)。写入失败或未关闭文件就断线时，原文件保持不变。达到上限仍可下载，清理后重新上传。管理员可按「文件传输连接」「远程上传」「远程下载」查询结果，目标按工作目录编号和路径指纹记录。
+支持列目录和整文件传输。先在网页或实例中创建所需目录，清理文件也从这两个入口操作。请勿使用追加、断点续传、远程改权限或递归模式。不支持覆盖已有目标。待交付的暂存文件占用[个人工作目录配额](storage-quota.md)。写入失败或未关闭文件就断线时，已有文件保持不变。达到上限仍可下载，清理后重新上传。管理员可按「文件传输连接」「远程上传」「远程下载」查询结果，目标按工作目录编号和路径指纹记录。
 
 隔离验收需要测试机提供 `ssh`、`ssh-keygen`、`sftp` 和默认使用 SFTP 的 `scp`。普通 Linux 测试在 `server` 内运行 `go test ./service/jumpbox -run TestInstanceSSHLogin -count=1 -v`，核对 OpenSSHTransfers 子测试没有跳过。它使用回环地址、临时密钥、临时目录和模拟 Docker 接口。真实成员 UID/GID、容器可见性、容器预分配挤占额度后上传失败、原件下载、清理重试及管理员审计由[隔离 Docker 验收](runtime-identity.md)的 supported 模式覆盖。
 

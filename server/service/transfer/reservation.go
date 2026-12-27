@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
@@ -80,11 +81,22 @@ func (j *Job) plan(ctx context.Context) error {
 // Both private libraries share the same owner project. Disk availability also
 // includes outstanding bytes for other projects on this filesystem.
 func available(ctx context.Context, kind string, owner uint, exclude uint) (int64, string, error) {
+	// Snapshot outstanding writes before reading kernel usage. A concurrent
+	// write can temporarily overestimate, but cannot free space prematurely.
+	reserved := map[string]int64{}
+	publications.Range(func(key, value any) bool {
+		reserved[value.(string)] += max(0, key.(*atomic.Int64).Load())
+		return true
+	})
 	quota, disk, device, err := capacity(ctx, kind, owner)
 	if err != nil {
-		return -1, "", errCapacity
+		return -1, "", err
 	}
 	dev := strconv.FormatUint(device, 10)
+	disk = max(0, disk-reserved[dev])
+	if kind == "public" {
+		quota = max(0, quota-reserved[dev])
+	}
 	var rows []Record
 	db := global.GVA_DB.WithContext(ctx)
 	if db.Select("pool", "owner_id", "remaining").Where("device = ? AND id <> ? AND remaining > 0", dev, exclude).Find(&rows).Error != nil {
@@ -99,7 +111,8 @@ func available(ctx context.Context, kind string, owner uint, exclude uint) (int6
 	return min(quota, disk), dev, nil
 }
 
-func Space(ctx context.Context, owner uint, admin bool) map[string]int64 {
+func Space(ctx context.Context, owner uint, admin bool) (map[string]int64, map[string]string) {
+	reasons := map[string]string{}
 	result := map[string]int64{}
 	for _, kind := range []string{"workspace", "private", "public"} {
 		id := owner
@@ -109,20 +122,39 @@ func Space(ctx context.Context, owner uint, admin bool) map[string]int64 {
 			}
 			id = 0
 		}
-		result[kind], _, _ = available(ctx, kind, id, 0)
+		var err error
+		result[kind], _, err = available(ctx, kind, id, 0)
+		switch {
+		case errors.Is(err, instance.ErrTransferQuotaDisabled):
+			reasons[kind] = "disabled"
+		case errors.Is(err, instance.ErrTransferQuotaUnset):
+			reasons[kind] = "unset"
+		case errors.Is(err, errStore):
+			reasons[kind] = "reservations"
+		case err != nil:
+			reasons[kind] = "unavailable"
+		}
 	}
-	return result
+	return result, reasons
 }
 
-// WithPublicSpace coordinates library publication with upload approvals.
-func WithPublicSpace(ctx context.Context, size int64, publish func() error) error {
+// Only one controller writes this filesystem. A process restart also stops
+// all copies. Durable review rows reacquire capacity before resuming.
+var publications sync.Map // *atomic.Int64 -> filesystem device
+
+func WithPublicSpace(ctx context.Context, size int64, publish func(context.Context) error) error {
 	admission.Lock()
-	defer admission.Unlock()
-	free, _, err := available(ctx, "public", 0, 0)
+	free, dev, err := available(ctx, "public", 0, 0)
 	if err != nil || size < 0 || free < size {
+		admission.Unlock()
 		return errCapacity
 	}
-	return publish()
+	var remaining atomic.Int64
+	remaining.Store(size)
+	publications.Store(&remaining, dev)
+	admission.Unlock()
+	defer publications.Delete(&remaining)
+	return publish(filemanager.WithPublicationProgress(ctx, &remaining))
 }
 
 func (r *Record) checkCapacity(ctx context.Context) error {

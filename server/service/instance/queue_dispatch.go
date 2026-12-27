@@ -156,6 +156,38 @@ func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time
 	if r.Status == "authorization" {
 		return admitApprovedTraining(ctx, db, r, inst, p, now)
 	}
+	// A future training slot is bound to the original running CPU session.
+	// Do not release a booking on a transient Docker inspection failure.
+	if r.TrainingRunID != 0 && r.StartsAt != nil && r.StartsAt.After(now) {
+		run, err := queuedTraining(db, r)
+		if err != nil {
+			return err
+		}
+		reason := ""
+		switch {
+		case computeReleased(value(inst.ContainerStatus)) || value(inst.ContainerId) != r.OriginalCID:
+			reason = dispatchGrantChanged
+		case value(inst.ContainerStatus) == "running":
+			if !sameTrainingSource(&run, r, inst) {
+				reason = dispatchGrantChanged
+			} else if aead, err := trainingCipher(); err != nil {
+				reason = dispatchKeyUnavailable
+			} else if plaintext, err := aead.Open(nil, nil, run.DeferredCommand, trainingAAD(&run, inst, r)); err != nil {
+				reason = dispatchDataInvalid
+			} else {
+				clear(plaintext)
+				if node, err := containerNode(ctx, &inst); err == nil {
+					if _, boot, err := shutdownRun(ctx, inst, node); err == nil && boot != run.Boot {
+						reason = dispatchGrantChanged
+					}
+				}
+			}
+		}
+		if reason != "" {
+			finishRequest(r, now, "failed", reason)
+			return saveRequest(db, r)
+		}
+	}
 	if r.Status == "queued" && r.StartsAt != nil && r.StartsAt.After(now) {
 		return nil
 	}

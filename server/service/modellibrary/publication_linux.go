@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -46,7 +47,7 @@ func Apply(db *gorm.DB, owner uint, in Application) (Review, error) {
 			return ErrDenied
 		}
 		var n int64
-		if err = tx.Model(&Review{}).Where("version_id = ? AND status NOT IN ?", v.ID, []string{"rejected", "terminated"}).Count(&n).Error; err != nil {
+		if err = tx.Model(&Review{}).Where("version_id = ? AND status NOT IN ?", v.ID, []string{"rejected", "terminated", "removed"}).Count(&n).Error; err != nil {
 			return err
 		}
 		if n != 0 {
@@ -147,7 +148,7 @@ func ReviewFile(db *gorm.DB, id uint, name string) (io.ReadCloser, int64, error)
 	return nil, 0, ErrDenied
 }
 
-type PublicSpace func(context.Context, int64, func(string) error) error
+type PublicSpace func(context.Context, int64, func(context.Context, string) error) error
 
 // A single storage controller owns this filesystem. After process recovery a
 // retry of a 'publishing' review can safely replace an interrupted copy.
@@ -204,7 +205,7 @@ func Decide(ctx context.Context, db *gorm.DB, actor, id uint, action, reason str
 		// Reclaim an interrupted copy before admission counts its blocks.
 		cleanUnpublished(r.ID)
 	}
-	err := space(ctx, r.Size, func(publicRoot string) error { return publish(ctx, db, r, publicRoot) })
+	err := space(ctx, r.Size, func(ctx context.Context, publicRoot string) error { return publish(ctx, db, r, publicRoot) })
 	if err != nil {
 		db.WithContext(context.WithoutCancel(ctx)).Model(&Review{}).Where("id = ? AND status = ?", r.ID, "publishing").Updates(map[string]any{"status": "failed", "reason": errPublication.Error()})
 		return errPublication
@@ -302,7 +303,7 @@ func copyFile(ctx context.Context, src, dst string, file File) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.CopyN(out, contextReader{ctx, f}, file.Size)
+	_, err = io.CopyN(filemanager.PublicationWriter(ctx, out), contextReader{ctx, f}, file.Size)
 	if err == nil {
 		err = out.Sync()
 	}

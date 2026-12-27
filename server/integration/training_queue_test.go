@@ -154,6 +154,18 @@ func TestQueuedTrainingRecovery(t *testing.T) {
 			t.Fatal(rows)
 		}
 	}
+	// Invalid future reservations must release the slot before the start time.
+	run.ID, run.Run, run.Submission, run.SessionVersion = 0, uuid.NewString(), ptr(strings.Repeat("f", 64)), user.SessionVersion
+	must(f.db.Create(&run).Error)
+	booked := q
+	booked.ID, booked.TrainingRunID, booked.SessionVersion = 0, run.ID, user.SessionVersion
+	booked.Status, booked.Deadline, booked.StartsAt, booked.EndsAt = "booked", nil, ptr(time.Now().Add(time.Hour)), ptr(time.Now().Add(2*time.Hour))
+	must(f.db.Create(&booked).Error)
+	must(service.ProcessQueue(t.Context()))
+	must(f.db.First(&booked, booked.ID).Error)
+	if booked.Status != "failed" || booked.FinishedAt == nil || !strings.Contains(booked.Reason, "密钥") {
+		t.Fatal(booked)
+	}
 	// An offline grant can support browsing, but cannot authorize a switch.
 	offline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
 	defer offline.Close()

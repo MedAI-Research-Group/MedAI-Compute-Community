@@ -8,7 +8,7 @@
         <button class="primary" @click="create({})">新建传输</button>
       </template>
     </header>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error || refreshError" role="alert">{{ error || refreshError }}</p>
     <SourceGrants v-if="grants" :sources="overview.sources" @close="grants = false" @changed="refresh" />
     <TransferForm v-else-if="creating" :key="formKey" :initial="initial" :overview="overview" @close="back" @submitted="submitted" />
     <div v-else-if="job" class="panel">
@@ -108,7 +108,7 @@ import TaskList from './TaskList.vue'
 import SourceGrants from './SourceGrants.vue'
 import LocalFiles from './LocalFiles.vue'
 import SshUpload from './SshUpload.vue'
-import { request, sources, kinds, states, progressValue } from './transfer'
+import { request, sources, kinds, states, progressValue, spaceMessage } from './transfer'
 import { match, upload } from './upload'
 
 const active = ['waiting', 'running', 'paused', 'failed']
@@ -120,6 +120,7 @@ const job = ref()
 const issued = shallowRef()
 const creating = ref(false)
 const error = ref('')
+const refreshError = ref('')
 const busy = ref(false)
 const uploading = ref(false)
 const cache = new Map()
@@ -128,6 +129,7 @@ const matched = computed(() => job.value && match(job.value, chosen.value))
 const result = computed(() => /^\/layout\/(models|datasets|workDirectories)\?/.test(job.value?.result) ? job.value.result : '')
 let controller
 let generation = 0
+let refreshing = false
 let selectedId
 
 const router = useRouter()
@@ -137,13 +139,15 @@ const grants = ref(false)
 const initial = shallowRef({})
 const formKey = ref(0)
 const resumable = computed(() => active.includes(job.value?.state) && (job.value.state !== 'failed' || !!job.value.expiresAt))
-const free = kind => overview.value.space?.[kind] === -1 ? '硬配额未生效' : displayBytes(overview.value.space?.[kind])
+const free = kind => overview.value.space?.[kind] === -1 ? spaceMessage(overview.value, kind) : displayBytes(overview.value.space?.[kind])
 
 async function refresh() {
   const key = ++generation
+  refreshing = true
   try {
     const [data, current] = await Promise.all([request(), selectedId ? request(null, { id: selectedId }) : null])
     if (key !== generation) return
+    refreshError.value = ''
     overview.value = data
     job.value = current
     if (current && (['done', 'cancelled', 'expired', 'withdrawn', 'rejected'].includes(current.state) ||
@@ -152,7 +156,9 @@ async function refresh() {
       chosen.value = undefined
     }
   } catch (e) {
-    if (key === generation) error.value = e.message
+    if (key === generation) refreshError.value = e.message
+  } finally {
+    if (key === generation) refreshing = false
   }
 }
 function detail(id) {
@@ -234,7 +240,7 @@ async function start() {
 }
 
 const timer = setInterval(() => {
-  if (!creating.value && !uploading.value && !busy.value && !document.hidden &&
+  if (!refreshing && !creating.value && !uploading.value && !busy.value && !document.hidden &&
     jobs.value.some(j => ['preparing','pending','running','verifying'].includes(j.state) ||
       (j.source === 'ssh' && j.state === 'waiting'))) refresh()
 }, 5000)

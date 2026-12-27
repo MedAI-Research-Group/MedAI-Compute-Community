@@ -96,7 +96,7 @@
 </el-table-column>
             <!-- <el-table-column align="left" label="备注" prop="remark" width="120" /> -->
 
-        <el-table-column align="left" label="操作" fixed="right" :min-width="appStore.operateMinWith">
+        <el-table-column align="left" label="操作" :fixed="appStore.compactTable ? false : 'right'" :min-width="appStore.operateMinWith">
             <template #default="scope">
             <el-button  type="primary" link class="table-button" @click="getDetails(scope.row)"><el-icon style="margin-right: 5px"><InfoFilled /></el-icon>查看</el-button>
             <el-button  type="primary" link :icon="Edit" class="table-button" @click="updateProductSpecFunc(scope.row)">编辑</el-button>

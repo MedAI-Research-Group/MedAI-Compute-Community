@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"errors"
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"io/fs"
 	"strings"
 	"time"
@@ -55,9 +56,14 @@ type LegacyUpload struct {
 }
 
 func OpenLegacy(ctx context.Context, owner, directory uint, name string) (*LegacyUpload, error) {
-	jobs, err := List(ctx, owner, false)
-	if err != nil {
+	var records []Record
+	if err := global.GVA_DB.WithContext(ctx).Where("owner_id = ? AND state IN ?", owner, []string{"waiting", "running"}).Find(&records).Error; err != nil {
 		return nil, ErrLegacyUpload
+	}
+	jobs := make([]Job, len(records))
+	for i, r := range records {
+		jobs[i] = r.Job
+		jobs[i].ID = r.ID
 	}
 	j, i, err := legacyMatch(jobs, owner, directory, name)
 	if err != nil {

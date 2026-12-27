@@ -2,12 +2,16 @@ package instance
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 )
+
+var ErrTransferQuotaDisabled = fmt.Errorf("未启用项目硬配额: %w", ErrStorageQuota)
+var ErrTransferQuotaUnset = fmt.Errorf("未设置存储额度: %w", ErrStorageQuota)
 
 func transferRemaining(limitGiB int64, used uint64) int64 {
 	total := uint64(limitGiB) << 30
@@ -21,7 +25,10 @@ func transferRemaining(limitGiB int64, used uint64) int64 {
 // a collection. The owner may have a default limit but no project yet.
 func TransferCapacity(ctx context.Context, kind string, owner uint) (quota int64, disk int64, device uint64, err error) {
 	id := projectID(kind, owner)
-	if !quotaEnabled() || id == 0 {
+	if !quotaEnabled() {
+		return 0, 0, 0, ErrTransferQuotaDisabled
+	}
+	if id == 0 {
 		return 0, 0, 0, ErrStorageQuota
 	}
 	storageMu.Lock()
@@ -36,7 +43,7 @@ func TransferCapacity(ctx context.Context, kind string, owner uint) (quota int64
 	}
 	limit := l.usage(kind, owner).LimitGiB
 	if limit == 0 {
-		return 0, 0, 0, ErrStorageQuota
+		return 0, 0, 0, ErrTransferQuotaUnset
 	}
 	root, err := filemanager.OpenWorkspace(storageRoot(kind))
 	if err != nil {

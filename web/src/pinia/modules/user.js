@@ -9,6 +9,26 @@ const sessionMarker = 'medai-tianqi-session'
 export const useUserStore = defineStore('user', () => {
   const userInfo = ref({})
   const menu = ref([])
+  const restoreFailed = ref(false)
+  // Save only an already matched internal route, scoped to this tab.
+  let destination
+  function rememberTarget(route) {
+    if (route.name && route.path.startsWith('/layout/')) {
+      destination = { name: route.name, query: route.query, hash: route.hash }
+    }
+  }
+
+  function takeTarget() {
+    const target = destination || { name: 'dashboard' }
+    destination = undefined
+    return target
+  }
+
+  function resetView() {
+    userInfo.value = {}
+    menu.value = []
+    restoreFailed.value = Boolean(localStorage.getItem(sessionMarker))
+  }
   const isAdmin = computed(() => userInfo.value.authorityId === 888)
   const isMember = computed(() => [9001, 9002].includes(userInfo.value.authorityId))
   const isSelfServiceMember = computed(() => userInfo.value.authorityId === 9002 && userInfo.value.computeRole === 'member')
@@ -22,9 +42,8 @@ export const useUserStore = defineStore('user', () => {
   }
 
   function ClearStorage() {
-    userInfo.value = {}
-    menu.value = []
     localStorage.removeItem(sessionMarker)
+    resetView()
   }
 
   async function GetUserInfo() {
@@ -42,20 +61,22 @@ export const useUserStore = defineStore('user', () => {
 
   async function restore() {
     if (userInfo.value.ID && menu.value.length) return true
+    restoreFailed.value = false
     if (!localStorage.getItem(sessionMarker)) return false
     const response = await GetUserInfo()
     if (response.code === 0 && await loadMenu()) return true
-    ClearStorage()
+    resetView()
     return false
   }
 
   async function acceptLogin(user) {
     userInfo.value = user
+    localStorage.setItem(sessionMarker, user.uuid + ':' + Date.now())
+    restoreFailed.value = false
     if (!await loadMenu()) {
-      ClearStorage()
+      resetView()
       return false
     }
-    localStorage.setItem(sessionMarker, userInfo.value.uuid + ':' + Date.now())
     return true
   }
 
@@ -91,6 +112,7 @@ export const useUserStore = defineStore('user', () => {
   }
 
   async function LoginOut() {
+    destination = undefined
     await jsonInBlacklist()
     ClearStorage()
   }
@@ -99,6 +121,6 @@ export const useUserStore = defineStore('user', () => {
     if (event.key === sessionMarker) window.location.reload()
   })
 
-  return { userInfo, menu, isAdmin, isMember, isSelfServiceMember, isReadOnly, canManageInstances, canCreateInstances, ResetUserInfo, ClearStorage, GetUserInfo, restore, LoginIn, ExchangeSSO, LoginOut }
+  return { userInfo, menu, restoreFailed, rememberTarget, takeTarget, isAdmin, isMember, isSelfServiceMember, isReadOnly, canManageInstances, canCreateInstances, ResetUserInfo, ClearStorage, GetUserInfo, restore, LoginIn, ExchangeSSO, LoginOut }
 })
 

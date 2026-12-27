@@ -10,7 +10,9 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/initialize"
 	portService "github.com/flipped-aurora/gin-vue-admin/server/plugin/portforward/service"
 	nodeService "github.com/flipped-aurora/gin-vue-admin/server/service/computenode"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/datasetlibrary"
 	instanceService "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	appSystem "github.com/flipped-aurora/gin-vue-admin/server/service/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 
@@ -51,5 +53,7 @@ func main() {
 	}
 	initialize.InitJumpbox()
 	go transfer.Run(context.Background())
+	go datasetlibrary.RunPublications(context.Background())
+	go modellibrary.RunCleanup(context.Background(), global.GVA_DB)
 	core.RunServer()
 }

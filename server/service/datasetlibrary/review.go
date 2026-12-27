@@ -3,9 +3,13 @@ package datasetlibrary
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/audit"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -16,7 +20,7 @@ import (
 )
 
 var (
-	openReviews    = []string{"pending", "failed"}
+	openReviews    = []string{"pending", "publishing", "failed"}
 	reviewLocks    [127]sync.Mutex
 	errReviewState = errors.New("申请状态已变化，请刷新后重试")
 )
@@ -46,7 +50,7 @@ func (v Viewer) Apply(ctx context.Context, a Application) (model.DatasetReview, 
 			return ErrAccess
 		}
 		var count int64
-		if db.Model(&review).Where("version_id = ? AND status IN ?", a.VersionID, []string{"pending", "failed", "approved"}).Count(&count).Error != nil {
+		if db.Model(&review).Where("version_id = ? AND status IN ?", a.VersionID, []string{"pending", "publishing", "failed", "approved"}).Count(&count).Error != nil {
 			return errUnavailable
 		}
 		if count != 0 {
@@ -60,6 +64,89 @@ func (v Viewer) Apply(ctx context.Context, a Application) (model.DatasetReview, 
 		return nil
 	})
 	return review, err
+}
+
+var publicationWake = make(chan struct{}, 1)
+
+// QueuePublication commits the decision before returning. A restart scans
+// the same publishing rows and verifies any already copied receipt.
+func (v Viewer) QueuePublication(ctx context.Context, id uint, action string) (model.DatasetReview, error) {
+	var r model.DatasetReview
+	if !v.Admin || v.ID == 0 || id == 0 || action != "approve" && action != "retry" {
+		return r, ErrAccess
+	}
+	db := global.GVA_DB.WithContext(ctx)
+	lock := &reviewLocks[id%uint(len(reviewLocks))]
+	if !lock.TryLock() {
+		return r, errReviewState
+	}
+	defer lock.Unlock()
+	from := "pending"
+	if action == "retry" {
+		from = "failed"
+	}
+	res := db.Model(&r).Where("id = ? AND status = ?", id, from).Updates(map[string]any{"status": "publishing", "reviewer_id": v.ID, "reason": ""})
+	if res.Error != nil || db.First(&r, id).Error != nil {
+		return r, errUnavailable
+	}
+	if res.RowsAffected != 1 && r.Status != "publishing" && r.Status != "approved" {
+		return r, errReviewState
+	}
+	select {
+	case publicationWake <- struct{}{}:
+	default:
+	}
+	return r, nil
+}
+
+func RunPublications(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		ProcessPublications(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-publicationWake:
+		case <-ticker.C:
+		}
+	}
+}
+
+func ProcessPublications(ctx context.Context) {
+	db := global.GVA_DB.WithContext(ctx)
+	var ids []uint
+	if db.Model(&model.DatasetReview{}).Where("status = ?", "publishing").Order("id").Pluck("id", &ids).Error != nil {
+		return
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		processPublication(ctx, db, id)
+	}
+}
+
+func processPublication(ctx context.Context, db *gorm.DB, id uint) {
+	lock := &reviewLocks[id%uint(len(reviewLocks))]
+	lock.Lock()
+	defer lock.Unlock()
+	var r model.DatasetReview
+	if db.Where("status = ?", "publishing").First(&r, id).Error != nil {
+		return
+	}
+	result := "success"
+	if err := publish(ctx, &r); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		res := db.Model(&model.DatasetReview{}).Where("id = ? AND status = ?", id, "publishing").Updates(map[string]any{"status": "failed", "reason": err.Error()})
+		if res.Error != nil || res.RowsAffected != 1 {
+			return
+		}
+		result = "failure"
+	}
+	_ = audit.RecordSystem(system.ComputeEvent{Action: "dataset.publish", Policy: "dataset.v1", Target: fmt.Sprintf("review/%d", id), OwnerID: r.OwnerID, Result: result})
 }
 
 func (v Viewer) Decide(ctx context.Context, id uint, action, reason string) (model.DatasetReview, error) {
@@ -110,7 +197,7 @@ func (v Viewer) Decide(ctx context.Context, id uint, action, reason string) (mod
 	// A failed attempt keeps the original version pinned until retry or cancellation.
 	// A lost database acknowledgement must not overwrite a committed approval.
 	result := global.GVA_DB.WithContext(context.WithoutCancel(ctx)).Model(&review).
-		Where("status IN ?", openReviews).Select("Status", "ReviewerID", "Reason").Updates(&review)
+		Where("status IN ?", []string{"pending", "failed"}).Select("Status", "ReviewerID", "Reason").Updates(&review)
 	if result.Error != nil || result.RowsAffected != 1 {
 		return review, errUnavailable
 	}
@@ -167,7 +254,7 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 	} else {
 		return errUnavailable
 	}
-	err = transfer.WithPublicSpace(ctx, required, func() error {
+	err = transfer.WithPublicSpace(ctx, required, func(ctx context.Context) error {
 		return destination.CopyDatasetVersion(ctx, source, original.ID, id, original.Manifest)
 	})
 	if err != nil {

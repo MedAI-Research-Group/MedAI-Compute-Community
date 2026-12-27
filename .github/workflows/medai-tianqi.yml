@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'MedAI-Research-Group/MedAI-Compute-Community' &&
       github.event_name == 'push' &&
-      github.ref == 'refs/heads/main'
+      (github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[cpu-smoke]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

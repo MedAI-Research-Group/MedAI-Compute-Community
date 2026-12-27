@@ -3,6 +3,7 @@ package transfer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -90,7 +91,8 @@ type Record struct {
 	Publishing bool // Saved before rename. Resolve the receipt before expiring a possibly published task.
 	Cleanup    bool
 	UpdatedAt  time.Time
-	Job        Job `gorm:"serializer:json;type:longtext"`
+	Summary    string `gorm:"type:longtext" json:"-"`
+	Job        Job    `gorm:"serializer:json;type:longtext"`
 }
 
 func (Record) TableName() string { return "transfer_jobs" }
@@ -109,12 +111,25 @@ func (j *Job) transition(actor uint, state, text string) {
 	j.Events = append(j.Events, Event{Time: time.Now().UTC(), Actor: actor, State: state, Text: text})
 }
 
+// List views must never fetch the stored manifest or event history.
+func summaryFor(j Job) (string, error) {
+	j.Files, j.Events, j.Training = nil, nil, nil
+	j.Description, j.SourcePath, j.Destination, j.Reason, j.Run, j.IndexHash, j.Digest = "", "", "", "", "", "", ""
+	raw, err := json.Marshal(j)
+	return string(raw), err
+}
+
 func (rec *Record) save(ctx context.Context) error {
 	// Verification can return to a resumable failure. Block login while it
 	// runs, but retain the binding until the result is final.
 	if rec.Job.Source == "ssh" && rec.Job.State != "verifying" && !rec.Job.canUseSSH() {
 		rec.SSHBinding, rec.SSHGrant, rec.Job.SSHCodeExpiresAt = "", "", nil
 	}
+	summary, err := summaryFor(rec.Job)
+	if err != nil {
+		return errStore
+	}
+	rec.Summary = summary
 	rec.State = rec.Job.State
 	rec.OwnerID = rec.Job.OwnerID
 	db := global.GVA_DB.WithContext(ctx)
@@ -155,13 +170,30 @@ func List(ctx context.Context, owner uint, admin bool) ([]Job, error) {
 		db = db.Where("owner_id = ?", owner)
 	}
 	var rows []Record
-	if db.Order("id DESC").Find(&rows).Error != nil {
+	if db.Select("id", "state", "summary").Order("id DESC").Find(&rows).Error != nil {
 		return nil, errStore
 	}
 	jobs := make([]Job, len(rows))
 	for i, r := range rows {
-		jobs[i] = r.Job
-		jobs[i].ID = r.ID
+		if r.Summary == "" {
+			// Upgrade one old record at a time, without overwriting a concurrent save.
+			rec, err := load(ctx, owner, admin, r.ID)
+			if err != nil {
+				return nil, err
+			}
+			r.Summary, err = summaryFor(rec.Job)
+			if err != nil {
+				return nil, errStore
+			}
+			r.State = rec.State
+			if err := global.GVA_DB.WithContext(ctx).Model(&Record{}).Where("id = ? AND (summary IS NULL OR summary = '')", r.ID).UpdateColumn("summary", r.Summary).Error; err != nil {
+				return nil, errStore
+			}
+		}
+		if json.Unmarshal([]byte(r.Summary), &jobs[i]) != nil {
+			return nil, errStore
+		}
+		jobs[i].ID, jobs[i].State = r.ID, r.State
 	}
 	return jobs, nil
 }

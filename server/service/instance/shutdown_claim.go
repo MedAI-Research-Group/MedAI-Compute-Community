@@ -34,7 +34,7 @@ func shutdownQuiet(a model.Activity, now time.Time, run string) bool {
 
 // Commit the one-shot claim and reserve resources in the same transaction.
 func commitShutdown(tx *gorm.DB, inst model.Instance, p model.ShutdownPlan, now time.Time) error {
-	if now.Before(p.At) || now.Sub(p.At) > 2*time.Minute {
+	if now.Before(p.At) || now.Sub(p.At) > 2*time.Minute && (p.HardDeadline == nil || now.Before(*p.HardDeadline)) {
 		return errors.New("已超过关机时间范围")
 	}
 	update := tx.Model(&model.ShutdownPlan{}).Where("instance_id = ? AND status = ? AND revision = ? AND reminded = ?", inst.ID, "pending", p.Revision, true).Update("status", "executing")

@@ -70,7 +70,7 @@ const user = useUserStore()
 const statuses = { running: '运行中', stopped: '已停止', exited: '已停止', paused: '已暂停' }
 const versionId = ref(props.initialVersion)
 const version = computed(() => props.item.versions.find(v => v.id === versionId.value))
-const publication = computed(() => props.reviews.find(r => r.versionId === versionId.value && ['pending', 'failed', 'approved'].includes(r.status)))
+const publication = computed(() => props.reviews.find(r => r.versionId === versionId.value && ['pending', 'publishing', 'failed', 'approved'].includes(r.status)))
 const fields = { source: '数据来源', license: '使用授权', purpose: '公开用途', restrictions: '使用限制' }
 const form = ref({})
 const complete = computed(() => Object.keys(fields).every(key => form.value[key]?.trim()))
