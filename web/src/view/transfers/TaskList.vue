@@ -18,7 +18,7 @@
         </div>
       </div>
       <div class="progress">
-        <progress :value="item.state === 'done' ? 1 : (item.received || 0) / (item.size || 1)" max="1" />
+        <progress :value="progressValue(item)" max="1" />
         <small v-if="item.state === 'pending'">尚未传输</small>
         <small v-else>{{ displayBytes(item.received || 0) }} / {{ displayBytes(item.size) }}</small>
       </div>
@@ -35,7 +35,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { displayBytes } from '@/utils/hostFormat'
-import { kinds, sources, states } from './transfer'
+import { kinds, sources, states, progressValue } from './transfer'
 
 const props = defineProps({ jobs: Array, actor: Number, admin: Boolean, busy: Boolean })
 defineEmits(['withdraw', 'detail'])

@@ -18,16 +18,27 @@
         <button :disabled="uploading" @click="refresh">刷新</button>
         <button :disabled="uploading" @click="back">返回列表</button>
       </header>
-      <progress class="wide" :value="job.state === 'done' ? 1 : (job.received || 0) / (job.size || 1)" max="1" />
+      <progress class="wide" :value="progressValue(job)" max="1" />
       <p>{{ displayBytes(job.received || 0) }} / {{ displayBytes(job.size) }}　{{ job.message }}</p>
       <div class="facts">
         <div><small>申请人</small>{{ job.owner }} #{{ job.ownerId }}</div>
         <div><small>来源</small>{{ sources[job.source] }} {{ job.sourceId ? '#' + job.sourceId : '' }} {{ job.sourcePath }}</div>
         <div><small>目标</small>{{ kinds[job.kind] }} · {{ job.kind === 'workspace' ? '#' + job.directoryId + ' ' + (job.destination || '指定落点') : (job.visibility === 'public' ? '公开' : '私有') + ' · ' + job.version }}</div>
         <div><small>提交时间</small>{{ localDateTime(job.submitted) }}</div>
+        <div v-if="job.fileCount"><small>文件清单</small><span>{{ job.fileCount }} 个文件</span></div>
+        <div v-if="job.kind === 'dataset'"><small>入库方式</small>{{ job.extract ? '解压后入库' : '保留原文件' }}</div>
         <div v-if="job.extract"><small>解压上限</small>{{ displayBytes(job.expandedSize) }}</div>
         <div v-if="job.expiresAt"><small>进度保留至</small>{{ localDateTime(job.expiresAt) }}</div>
       </div>
+      <details v-if="job.manifestRef" :open="!own(job)">
+        <summary>申请摘要</summary>
+        <div class="facts">
+          <div><small>来源标识</small><code>{{ job.sourceRef }}</code></div>
+          <div><small>清单标识</small><code>{{ job.manifestRef }}</code></div>
+          <div><small>目标标识</small><code>{{ job.destinationRef }}</code></div>
+        </div>
+        <p class="hint">可与原申请比对，确认来源、清单或落点是否变化。私有路径仅申请人可见。</p>
+      </details>
       <p v-if="job.description">{{ job.description }}</p>
       <p>用途　{{ job.reason }}</p>
       <p v-if="job.confirmed" class="hint">申请人已确认使用授权和脱敏要求。</p>
@@ -91,7 +102,7 @@ import TransferForm from './TransferForm.vue'
 import TaskList from './TaskList.vue'
 import SourceGrants from './SourceGrants.vue'
 import LocalFiles from './LocalFiles.vue'
-import { request, sources, kinds, states } from './transfer'
+import { request, sources, kinds, states, progressValue } from './transfer'
 import { match, upload } from './upload'
 
 const active = ['waiting', 'running', 'paused', 'failed']
@@ -112,7 +123,6 @@ let controller
 let generation = 0
 let selectedId
 
-
 const router = useRouter()
 const route = useRoute()
 const reason = ref('')
@@ -129,6 +139,11 @@ async function refresh() {
     if (key !== generation) return
     overview.value = data
     job.value = current
+    if (current && (['done', 'cancelled', 'expired', 'withdrawn', 'rejected'].includes(current.state) ||
+      (current.state === 'failed' && !current.expiresAt))) {
+      cache.delete(current.id)
+      chosen.value = undefined
+    }
   } catch (e) {
     if (key === generation) error.value = e.message
   }
@@ -193,12 +208,13 @@ async function start() {
     if (state !== 'running') await request(state === 'failed' ? 'retry' : 'start', { id })
     const current = await request(null, { id })
     const local = match(current, chosen.value)
+    if (signal.aborted) return
     if (current.state !== 'running' || !local) throw new Error('请刷新并重新核对清单')
     job.value = current
     await upload(current, local, overview.value.chunkSize, signal, received => { if (job.value?.id === id) job.value.received = received })
     cache.delete(id)
   } catch (e) {
-    if (!signal.aborted) error.value = '上传中断。' + e.message + ' 可在保留期内从已确认断点继续。'
+    if (!signal.aborted) error.value = '上传中断。' + e.message
   } finally {
     if (!signal.aborted) await refresh()
     uploading.value = false

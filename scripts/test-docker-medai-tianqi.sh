@@ -112,6 +112,7 @@ if [[ "$4" != supported-recovery ]]; then
     ./integration.test -test.run '^TestGPUDispatch$' -test.timeout=90s "$verbose" || dispatch_status=$?
     ./integration.test -test.run '^TestDatasetProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
     ./integration.test -test.run '^TestModelProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
+    ./integration.test -test.run '^TestPrivateTransferJointMounts$' -test.timeout=180s "$verbose" || dispatch_status=$?
   fi
   MEDAI_TEST_IDLE_IMAGE="$2" ./integration.test -test.run '^TestWorkspaceFiles$/(dataset_container_provisioning|isolated_Docker_system_disk|idle_Docker)$' -test.timeout=360s "$verbose"
   test -z "$(docker ps -aq)"

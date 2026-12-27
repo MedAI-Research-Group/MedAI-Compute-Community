@@ -130,7 +130,8 @@ test.describe('审批和来源授权', () => {
   test('驳回需要原因，批准后服务器进入后台传输', async ({ page }) => {
     const jobs = ['待补资料', '历史权重'].map((name, i) => ({
       id: i + 7, owner: 'member', ownerId: 44, name, state: 'pending', kind: 'model', version: '1',
-      reason: '对照实验', confirmed: true, source: 'server', size: 7, visibility: 'private'
+      reason: '对照实验', confirmed: true, source: 'server', size: 7, visibility: 'private',
+      fileCount: 3, manifestRef: '0123456789abcdef', sourceRef: '1123456789abcdef', destinationRef: '2123456789abcdef'
     }))
     const decisions = []
     await open(page, jobs, (route, data) => {
@@ -141,6 +142,10 @@ test.describe('审批和来源授权', () => {
       return ok(route, item)
     })
     await button(page, '详情').first().click()
+    await expect(page.getByText('3 个文件')).toBeVisible()
+    for (const ref of [jobs[0].manifestRef, jobs[0].sourceRef, jobs[0].destinationRef]) {
+      await expect(page.getByText(ref, { exact: true })).toBeVisible()
+    }
     await expect(button(page, '驳回')).toBeDisabled()
     await page.getByLabel('驳回原因').fill('请补充脱敏说明')
     await button(page, '驳回').click()
