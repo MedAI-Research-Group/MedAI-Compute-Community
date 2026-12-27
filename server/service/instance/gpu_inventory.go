@@ -27,6 +27,10 @@ func GPUInventory(ctx context.Context) ([]GPUNode, error) {
 func gpuInventoryFor(ctx context.Context, owner uint) ([]GPUNode, error) {
 	provisionMu.Lock()
 	defer provisionMu.Unlock()
+	return gpuInventoryLocked(ctx)
+}
+
+func gpuInventoryLocked(ctx context.Context) ([]GPUNode, error) {
 	var nodes []computenode.ComputeNode
 	if err := global.GVA_DB.WithContext(ctx).Where("docker_address = ?", localDockerAddress).Find(&nodes).Error; err != nil {
 		return nil, err

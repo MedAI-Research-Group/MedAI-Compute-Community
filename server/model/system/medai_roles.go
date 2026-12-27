@@ -72,6 +72,7 @@ func MedAIReadOnlyAPIs() [21][2]string {
 func MemberContainerAPIs() [][2]string {
 	return [][2]string{
 		{"GET", "/instance/gpuQueue"},
+		{"GET", "/instance/gpuSharing"},
 		{"POST", "/instance/gpuQueue"},
 		{"GET", "/instance/gpuGrant"},
 		{"POST", "/instance/gpuGrant"},
