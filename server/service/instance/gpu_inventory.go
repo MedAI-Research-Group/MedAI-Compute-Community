@@ -22,12 +22,18 @@ type GPUNode struct {
 }
 
 func GPUInventory(ctx context.Context) ([]GPUNode, error) {
+	return gpuInventoryFor(ctx, 0)
+}
+func gpuInventoryFor(ctx context.Context, owner uint) ([]GPUNode, error) {
 	provisionMu.Lock()
 	defer provisionMu.Unlock()
-	return gpuInventoryLocked(ctx)
+	return gpuInventoryForLocked(ctx, owner)
 }
 
 func gpuInventoryLocked(ctx context.Context) ([]GPUNode, error) {
+	return gpuInventoryForLocked(ctx, 0)
+}
+func gpuInventoryForLocked(ctx context.Context, owner uint) ([]GPUNode, error) {
 	var nodes []computenode.ComputeNode
 	if err := global.GVA_DB.WithContext(ctx).Where("docker_address = ?", localDockerAddress).Find(&nodes).Error; err != nil {
 		return nil, err
@@ -41,6 +47,15 @@ func gpuInventoryLocked(ctx context.Context) ([]GPUNode, error) {
 	enabled := GPUChecksEnabled()
 	for _, node := range nodes {
 		r := resources[int64(node.ID)]
+		if owner != 0 {
+			r.forMember(owner, borrowing(ctx))
+		} else {
+			for i := range r.cards {
+				if r.cards[i].State == "held" {
+					r.cards[i].State = "reserved"
+				}
+			}
+		}
 		if enabled {
 			for i := range r.cards {
 				r.cards[i].NextCheckAt = nextGPUCheck(&r.cards[i], now)

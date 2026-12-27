@@ -17,15 +17,16 @@ import (
 type amounts = model.ComputeAmounts
 
 type quotaAccount struct {
-	OwnerID    uint     `json:"ownerId"`
-	Username   string   `json:"username"`
-	Unverified bool     `json:"unverified"`
-	Override   bool     `json:"override"`
-	BaseLimit  *amounts `json:"baseLimit,omitempty"`
-	Limit      *amounts `json:"limit"`
-	Used       amounts  `json:"used"`
-	Reserved   amounts  `json:"reserved"`
-	Available  *amounts `json:"available"`
+	contributed int64
+	OwnerID     uint     `json:"ownerId"`
+	Username    string   `json:"username"`
+	Unverified  bool     `json:"unverified"`
+	Override    bool     `json:"override"`
+	BaseLimit   *amounts `json:"baseLimit,omitempty"`
+	Limit       *amounts `json:"limit"`
+	Used        amounts  `json:"used"`
+	Reserved    amounts  `json:"reserved"`
+	Available   *amounts `json:"available"`
 }
 type quotaReport struct {
 	Default  *amounts       `json:"default,omitempty"`
@@ -86,6 +87,23 @@ func quotaSnapshot(ctx context.Context, owner, exclude uint) (quotaReport, error
 	if owner == 0 {
 		report.Default = byID[0]
 	}
+	// Contributed GPUs increase only the owner's GPU ceiling. Preserve
+	// explicit suspensions (zero), and all non-GPU limits.
+	contributed := map[uint]int64{}
+	if report.HasGPU {
+		local := db.Model(&computenode.ComputeNode{}).Select("id").Where("is_on_shelf = ? AND docker_address = ? AND gpu_count > 0", true, localDockerAddress)
+		var shares []model.GPUOwnership
+		query := db.Select("owner_id").Where("node_id IN (?) AND owner_id > 0", local)
+		if owner != 0 {
+			query = query.Where("owner_id = ?", owner)
+		}
+		if err := query.Find(&shares).Error; err != nil {
+			return report, err
+		}
+		for _, share := range shares {
+			contributed[share.OwnerID]++
+		}
+	}
 	tracked := map[uint]*quotaAccount{}
 	report.Accounts = make([]quotaAccount, 0, len(users))
 	for _, user := range users {
@@ -93,7 +111,12 @@ func quotaSnapshot(ctx context.Context, owner, exclude uint) (quotaReport, error
 		if !override {
 			limit = byID[0]
 		}
-		a := quotaAccount{OwnerID: user.ID, Username: user.Username, Limit: limit, Override: override}
+		if limit != nil && limit.GPU > 0 && contributed[user.ID] > limit.GPU {
+			personal := *limit
+			personal.GPU = contributed[user.ID]
+			limit = &personal
+		}
+		a := quotaAccount{contributed: contributed[user.ID], OwnerID: user.ID, Username: user.Username, Limit: limit, Override: override}
 		report.Accounts = append(report.Accounts, a)
 		tracked[user.ID] = &report.Accounts[len(report.Accounts)-1]
 	}

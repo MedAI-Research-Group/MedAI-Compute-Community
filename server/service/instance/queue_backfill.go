@@ -33,7 +33,11 @@ func estimateQueueStart(ctx context.Context, db *gorm.DB, now time.Time, node co
 		if err != nil || key != plan.RunKey {
 			continue
 		}
-		cards += int64(len(inst.GPUDeviceIDs))
+		for _, id := range inst.GPUDeviceIDs {
+			if c := free.card(id); c != nil && c.State != "ineligible" {
+				cards++
+			}
+		}
 		cpu += inst.ProvisionedSpec.CpuCores
 		mem += inst.ProvisionedSpec.MemoryGb
 		if cards >= target.GpuCount && cpu >= target.CpuCores && mem >= target.MemoryGb {

@@ -92,7 +92,7 @@ func admitApprovedTraining(ctx context.Context, db *gorm.DB, q *model.GPURequest
 	next := *q
 	next.CreatedAt, next.Priority = now, false
 	ctx = context.WithValue(ctx, trainingDispatchKey{}, &trainingDispatch{run: r})
-	in := QueueInput{training: true, minutes: r.Minutes, InstanceID: q.InstanceID, GPUs: 2, AutoStart: true, AllowSwitch: true, StartsAt: q.StartsAt, EndsAt: q.EndsAt, Waitlist: q.TrainingWaitlist, ShortJob: q.ShortJob}
+	in := QueueInput{AllowBorrow: q.AllowBorrow, training: true, minutes: r.Minutes, InstanceID: q.InstanceID, GPUs: 2, AutoStart: true, AllowSwitch: true, StartsAt: q.StartsAt, EndsAt: q.EndsAt, Waitlist: q.TrainingWaitlist, ShortJob: q.ShortJob}
 	if err := prepareQueue(ctx, db, &next, in, p, now); err != nil {
 		return fail("获批后未能排队或预约：" + err.Error())
 	}
@@ -123,7 +123,7 @@ func rescheduleTraining(ctx context.Context, db *gorm.DB, q model.GPURequest, in
 	}
 	defer clear(command)
 	ctx = context.WithValue(ctx, trainingDispatchKey{}, &trainingDispatch{run: r})
-	change := QueueInput{training: true, minutes: r.Minutes, InstanceID: q.InstanceID, GPUs: q.GPUs, AutoStart: true, AllowSwitch: true, StartsAt: in.StartsAt, EndsAt: in.EndsAt, Waitlist: in.Waitlist}
+	change := QueueInput{AllowBorrow: q.AllowBorrow, training: true, minutes: r.Minutes, InstanceID: q.InstanceID, GPUs: q.GPUs, AutoStart: true, AllowSwitch: true, StartsAt: in.StartsAt, EndsAt: in.EndsAt, Waitlist: in.Waitlist}
 	if err := prepareQueue(ctx, db, &q, change, p, now); err != nil {
 		return err
 	}

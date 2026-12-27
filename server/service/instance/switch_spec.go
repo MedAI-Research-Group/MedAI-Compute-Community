@@ -16,23 +16,27 @@ import (
 )
 
 type SwitchRequest struct {
-	InstanceID uint   `json:"instanceId" binding:"required"`
-	GPUs       *int64 `json:"gpus" binding:"required,min=0,max=2"`
-	Action     string `json:"action" binding:"required,oneof=preview confirm cancel"`
-	Token      string `json:"token"`
+	AllowBorrow bool   `json:"allowBorrow"`
+	InstanceID  uint   `json:"instanceId" binding:"required"`
+	GPUs        *int64 `json:"gpus" binding:"required,min=0,max=2"`
+	Action      string `json:"action" binding:"required,oneof=preview confirm cancel"`
+	Token       string `json:"token"`
 }
 
 type SwitchPreview struct {
-	Terminals   int                `json:"terminals"`
-	SSHSessions int                `json:"sshSessions"`
-	Target      model.ResourceSpec `json:"target"`
-	Delta       amounts            `json:"delta"`
-	Running     bool               `json:"running"`
-	Token       string             `json:"token"`
-	Expires     time.Time          `json:"expires"`
+	PublicGPUs   int                `json:"publicGPUs"`
+	BorrowedGPUs int                `json:"borrowedGPUs"`
+	Terminals    int                `json:"terminals"`
+	SSHSessions  int                `json:"sshSessions"`
+	Target       model.ResourceSpec `json:"target"`
+	Delta        amounts            `json:"delta"`
+	Running      bool               `json:"running"`
+	Token        string             `json:"token"`
+	Expires      time.Time          `json:"expires"`
 }
 
 type switchHold struct {
+	BorrowedGPUs           int
 	Owner, Actor           uint
 	Node                   int64
 	Expires                time.Time
@@ -82,10 +86,10 @@ func selectSwitchDevices(free *nodeResources, spec instanceSpec, prior []string)
 	if err := free.checkCapacity(spec); err != nil {
 		return nil, err
 	}
-	if free.canBind(spec, prior) {
+	ids := free.chooseGPUDevices(spec)
+	if free.canBind(spec, prior) && free.cost(prior) == free.cost(ids) {
 		return prior, nil
 	}
-	ids := free.chooseGPUDevices(spec)
 	if !free.canBind(spec, ids) {
 		return nil, ErrNodeCapacity
 	}
@@ -104,7 +108,9 @@ func switchAdmission(ctx context.Context, inst *model.Instance, node *computenod
 		return nil, err
 	}
 	spec.SystemDiskGb, spec.DataDiskGb = 0, 0
-	return selectSwitchDevices(free[int64(node.ID)], spec, inst.GPUDeviceIDs)
+	r := free[int64(node.ID)]
+	r.forMember(uint(value(inst.UserId)), borrowing(ctx))
+	return selectSwitchDevices(r, spec, inst.GPUDeviceIDs)
 }
 
 func switchPreset(current model.ResourceSpec, node *computenode.ComputeNode, gpus int64) (instanceSpec, error) {
@@ -164,7 +170,7 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 	if err := checkSwitchUser(ctx, actor, authority); err != nil {
 		return out, err
 	}
-	return prepareSwitch(ctx, req.InstanceID, *req.GPUs, true, actor, authority, req.Action == "preview", h)
+	return prepareSwitch(WithGPUBorrowing(ctx, req.AllowBorrow), req.InstanceID, *req.GPUs, true, actor, authority, req.Action == "preview", h)
 }
 
 // SwitchSpecLocked is used by admission jobs which already hold provisionMu
@@ -219,6 +225,24 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 	if err != nil {
 		return out, err
 	}
+	if gpus > 0 && actor != 0 {
+		owners, _, err := gpuSharingRows(db, node.ID, gpuNow(ctx))
+		if err != nil {
+			return out, err
+		}
+		for _, id := range ids {
+			switch owners[id].OwnerID {
+			case 0:
+				out.PublicGPUs++
+			case owner:
+			default:
+				out.BorrowedGPUs++
+			}
+		}
+		if !preview && out.BorrowedGPUs > h.BorrowedGPUs {
+			return out, errSwitchChanged
+		}
+	}
 	run := ""
 	if running {
 		run, err = switchActivity(ctx, &inst, node)
@@ -241,14 +265,14 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 				extraIDs = append(extraIDs, d)
 			}
 		}
-		out = SwitchPreview{Target: spec.ResourceSpec, Delta: delta, Running: running, Token: uuid.NewString(), Expires: time.Now().Add(time.Minute)}
+		out = SwitchPreview{PublicGPUs: out.PublicGPUs, BorrowedGPUs: out.BorrowedGPUs, Target: spec.ResourceSpec, Delta: delta, Running: running, Token: uuid.NewString(), Expires: time.Now().Add(time.Minute)}
 		if running {
 			activityMu.Lock()
 			out.Terminals = terminals[id]
 			out.SSHSessions = sessions[id] - terminals[id]
 			activityMu.Unlock()
 		}
-		switchPreviews[id] = switchHold{Owner: owner, Actor: actor, Node: int64(node.ID), Expires: out.Expires, Extra: amounts{CPU: max(0, delta.CPU), MemoryGiB: max(0, delta.MemoryGiB), GPU: max(0, delta.GPU), Running: delta.Running}, Devices: extraIDs, Token: out.Token, CID: cid, Run: run, State: state, Target: out.Target}
+		switchPreviews[id] = switchHold{BorrowedGPUs: out.BorrowedGPUs, Owner: owner, Actor: actor, Node: int64(node.ID), Expires: out.Expires, Extra: amounts{CPU: max(0, delta.CPU), MemoryGiB: max(0, delta.MemoryGiB), GPU: max(0, delta.GPU), Running: delta.Running}, Devices: extraIDs, Token: out.Token, CID: cid, Run: run, State: state, Target: out.Target}
 		return out, nil
 	}
 	if actor != 0 && (h.Owner != owner || h.CID != cid || h.State != state || h.Run != run || h.Node != int64(node.ID) || h.Target != spec.ResourceSpec || !time.Now().Before(h.Expires)) {

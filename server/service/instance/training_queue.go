@@ -18,23 +18,16 @@ func attachTrainingQueue(db *gorm.DB, run *model.TrainingRun) error {
 	}
 	now := time.Now().UTC()
 	queueOrder(db, rows, policy, now)
-	position := 0
+	if err := queuePositions(db, rows, now); err != nil {
+		return err
+	}
 	for _, q := range rows {
 		if q.NodeID != run.NodeID {
 			continue
 		}
-		if q.Status == "queued" {
-			position++
-		}
+
 		if q.TrainingRunID != run.ID || q.InstanceID != run.InstanceID || q.OwnerID != run.OwnerID {
 			continue
-		}
-		if q.Status == "queued" {
-			q.Position = position
-			q.Ahead = position - 1
-			if bookingPeak(rows, q.NodeID, now, nil) > 0 {
-				q.Reason += "，已确认的预约优先，需留足预约容量"
-			}
 		}
 		run.Queue = &q
 		break

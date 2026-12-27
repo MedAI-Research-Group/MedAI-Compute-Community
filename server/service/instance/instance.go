@@ -198,7 +198,7 @@ func (instanceService *InstanceService) CreateInstance(ctx context.Context, inst
 			return err
 		}
 	}
-	nodes, err := availableNodes(ctx, spec, inst.SpecId, SchedulingRequestMeta{}, node.ID)
+	nodes, err := availableNodes(ctx, spec, inst.SpecId, SchedulingRequestMeta{}, node.ID, ownerID)
 	if err != nil {
 		return err
 	}

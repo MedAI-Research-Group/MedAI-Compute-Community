@@ -123,6 +123,7 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 		instanceModel.CustomSpec
 		Remark            *string  `json:"remark"`
 		MountedDatasets   []string `json:"mountedDatasets"`
+		AllowBorrow       bool     `json:"allowBorrow"`
 		SnapshotID        string   `json:"snapshotId"`
 		WorkDirectoryID   *uint    `json:"workDirectoryId"`
 		CreationRequestID string   `json:"creationRequestId"`
@@ -179,7 +180,7 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 		SpecMode: request.SpecMode, CustomSpec: request.CustomSpec, MountedDatasets: request.MountedDatasets,
 	}
 
-	err = instanceService.CreateInstance(ctx, &inst, password, request.SnapshotID)
+	err = instanceService.CreateInstance(instanceServicePkg.WithGPUBorrowing(ctx, request.AllowBorrow), &inst, password, request.SnapshotID)
 	c.Set("auditID", inst.ID)
 	if err != nil {
 		recordAdmissionDenial(c, err)
@@ -536,7 +537,7 @@ func (instanceApi *InstanceApi) GetAvailableNodes(c *gin.Context) {
 		UserHash: c.Query("userHash"),
 	}
 	owner := int64(utils.GetUserID(c))
-	nodes, err := instanceService.GetAvailableNodes(ctx, instanceModel.Instance{
+	nodes, err := instanceService.GetAvailableNodes(instanceServicePkg.WithGPUBorrowing(ctx, c.Query("allowBorrow") == "true"), instanceModel.Instance{
 		UserId: &owner,
 		SpecId: requested.SpecId, SpecMode: requested.Mode, CustomSpec: requested.CustomSpec,
 	}, meta)
@@ -568,7 +569,7 @@ func (instanceApi *InstanceApi) StartContainer(c *gin.Context) {
 	if !requireInstanceOwner(c, ID) {
 		return
 	}
-	err := instanceService.StartContainer(ctx, ID, utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority)
+	err := instanceService.StartContainer(instanceServicePkg.WithGPUBorrowing(ctx, c.Query("allowBorrow") == "true"), ID, utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority)
 	if err != nil {
 		recordAdmissionDenial(c, err)
 		global.GVA_LOG.Error("启动容器失败!", zap.Error(err))
@@ -625,7 +626,7 @@ func (instanceApi *InstanceApi) RestartContainer(c *gin.Context) {
 	if !requireInstanceOwner(c, ID) {
 		return
 	}
-	err := instanceService.RestartContainer(ctx, ID, utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority)
+	err := instanceService.RestartContainer(instanceServicePkg.WithGPUBorrowing(ctx, c.Query("allowBorrow") == "true"), ID, utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority)
 	if err != nil {
 		recordAdmissionDenial(c, err)
 		global.GVA_LOG.Error("重启容器失败!", zap.Error(err))

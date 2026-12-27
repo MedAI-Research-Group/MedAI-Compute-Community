@@ -25,6 +25,7 @@ type TrainingChange struct {
 	Waitlist                                              bool               `json:"waitlist,omitempty"`
 	ShortJob                                              bool               `json:"shortJob,omitempty"`
 	ConfirmShutdown                                       bool               `json:"confirmShutdown,omitempty"`
+	AllowBorrow                                           bool               `json:"allowBorrow,omitempty"`
 	AllowSwitch                                           bool               `json:",omitempty"`
 	Parameters                                            map[string]float64 `json:"parameters,omitempty"`
 	ID                                                    uint
