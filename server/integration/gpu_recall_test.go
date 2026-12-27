@@ -29,7 +29,8 @@ type recallFixture struct {
 	machine *recallMachine
 }
 
-func newRecallFixture(t *testing.T) recallFixture {
+func newRecallFixture(t *testing.T) recallFixture { return setupRecall(t, false) }
+func setupRecall(t *testing.T, batch bool) recallFixture {
 	f := recallFixture{contentionFixture: newContentionFixture(t, 3)}
 	f.free(t, 8)
 	for i, c := range f.proof.Cards {
@@ -42,6 +43,9 @@ func newRecallFixture(t *testing.T) recallFixture {
 		}
 	}
 	m := &recallMachine{devices: []string{f.proof.Cards[3].UUID, f.proof.Cards[4].UUID}, boot: "one"}
+	if batch {
+		m.devices = []string{f.proof.Cards[4].UUID, f.proof.Cards[5].UUID}
+	}
 	f.machine = m
 	var inst model.Instance
 	if err := f.db.First(&inst, f.members[1].id).Error; err != nil {
@@ -61,6 +65,21 @@ func newRecallFixture(t *testing.T) recallFixture {
 	if err := service.SyncGPUAllocation(f.db, inst, time.Now(), "running"); err != nil {
 		t.Fatal(err)
 	}
+	if batch {
+		var other model.Instance
+		if err := f.db.First(&other, f.members[2].id).Error; err != nil {
+			t.Fatal(err)
+		}
+		other.ContainerStatus = ptr("running")
+		other.GPUDeviceIDs = []string{f.proof.Cards[6].UUID}
+		other.ProvisionedSpec.GpuCount = 1
+		if err := f.db.Save(&other).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := service.SyncGPUAllocation(f.db, other, time.Now(), "running"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	socket := filepath.Join(t.TempDir(), "recall.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
@@ -77,6 +96,11 @@ func newRecallFixture(t *testing.T) recallFixture {
 			fmt.Fprint(w, `{"ID":"test-engine","DefaultRuntime":"runc","Runtimes":{"nvidia":{}}}`)
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			fmt.Fprint(w, "[]")
+		case batch && strings.HasSuffix(r.URL.Path, "/fixture2/json"):
+			fmt.Fprintf(w, `{"Id":"fixture2","State":{"Running":true,"Status":"running","Pid":99,"StartedAt":"two"},"HostConfig":{"DeviceRequests":[{"Driver":"nvidia","DeviceIDs":[%q]}]}}`, f.proof.Cards[6].UUID)
+		case batch && strings.HasSuffix(r.URL.Path, "/fixture2/stop"):
+			t.Error("unverified instance stopped")
+			w.WriteHeader(500)
 		case strings.HasSuffix(r.URL.Path, "/fixture1/json"):
 			if m.offline {
 				http.Error(w, "offline", 503)
@@ -310,4 +334,77 @@ func TestGPURecallWrongReleaseIdentity(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.state(t, 4, "pending")
+}
+
+func TestGPURecallBatch(t *testing.T) {
+	f := setupRecall(t, true)
+	p := f.recall(t, 0, 0, "preview", "", 6, 5, 4)
+	if len(p.Instances) != 2 {
+		t.Fatal(p)
+	}
+	for _, i := range p.Instances {
+		if i.InstanceID == f.members[1].id && (len(i.Devices) != 2 || len(i.Selected) != 2) {
+			t.Fatal(i)
+		}
+	}
+	// A new allocation of card 6 conflicts with the second instance.
+	if err := f.db.Create(&model.GPUAllocation{OwnerID: f.members[1].owner, NodeID: f.node, Device: f.proof.Cards[6].UUID, InstanceID: f.members[1].id + 100, StartedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := f.recall(t, 0, 0, "confirm", p.Token, 4, 5, 6)
+	if len(got.Instances) != 2 {
+		t.Fatal(got)
+	}
+	for _, i := range got.Instances {
+		if i.InstanceID == f.members[1].id && !strings.Contains(i.Result, "预留") || i.InstanceID == f.members[2].id && !strings.Contains(i.Result, "未关机") {
+			t.Fatal(i)
+		}
+	}
+	f.checkStopped(t)
+	f.state(t, 4, "held")
+	f.state(t, 5, "held")
+	f.recall(t, 0, 0, "release", "", 4)
+	f.state(t, 5, "held")
+}
+
+func TestGPURecallScope(t *testing.T) {
+	f := newRecallFixture(t)
+	m := f.members[1]
+	owner := f.members[0]
+	for _, route := range []string{"/instance/stopInstance", "/instance/restartInstance"} {
+		expectFileResponse(t, f.call("POST", fmt.Sprintf("%s?ID=%d", route, m.id), owner.token, "", nil, nil), 7, nil)
+	}
+	expectFileResponse(t, f.json("POST", "/instance/gpuRecall", f.admin, map[string]any{"action": "preview", "nodeId": f.node, "devices": []string{f.proof.Cards[4].UUID}}), 7, nil)
+	f.recall(t, 0, 7, "preview", "", 4, 4)
+	f.recall(t, 0, 7, "preview", "", 4, 3)
+	p := f.recall(t, 0, 0, "preview", "", 4)
+	if err := f.db.Model(&model.GPUOwnership{}).Where("node_id = ? AND uuid = ?", f.node, f.proof.Cards[4].UUID).Update("version", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.recall(t, 0, 7, "confirm", p.Token, 4)
+	f.recall(t, 0, 0, "preview", "", 4)
+}
+
+func TestGPURecallConcurrentConfirm(t *testing.T) {
+	f := newRecallFixture(t)
+	p := f.recall(t, 0, 0, "preview", "", 4)
+	results := make(chan int, 2)
+	for range 2 {
+		go func() {
+			rec := f.json("POST", "/instance/gpuRecall", f.members[0].token, map[string]any{"action": "confirm", "nodeId": f.node, "devices": []string{f.proof.Cards[4].UUID}, "token": p.Token})
+			var out struct{ Code int }
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+				results <- -1
+				return
+			}
+			results <- out.Code
+		}()
+	}
+	codes := []int{<-results, <-results}
+	slices.Sort(codes)
+	if !slices.Equal(codes, []int{0, 7}) {
+		t.Fatal(codes)
+	}
+	f.checkStopped(t)
+	f.state(t, 4, "held")
 }
