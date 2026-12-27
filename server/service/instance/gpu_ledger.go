@@ -31,7 +31,8 @@ func SyncGPUAllocation(db *gorm.DB, inst model.Instance, at time.Time, state str
 		return errors.New("invalid GPU transition")
 	}
 	at = at.UTC()
-	return db.Transaction(func(tx *gorm.DB) error {
+	changed := false
+	err := db.Transaction(func(tx *gorm.DB) error {
 		var active []model.GPUAllocation
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("instance_id = ? AND released_at IS NULL", inst.ID).Find(&active).Error; err != nil {
 			return err
@@ -68,6 +69,7 @@ func SyncGPUAllocation(db *gorm.DB, inst model.Instance, at time.Time, state str
 			keep := devices[a.Device] && node == a.NodeID && owner == a.OwnerID
 			changes := map[string]any{"observed_at": at, "pending": state == "pending"}
 			if state != "pending" && !keep {
+				changed = true
 				changes["released_at"] = at
 				changes["active_key"] = nil
 			}
@@ -86,15 +88,23 @@ func SyncGPUAllocation(db *gorm.DB, inst model.Instance, at time.Time, state str
 			}
 		}
 		for device := range devices {
+			changed = true
 			key := fmt.Sprintf("%d/%s", inst.ID, device)
 			a := model.GPUAllocation{InstanceID: inst.ID, NodeID: node, OwnerID: owner, Device: device, StartedAt: at, ObservedAt: at, ActiveKey: &key}
 			a.OwnerSubject, a.WorkspaceID = scope.OwnerSubject, scope.WorkspaceID
 			if err := tx.Create(&a).Error; err != nil {
 				return err
 			}
+			if err := recordSharingAllocation(tx, a); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
+	if err == nil && changed {
+		requestDashboardUpdate()
+	}
+	return err
 }
 
 func saveGPUReading(db *gorm.DB, r model.GPUReading) error {
