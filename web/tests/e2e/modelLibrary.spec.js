@@ -2,7 +2,7 @@ import { expect, signIn, test } from './fixtures.js'
 
 const reply = (route, data) => route.fulfill({ json: { code: 0, data } })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
-const quota = { used: 1024, reserved: 512, limit: 4096 }
+const quota = { modelUsed: 768, datasetUsed: 128, used: 1024, reserved: 512, limit: 4096 }
 const files = [{ path: 'weights/net.pt', size: 256, sha256: 'a'.repeat(64) }]
 const previous = {
   id: 31, version: 'v1', source: 'workspace', readyAt: '2026-01-01T00:00:00Z',
@@ -31,9 +31,9 @@ async function transferDestination(page, trigger, expected) {
   if (!expected.resourceId) expect(params.has('resourceId')).toBe(false)
 }
 
-async function openLibrary(page, models = [personal, shared]) {
+async function openLibrary(page, models = [personal, shared], publicQuota = { ...quota, modelUsed: 512, datasetUsed: 256 }) {
   await page.route('**/api/models', route => reply(route, models))
-  await page.route('**/api/models/quota', route => reply(route, { private: quota, public: quota }))
+  await page.route('**/api/models/quota', route => reply(route, { private: quota, public: publicQuota }))
   await signIn(page)
   await page.goto('/#/layout/models')
   await expect(page.getByRole('heading', { name: '模型库', exact: true })).toBeVisible()
@@ -66,12 +66,26 @@ for (const width of [1440, 390]) {
   test.describe('成员模型库 ' + width, () => {
     test.use({ role: 'member', viewport: { width, height: 900 } })
 
+    test('公开库只有数据集时模型用量为零', async ({ page }) => {
+      const GiB = 1024 ** 3
+      await openLibrary(page, [personal], { modelUsed: 0, datasetUsed: 90 * GiB, used: 98 * GiB, reserved: 0, limit: 1024 * GiB })
+      await page.getByRole('tab', { name: '公开模型' }).click()
+      await expect(page.getByText('暂无就绪模型')).toBeVisible()
+      await expect(page.getByText('模型文件 0 B', { exact: true })).toBeVisible()
+      await expect(page.getByText('数据集文件 90.0 GB', { exact: true })).toBeVisible()
+      await expect(page.getByText('共享磁盘已用 98.0 GB')).toBeVisible()
+      expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width)
+    })
+
     test('搜索历史版本并核对文件和已停止实例的删除保护', async ({ page }) => {
       await openLibrary(page)
-      await expect(page.getByText(/已用 1.0 KB \/ 4.0 KB · 已预留 512 B/)).toBeVisible()
+      for (const text of ['模型文件 768 B', '数据集文件 128 B', '共享磁盘已用 1.0 KB', '上限 4.0 KB', '预留 512 B', '剩余 2.5 KB']) {
+        await expect(page.getByText(text, { exact: true })).toBeVisible()
+      }
       const search = page.getByLabel('搜索模型名称')
       await search.fill('不存在')
       await expect(page.getByText('没有匹配的模型')).toBeVisible()
+      await expect(page.getByText('模型文件 768 B')).toBeVisible()
       await search.fill('分割')
       await expect(page.getByRole('heading', { name: personal.name })).toBeVisible()
       const detail = await historyDetail(page)

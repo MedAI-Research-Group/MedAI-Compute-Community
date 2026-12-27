@@ -12,7 +12,7 @@ const registered = {
   id: 18, name: 'MIMIC-IV-ECG v1.0', visibility: 'public',
   versions: [{ ...versions[1], id: 91, inPlace: true, target: '/datasets/public/18/v1', reference: 'public:@v/91', mounts: [] }]
 }
-const quota = { total: 10 * GiB, used: 3 * GiB, reserved: GiB, remaining: 6 * GiB }
+const quota = { total: 11 * GiB, used: 4 * GiB, datasetUsed: 3 * GiB, modelUsed: GiB, reserved: GiB, remaining: 6 * GiB }
 const reply = (route, data) => route.fulfill({ json: { code: 0, data } })
 
 async function openLibrary(page, library = {}) {
@@ -32,10 +32,14 @@ for (const width of [1440, 390]) {
     test('筛选并浏览指定历史版本，保留已停止实例的引用', async ({ page }) => {
       await openLibrary(page)
       await expect(page.getByText('剩余 6.0 GB')).toBeVisible()
+      await expect(page.getByText('数据集文件 3.0 GB', { exact: true })).toBeVisible()
+      await expect(page.getByText('模型文件 1.0 GB', { exact: true })).toBeVisible()
+      await expect(page.getByText('共享磁盘已用 4.0 GB')).toBeVisible()
       const search = page.getByLabel('搜索数据集')
       await search.fill('不存在')
       const sample = page.getByRole('button', { name: '影像样本', exact: true })
       await expect(sample).toHaveCount(0)
+      await expect(page.getByText('数据集文件 3.0 GB')).toBeVisible()
       await search.clear()
       await sample.click()
       await page.getByLabel('选择版本').selectOption({ label: 'v1' })
@@ -163,11 +167,14 @@ for (const width of [1440, 390]) {
 test('原地登记的公开数据集仅可浏览，管理员也不能删除或同名追加', async ({ page }) => {
   await openLibrary(page)
   await page.route('**/api/instance/datasetLibrary?visibility=public', route => reply(route, {
-    datasets: [registered], reviews: [], tasks: []
+    datasets: [registered], reviews: [], tasks: [],
+    quota: { ...quota, datasetUsed: GiB, modelUsed: 0, used: GiB, remaining: 9 * GiB }
   }))
   await expect(button(page, '旧目录（版本未知）')).toBeVisible()
   await page.getByRole('tab', { name: '公开数据集' }).click()
   await expect(page.getByText('原地登记 · 只读')).toBeVisible()
+  await expect(page.getByText('数据集文件 1.0 GB')).toBeVisible()
+  await expect(page.getByText('模型文件 0 B')).toBeVisible()
   await expect(button(page, '旧目录（版本未知）')).toHaveCount(0)
   await button(page, '从工作目录导入').click()
   await page.getByLabel('数据集名称', { exact: true }).fill(registered.name)
