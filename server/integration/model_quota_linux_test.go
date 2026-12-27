@@ -149,8 +149,21 @@ func TestModelProjectQuota(t *testing.T) {
 	chunk(0, half)
 	chunk(half, len(data))
 	done := action("finish", "done")
+	// The staged verification receipt shares the private project. XFS may
+	// still charge its unlinked blocks after finish returns. Establish the
+	// baseline against the live tree before testing any publication attempt.
+	collection, err := instance.TransferTarget(ctx, "private", owner, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := collection.Usage(ctx)
+	collection.Close()
+	if err != nil || live.Bytes != uint64(len(data)) {
+		t.Fatalf("unexpected private files after delivery: %d bytes, err=%v", live.Bytes, err)
+	}
+	waitProjectUsage(t, scope, private, live.DiskBytes)
 	charged := used(private)
-	if charged < before+uint64(len(data)) || used(public) != shared {
+	if charged != live.DiskBytes || charged < before+uint64(len(data)) || used(public) != shared {
 		t.Fatal("incorrect private project accounting")
 	}
 	if again := action("finish", "done"); again.Result != done.Result || used(private) != charged {
@@ -178,8 +191,15 @@ func TestModelProjectQuota(t *testing.T) {
 	}
 	pubRoot, release := fill("public", 0, public)
 	decide("approve", 7)
-	if len(list(other)) != 0 || used(private) != charged {
-		t.Fatal("failed publication leaked or changed the original")
+	if len(list(other)) != 0 {
+		t.Fatal("failed publication leaked to another member")
+	}
+	if now := used(private); now != charged {
+		t.Fatalf("failed publication changed private project usage from %d to %d", charged, now)
+	}
+	original := filepath.Join(privateRoot, done.Destination, name)
+	if content, err := os.ReadFile(original); err != nil || !bytes.Equal(content, data) {
+		t.Fatal("failed publication damaged the original")
 	}
 	release()
 	baseline := used(public)
@@ -190,7 +210,6 @@ func TestModelProjectQuota(t *testing.T) {
 	if published < baseline+uint64(len(data)) || used(public) != published || used(private) != charged || len(catalog) != 1 || len(catalog[0].Versions) != 1 {
 		t.Fatal("incorrect public project accounting or duplicate publication")
 	}
-	original := filepath.Join(privateRoot, done.Destination, name)
 	copyPath := filepath.Join(pubRoot, ".models", fmt.Sprintf("review-%d", review.ID), name)
 	check := func(path string) os.FileInfo {
 		t.Helper()
