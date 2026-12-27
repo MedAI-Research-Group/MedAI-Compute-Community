@@ -76,6 +76,21 @@ func TestDatasetVersionCopyAndRemove(t *testing.T) {
 	if _, err := dst.OpenDatasetVersion(3); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial copy visible: %v", err)
 	}
+	// A process exit before the final rename must not strand a second
+	// allocation when the administrator cancels the publication.
+	partial := filepath.Join(dst.datasetPath, versionStore, stagingPrefix+"publish-3")
+	if err := os.Mkdir(partial, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partial, "incomplete"), []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.RemoveDatasetVersion(3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(partial); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandoned publication still consumes space: %v", err)
+	}
 	for range 2 {
 		if err := dst.CopyDatasetVersion(ctx, s, 2, 3, manifest); err != nil {
 			t.Fatal(err)

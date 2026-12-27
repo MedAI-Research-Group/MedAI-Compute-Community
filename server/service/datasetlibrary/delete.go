@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -33,7 +34,7 @@ type removal struct {
 
 func activeTransfers(db *gorm.DB, d model.Dataset) ([]transfer.Job, error) {
 	var rows []transfer.Record
-	q := db.Select("job").Where("state IN ?", []string{"pending", "waiting", "running", "paused", "verifying", "failed"})
+	q := db.Select("id", "job").Where("state IN ?", []string{"pending", "waiting", "running", "paused", "verifying", "failed"})
 	if d.Visibility == model.DatasetPrivate {
 		q = q.Where("owner_id = ?", d.OwnerID)
 	}
@@ -43,6 +44,7 @@ func activeTransfers(db *gorm.DB, d model.Dataset) ([]transfer.Job, error) {
 	var jobs []transfer.Job
 	for _, row := range rows {
 		j := row.Job
+		j.ID = row.ID
 		if j.Kind == "dataset" && j.Visibility == string(d.Visibility) && (j.State != "failed" || j.ExpiresAt != nil) {
 			jobs = append(jobs, j)
 		}
@@ -87,15 +89,16 @@ func (v Viewer) inspect(db *gorm.DB, datasetID, versionID uint) (removal, error)
 	if db.Model(&model.DatasetReview{}).Where("version_id IN ? AND status IN ?", op.ids, openReviews).Count(&op.impact.Reviews).Error != nil {
 		return op, errUnavailable
 	}
-	if op.whole {
-		jobs, err := activeTransfers(db, d)
-		if err != nil {
-			return op, err
-		}
-		for _, j := range jobs {
-			if j.ResourceID == strconv.FormatUint(uint64(d.ID), 10) {
-				op.impact.Transfers++
-			}
+	jobs, err := activeTransfers(db, d)
+	if err != nil {
+		return op, err
+	}
+	for _, j := range jobs {
+		// Initial deliveries have no resource ID. Keep the receipt mountable
+		// until the transfer controller acknowledges the new version.
+		_, delivering := slices.BinarySearch(op.ids, deliveryID(j.ID))
+		if delivering || op.whole && j.ResourceID == strconv.FormatUint(uint64(d.ID), 10) {
+			op.impact.Transfers++
 		}
 	}
 	// Bind the second request to the exact version set shown to this viewer.
@@ -123,7 +126,8 @@ func (v Viewer) Delete(ctx context.Context, datasetID, versionID uint, confirmat
 			if op.impact.Mounts != 0 || op.impact.Transfers != 0 || op.impact.Reviews != 0 {
 				return errors.New("存在挂载、进行中的传输或未结束的公开申请，无法删除")
 			}
-			result := tx.Where("id IN ?", op.ids).Delete(&model.DatasetVersion{})
+			result := tx.Model(&model.DatasetVersion{}).Where("id IN ?", op.ids).
+				Updates(map[string]any{"retired_id": gorm.Expr("id"), "deleted_at": tx.NowFunc()})
 			if result.Error != nil || result.RowsAffected != int64(len(op.ids)) {
 				return errUnavailable
 			}

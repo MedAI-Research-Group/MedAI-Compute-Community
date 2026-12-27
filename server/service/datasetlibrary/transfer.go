@@ -115,27 +115,25 @@ func checkTarget(db *gorm.DB, d model.Dataset, n, id uint) (bool, error) {
 	if d.ID != 0 {
 		q = q.Where("id = ?", d.ID)
 	}
-	found := q.Take(&existing).Error
-	if found != nil && !errors.Is(found, gorm.ErrRecordNotFound) {
+	if q.Select("id", "last_number").Limit(1).Find(&existing).Error != nil {
 		return false, errUnavailable
 	}
-	if d.ID != 0 && found != nil {
+	if d.ID != 0 && existing.ID == 0 {
 		return false, ErrAccess
 	}
 	if id != 0 {
 		var receipt model.DatasetVersion
-		err := db.Unscoped().Omit("Manifest").First(&receipt, id).Error
-		if err == nil {
+		if db.Unscoped().Omit("Manifest").Limit(1).Find(&receipt, id).Error != nil {
+			return false, errUnavailable
+		}
+		if receipt.ID != 0 {
 			if receipt.DeletedAt.Valid || receipt.DatasetID != existing.ID || receipt.Number != n || receipt.OwnerID != d.OwnerID || receipt.Visibility != d.Visibility {
 				return false, errConflict
 			}
 			return true, nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, errUnavailable
-		}
 	}
-	if d.ID == 0 && (found == nil || n != 1) || d.ID != 0 && n <= existing.LastNumber {
+	if d.ID == 0 && (existing.ID != 0 || n != 1) || d.ID != 0 && n <= existing.LastNumber {
 		return false, errConflict
 	}
 	return false, nil
@@ -268,9 +266,11 @@ func register(tx *gorm.DB, d *model.Dataset, v *model.DatasetVersion) error {
 		if tx.Create(d).Error != nil {
 			return errConflict
 		}
-	} else {
-		r := tx.Model(&model.Dataset{}).Where("id = ? AND owner_id = ? AND visibility = ?", d.ID, d.OwnerID, d.Visibility).
-			Update("last_number", gorm.Expr("CASE WHEN last_number < ? THEN ? ELSE last_number END", v.Number, v.Number))
+	} else if d.LastNumber < v.Number {
+		// Public versions can be reviewed out of order. An older release
+		// leaves the high-water mark untouched, even on changed-row drivers.
+		r := tx.Model(&model.Dataset{}).Where("id = ? AND owner_id = ? AND visibility = ? AND last_number < ?", d.ID, d.OwnerID, d.Visibility, v.Number).
+			Update("last_number", v.Number)
 		if r.Error != nil || r.RowsAffected != 1 {
 			return errConflict
 		}

@@ -67,6 +67,8 @@ func (s *Scope) versions(create bool) (*Scope, error) {
 
 func versionName(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 
+func publicationStage(id uint) string { return stagingPrefix + "publish-" + versionName(id) }
+
 // OpenDatasetVersion pins a browsing root. Expose only read operations to callers.
 func (s *Scope) OpenDatasetVersion(id uint) (*Scope, error) {
 	if id == 0 {
@@ -259,6 +261,11 @@ func (s *Scope) RemoveDatasetVersion(id uint) error {
 		return err
 	}
 	defer store.Close()
+	if id%2 == 1 {
+		if err := store.removeVersionTree(publicationStage(id)); err != nil {
+			return err
+		}
+	}
 	return store.removeVersionTree(versionName(id))
 }
 
@@ -282,7 +289,7 @@ func (s *Scope) CopyDatasetVersion(ctx context.Context, source *Scope, sourceID,
 	}
 	defer store.Close()
 	name := versionName(targetID)
-	stage := stagingPrefix + "publish-" + name
+	stage := publicationStage(targetID)
 	if err := store.removeVersionTree(stage); err != nil {
 		return err
 	}

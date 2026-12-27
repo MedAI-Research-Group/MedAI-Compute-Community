@@ -9,10 +9,12 @@ import (
 	port "github.com/flipped-aurora/gin-vue-admin/server/plugin/portforward/model"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
+	"gorm.io/gorm"
 )
 
 func bizModel() error {
-	return global.GVA_DB.AutoMigrate(
+	db := global.GVA_DB
+	if err := db.AutoMigrate(
 		imageregistry.ImageRegistry{},
 		computenode.ComputeNode{},
 		product.ProductSpec{},
@@ -58,5 +60,23 @@ func bizModel() error {
 		instance.ExperimentGrant{},
 		instance.Activity{},
 		port.PortForward{},
-	)
+	); err != nil {
+		return err
+	}
+	return migrateDatasetNumbers(db)
+}
+
+// AutoMigrate creates the live-version index but leaves the older two-column
+// constraint in place. Preserve all receipt IDs when retiring that constraint.
+func migrateDatasetNumbers(db *gorm.DB) error {
+	const oldIndex = "dataset_number"
+	versions := &instance.DatasetVersion{}
+	if !db.Migrator().HasIndex(versions, oldIndex) {
+		return nil
+	}
+	if err := db.Unscoped().Model(versions).Where("deleted_at IS NOT NULL AND retired_id = 0").
+		Update("retired_id", gorm.Expr("id")).Error; err != nil {
+		return err
+	}
+	return db.Migrator().DropIndex(versions, oldIndex)
 }

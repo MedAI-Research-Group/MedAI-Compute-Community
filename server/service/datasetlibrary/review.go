@@ -108,7 +108,10 @@ func (v Viewer) Decide(ctx context.Context, id uint, action, reason string) (mod
 		return review, errReviewState
 	}
 	// A failed attempt keeps the original version pinned until retry or cancellation.
-	if global.GVA_DB.WithContext(context.WithoutCancel(ctx)).Save(&review).Error != nil {
+	// A lost database acknowledgement must not overwrite a committed approval.
+	result := global.GVA_DB.WithContext(context.WithoutCancel(ctx)).Model(&review).
+		Where("status IN ?", openReviews).Select("Status", "ReviewerID", "Reason").Updates(&review)
+	if result.Error != nil || result.RowsAffected != 1 {
 		return review, errUnavailable
 	}
 	if review.Status == "failed" {
@@ -155,6 +158,14 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 	if existing, err := destination.OpenDatasetVersion(id); err == nil {
 		existing.Close()
 		required = 0 // CopyDatasetVersion verifies a previous, complete copy on replay.
+	} else if errors.Is(err, os.ErrNotExist) {
+		// The review lock excludes another publisher. Reclaim any interrupted
+		// staging copy before checking capacity for a fresh copy.
+		if err := destination.RemoveDatasetVersion(id); err != nil {
+			return errUnavailable
+		}
+	} else {
+		return errUnavailable
 	}
 	err = transfer.WithPublicSpace(ctx, required, func() error {
 		return destination.CopyDatasetVersion(ctx, source, original.ID, id, original.Manifest)
@@ -165,12 +176,12 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 	err = filemanager.WithDatasetMutation(func() error {
 		return db.Transaction(func(tx *gorm.DB) error {
 			var d model.Dataset
-			err := tx.Where("owner_id = 0 AND visibility = ? AND name = ?", model.DatasetPublic, r.Name).Take(&d).Error
+			err := tx.Where("owner_id = 0 AND visibility = ? AND name = ?", model.DatasetPublic, r.Name).Limit(1).Find(&d).Error
 			switch {
-			case errors.Is(err, gorm.ErrRecordNotFound):
-				d = model.Dataset{Visibility: model.DatasetPublic, Name: r.Name, OriginID: r.DatasetID}
 			case err != nil:
 				return errUnavailable
+			case d.ID == 0:
+				d = model.Dataset{Visibility: model.DatasetPublic, Name: r.Name, OriginID: r.DatasetID}
 			case d.OriginID != r.DatasetID:
 				return errConflict
 			}
@@ -185,8 +196,12 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 			return nil
 		})
 	})
-	if err != nil {
+	if errors.Is(err, errConflict) {
 		_ = destination.RemoveDatasetVersion(id)
+	} else if err != nil {
+		// The transaction may have committed. Leave the verified copy for
+		// recovery under this review ID instead of unlinking a live version.
+		return errUnavailable
 	}
 	return err
 }

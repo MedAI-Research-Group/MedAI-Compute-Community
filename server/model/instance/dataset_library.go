@@ -1,8 +1,9 @@
 package instance
 
 import (
-	"gorm.io/gorm"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type Dataset struct {
@@ -25,9 +26,12 @@ type DatasetFile struct {
 // A version becomes visible only after verification. Tombstones prevent an
 // old transfer receipt from recreating content the owner already deleted.
 type DatasetVersion struct {
-	ID         uint              `json:"id" gorm:"primaryKey;autoIncrement:false"`
-	DatasetID  uint              `json:"datasetId" gorm:"uniqueIndex:dataset_number"`
-	Number     uint              `json:"number" gorm:"uniqueIndex:dataset_number"`
+	ID        uint `json:"id" gorm:"primaryKey;autoIncrement:false"`
+	DatasetID uint `json:"datasetId" gorm:"uniqueIndex:live_dataset_number"`
+	Number    uint `json:"number" gorm:"uniqueIndex:live_dataset_number"`
+	// Zero for live versions, the receipt ID for tombstones. An independent
+	// re-publication can reuse a released number but never its old reference.
+	RetiredID  uint              `json:"-" gorm:"not null;default:0;uniqueIndex:live_dataset_number"`
 	Visibility DatasetVisibility `json:"visibility" gorm:"size:16"`
 	OwnerID    uint              `json:"-"`
 	Size       int64             `json:"size"`

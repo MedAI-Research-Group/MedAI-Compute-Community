@@ -117,7 +117,11 @@ func TestDatasetProjectQuota(t *testing.T) {
 	}
 	var review model.DatasetReview
 	const reviewURL = "/instance/datasetReview"
-	expectFileResponse(t, f.json("POST", reviewURL, member, map[string]any{"versionId": privateID, "source": "fixture", "license": "CC0", "purpose": "validation", "restrictions": "none"}), 0, &review)
+	apply := func(id uint) {
+		t.Helper()
+		expectFileResponse(t, f.json("POST", reviewURL, member, map[string]any{"versionId": id, "source": "fixture", "license": "CC0", "purpose": "validation", "restrictions": "none"}), 0, &review)
+	}
+	apply(privateID)
 	decide := func(action string, code int) {
 		t.Helper()
 		expectFileResponse(t, f.json("PUT", reviewURL, f.admin, map[string]any{"id": review.ID, "action": action}), code, nil)
@@ -134,9 +138,22 @@ func TestDatasetProjectQuota(t *testing.T) {
 		t.Fatal("published wrong versions")
 	}
 	var impact datasetlibrary.Impact
+	// Remove only the first public copy, then explicitly review it again.
+	// The new release must have a fresh reference while keeping its number.
+	apply(library(member, "private").Datasets[0].Versions[0].ID)
+	decide("approve", 0)
+	original := public.Datasets[0].Versions[0]
+	expectFileResponse(t, f.call("GET", fmt.Sprintf("/instance/datasetImpact?datasetId=%d&versionId=%d", original.DatasetID, original.ID), f.admin, "", nil, nil), 0, &impact)
+	expectFileResponse(t, f.json("DELETE", "/instance/datasetLibrary", f.admin, map[string]any{"datasetId": original.DatasetID, "versionId": original.ID, "confirmation": impact.Confirmation}), 0, nil)
+	apply(privateID)
+	decide("approve", 0)
+	versions := library(other, "public").Datasets[0].Versions
+	if len(versions) != 2 || versions[0].Number != 2 || versions[1].Number != 1 || versions[1].ID == original.ID {
+		t.Fatal("republication did not isolate the retired version")
+	}
 	expectFileResponse(t, f.call("GET", fmt.Sprintf("/instance/datasetImpact?datasetId=%d", datasetID), member, "", nil, nil), 0, &impact)
 	expectFileResponse(t, f.json("DELETE", "/instance/datasetLibrary", member, map[string]any{"datasetId": datasetID, "confirmation": impact.Confirmation}), 0, nil)
-	file := datasetScopeFiles("raw", "public", "scans/a.txt") + fmt.Sprintf("&versionId=%d", public.Datasets[0].Versions[0].ID)
+	file := datasetScopeFiles("raw", "public", "scans/a.txt") + fmt.Sprintf("&versionId=%d", versions[1].ID)
 	if f.call("GET", file, other, "", nil, nil).Body.String() != "scans/a.txt" {
 		t.Fatal("public copy changed after private deletion")
 	}

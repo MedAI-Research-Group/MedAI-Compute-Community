@@ -92,6 +92,21 @@ func (f fileFixture) testDatasetLibrary(t *testing.T) {
 	if _, err := datasetlibrary.Plan(t.Context(), &duplicate); err == nil {
 		t.Fatal("duplicate name accepted")
 	}
+	datasetID := result.Datasets[0].ID
+	impactRoute := fmt.Sprintf("/instance/datasetImpact?datasetId=%d&versionId=%d", datasetID, id)
+	var impact datasetlibrary.Impact
+	expectFileResponse(t, f.call("GET", impactRoute, other, "", nil, nil), 7, nil)
+	// The initial transfer has no resourceId. Its unacknowledged receipt
+	// alone must protect the version, even before a review or mount exists.
+	expectFileResponse(t, f.call("GET", impactRoute, member, "", nil, nil), 0, &impact)
+	if impact.Transfers != 1 || impact.Mounts != 0 || impact.Reviews != 0 || impact.Confirmation == "" {
+		t.Fatalf("lost the delivering transfer: %+v", impact)
+	}
+	expectFileResponse(t, f.json("DELETE", endpoint, member, map[string]any{"datasetId": datasetID, "versionId": id, "confirmation": impact.Confirmation}), 7, nil)
+	j.State = "done"
+	if err := f.db.Model(&transfer.Record{ID: j.ID}).Select("State", "Job").Updates(transfer.Record{State: j.State, Job: j}).Error; err != nil {
+		t.Fatal(err)
+	}
 	const reviewRoute = "/instance/datasetReview"
 	application := map[string]any{"versionId": id, "source": "generated", "license": "CC0", "purpose": "test", "restrictions": "none"}
 	var review struct {
@@ -134,10 +149,6 @@ func (f fileFixture) testDatasetLibrary(t *testing.T) {
 	expectFileResponse(t, f.call("GET", raw, f.admin, "", nil, nil), 7, nil)
 	expectFileResponse(t, f.json("POST", reviewRoute, member, application), 0, &review)
 	t.Setenv("MEDAI_PROJECT_QUOTA", "")
-	datasetID := result.Datasets[0].ID
-	impactRoute := fmt.Sprintf("/instance/datasetImpact?datasetId=%d&versionId=%d", datasetID, id)
-	var impact datasetlibrary.Impact
-	expectFileResponse(t, f.call("GET", impactRoute, other, "", nil, nil), 7, nil)
 	for _, action := range []string{"approve", "retry"} {
 		expectFileResponse(t, f.json("PUT", reviewRoute, f.admin, map[string]any{"id": review.ID, "action": action}), 7, nil)
 		expectFileResponse(t, f.call("GET", endpoint+"?visibility=public", other, "", nil, nil), 0, &library)
@@ -155,7 +166,7 @@ func (f fileFixture) testDatasetLibrary(t *testing.T) {
 		t.Fatal(review)
 	}
 	expectFileResponse(t, f.call("GET", impactRoute, member, "", nil, nil), 0, &impact)
-	if impact.Reviews != 0 || impact.Confirmation == "" {
+	if impact.Reviews != 0 || impact.Transfers != 0 || impact.Confirmation == "" {
 		t.Fatal(impact)
 	}
 	remove := map[string]any{"datasetId": datasetID, "versionId": id, "confirmation": impact.Confirmation}
