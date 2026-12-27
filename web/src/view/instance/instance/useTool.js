@@ -29,7 +29,14 @@ export function useTool(name) {
         message.value = '已停止'
       } else {
         const { origin, ticket } = result.data
-        if (!/^https:\/\/[a-z0-9.-]+$/.test(origin) || origin === location.origin || !ticket || tab.closed) throw new Error()
+        const httpTool = location.protocol === 'http:' && /^http:\/\/[a-f0-9]{48}\.[a-z0-9.-]+$/.test(origin)
+        if ((!httpTool && !/^https:\/\/[a-z0-9.-]+$/.test(origin)) || origin === location.origin || !ticket || tab.closed) throw new Error()
+        // The console uses same-origin referrers. Send only its origin on
+        // this cross-site POST so the tool gateway can verify the issuer.
+        const meta = tab.document.createElement('meta')
+        meta.name = 'referrer'
+        meta.content = 'origin'
+        tab.document.head.append(meta)
         const form = tab.document.createElement('form')
         form.method = 'post'
         form.action = origin + '/_enter'

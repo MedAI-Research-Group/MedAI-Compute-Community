@@ -7,7 +7,6 @@ const pages = [
   { name: 'dashboard', title: '仪表盘', component: () => import('@/view/dashboard/index.vue') },
   { name: 'instance', title: '实例管理', component: () => import('@/view/instance/instance/instance.vue') },
   { name: 'workDirectories', title: '工作目录', component: () => import('@/view/workDirectories/index.vue') },
-  { name: 'portForward', title: '端口转发', component: () => import('@/plugin/portforward/view/portForward.vue') },
   { name: 'computeNode', title: '算力节点', component: () => import('@/view/computenode/computeNode/computeNode.vue') },
   { name: 'productSpec', title: '产品规格', component: () => import('@/view/product/productSpec/productSpec.vue') },
   { name: 'imageRegistry', title: '镜像库', component: () => import('@/view/imageregistry/imageRegistry/imageRegistry.vue') },
@@ -19,6 +18,7 @@ const pages = [
   { name: 'hostSsh', title: 'SSH 管理', systemPath: 'ssh', component: () => import('@/view/hostSystem/ssh.vue') },
   { name: 'hostAudit', title: '操作审计', systemPath: 'audit', component: () => import('@/view/hostSystem/audit.vue') },
   { name: 'hostDisk', title: '磁盘管理', systemPath: 'disk', component: () => import('@/view/hostSystem/disk.vue') },
+  { name: 'portForward', title: '端口转发', systemPath: 'portForward', component: () => import('@/plugin/portforward/view/portForward.vue') },
   { name: 'person', title: '个人信息', component: () => import('@/view/person/person.vue') }
 ]
 

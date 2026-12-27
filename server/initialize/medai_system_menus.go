@@ -17,6 +17,7 @@ func ensureMedAISystemMenus(tx *gorm.DB) error {
 		{"hostSsh", "SSH 管理", "Connection", "view/hostSystem/ssh.vue"},
 		{"hostDisk", "磁盘管理", "Coin", "view/hostSystem/disk.vue"},
 		{"hostAudit", "操作审计", "List", "view/hostSystem/audit.vue"},
+		{"portForward", "端口转发", "Connection", "plugin/portforward/view/portForward.vue"},
 		{"datasets", "数据集", "FolderOpened", "view/datasets/index.vue"},
 	}
 	admin := strconv.Itoa(adminRole)

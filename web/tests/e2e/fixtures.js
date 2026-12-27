@@ -49,7 +49,10 @@ const adminMenu = [
   ...memberMenu,
   menuItem('computeNode', '算力节点', 'Cpu'),
   menuItem('usersAccess', '用户与权限', 'User'),
-  menuItem('hostSystem', '系统', 'Setting', [menuItem('hostFiles', '文件', 'FolderOpened'), menuItem('hostAudit', '操作审计', 'Document')])
+  menuItem('hostSystem', '系统', 'Setting', [
+    menuItem('hostFiles', '文件', 'FolderOpened'), menuItem('hostAudit', '操作审计', 'Document'),
+    menuItem('portForward', '端口转发', 'Connection')
+  ])
 ]
 
 function apiResponse(url, role) {

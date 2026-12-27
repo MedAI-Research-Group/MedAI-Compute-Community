@@ -1,6 +1,8 @@
 # 从实验档案查看 TensorBoard
 
-沿用 [JupyterLab 的独立 HTTPS 工具域名和网络隔离配置](jupyterlab.md)。实例需有个人运行身份、Python 3.11+ 和 TensorBoard 2.16 至 2.x。缺少组件时使用批准的镜像或软件源安装。
+沿用 [JupyterLab 的独立工具域名和网络隔离配置](jupyterlab.md)。实例需有个人运行身份、Python 3.11+ 和 TensorBoard 2.16 至 2.x。缺少组件时使用批准的镜像或离线依赖。
+
+在实例卡片点击「打开 TensorBoard」，会以 `run=latest` 打开本人在该实例、节点和工作目录下最新登记的批次。请先写入事件文件。需要其他批次或目录时从实验档案进入。
 
 在「实验档案」找到批次，点击「打开或重连 TensorBoard」。默认读取训练脚本的 `MEDAI_EVENT_DIR`（`/data/medai-<批次 UUID>.events`），与[平台曲线](training-series.md)使用相同目录。旧项目可改填项目下已有的独立事件目录。平台按本人、原实例、工作目录和批次检查归属，按当前容器启动时间及目录身份复核访问。成员负责把每个批次的事件写入不同目录。平台无法区分同一目录中由不同批次写出的文件。
 

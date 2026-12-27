@@ -32,18 +32,15 @@ func StartTools() error {
 	if domain == "" {
 		return nil
 	}
-	host, ok := strings.CutPrefix(console, "https://")
-	dns := regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
-	site, a := publicsuffix.EffectiveTLDPlusOne(host)
-	zone, b := publicsuffix.EffectiveTLDPlusOne(domain)
-	if !ok || !dns.MatchString(host) || !dns.MatchString(domain) || a != nil || b != nil || site == zone || !utils.RequireHTTPS() {
-		return errors.New("工具域名必须与 HTTPS 控制台使用不同的注册域名")
+	gateway, err := configuredGateway(domain, console, utils.RequireHTTPS(), os.Getenv("MEDAI_TOOLS_ALLOW_HTTP") == "1")
+	if err != nil {
+		return err
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:18767")
 	if err != nil {
 		return err
 	}
-	toolsGateway = toolproxy.New(domain, console)
+	toolsGateway = gateway
 	server := http.Server{Handler: toolsGateway, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	go func() {
 		if server.Serve(listener) != nil {
@@ -51,6 +48,27 @@ func StartTools() error {
 		}
 	}()
 	return nil
+}
+
+func configuredGateway(domain, console string, httpsOnly, allowHTTP bool) (*toolproxy.Gateway, error) {
+	dns := regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+	zone, b := publicsuffix.EffectiveTLDPlusOne(domain)
+	if !dns.MatchString(domain) || net.ParseIP(domain) != nil || b != nil || len(domain) > 204 {
+		return nil, errors.New("请配置独立的工具域名")
+	}
+	// Only a literal IPv4 control plane can opt into HTTP. Its cookies
+	// cannot be scoped to a parent domain shared with a tool origin.
+	if addr, ok := strings.CutPrefix(console, "http://"); ok && allowHTTP && !httpsOnly {
+		if ip := net.ParseIP(addr); ip != nil && ip.To4() != nil && ip.String() == addr {
+			return toolproxy.NewHTTP(domain, console), nil
+		}
+	}
+	host, ok := strings.CutPrefix(console, "https://")
+	site, a := publicsuffix.EffectiveTLDPlusOne(host)
+	if !ok || !dns.MatchString(host) || a != nil || site == zone || !httpsOnly {
+		return nil, errors.New("请核对控制台协议和独立工具域名")
+	}
+	return toolproxy.New(domain, console), nil
 }
 
 // The supervisor writes metrics outside project subdirectories. Only the
@@ -94,6 +112,9 @@ func toolTarget(ctx context.Context, owner, id uint, kind, dir, run string, stop
 	if dir != "/data" {
 		entry, err := scope.Stat(strings.TrimPrefix(dir, "/data/"))
 		if err != nil || !entry.IsDir() {
+			if kind == "tensorboard" {
+				return target, nil, errors.New("没有找到事件目录。请将指标写入 MEDAI_EVENT_DIR，或在实验档案中选择该批次的事件目录")
+			}
 			return target, nil, errTool
 		}
 		if kind == "tensorboard" {
@@ -169,13 +190,20 @@ func OpenTool(ctx context.Context, token string, owner, id uint, dir, op, run st
 		return empty, errTool
 	}
 	if toolsGateway == nil {
-		return empty, errors.New("管理员尚未配置独立的 HTTPS 工具域名")
+		return empty, errors.New("管理员尚未配置独立的工具入口")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 38*time.Second)
 	defer cancel()
 	kind := "jupyter"
 	if run != "" {
 		kind = "tensorboard"
+	}
+	if run == "latest" && op == "open" && dir == "" {
+		var err error
+		run, dir, err = latestToolRun(ctx, owner, id)
+		if err != nil {
+			return empty, err
+		}
 	}
 	if kind == "tensorboard" && op == "stop" {
 		// Authorize by archive and live instance even if the event folder was removed.
@@ -219,4 +247,21 @@ func OpenTool(ctx context.Context, token string, owner, id uint, dir, op, run st
 	}
 	link := toolsGateway.IssueUntil(valid, service, service.Done)
 	return link, nil
+}
+
+func latestToolRun(ctx context.Context, owner, id uint) (string, string, error) {
+	db := global.GVA_DB.WithContext(ctx)
+	var account system.SysUser
+	var inst model.Instance
+	if owner == 0 || id == 0 || db.First(&account, owner).Error != nil || !account.ComputeAccessEnabled() || account.ComputeRole != "member" ||
+		db.Where("user_id = ?", owner).First(&inst, id).Error != nil || value(inst.WorkDirectoryID) == 0 {
+		return "", "", errTool
+	}
+	var record model.TrainingRun
+	if ownedExperiments(db, account).Where("instance_id = ? AND directory_id = ? AND node_id = ?", id, *inst.WorkDirectoryID, value(inst.NodeId)).
+		Order("id DESC").First(&record).Error != nil || record.Run == "" {
+		return "", "", errors.New("该实例还没有训练批次。请先提交训练并将指标写入 MEDAI_EVENT_DIR")
+	}
+	dir := "/data/medai-" + record.Run + ".events"
+	return record.Run, dir, nil
 }

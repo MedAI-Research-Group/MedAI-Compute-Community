@@ -35,7 +35,7 @@ func Proxy(port int, dial func(context.Context, string, string) (net.Conn, error
 				if c.Name == "_xsrf" {
 					c.Domain = ""
 					c.Path = "/"
-					c.Secure = true
+					c.Secure = r.Request.Context().Value(plainHTTPKey{}) != true
 					c.SameSite = http.SameSiteStrictMode
 					r.Header.Add("Set-Cookie", c.String())
 				}

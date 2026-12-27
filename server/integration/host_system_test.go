@@ -107,7 +107,10 @@ func (f fileFixture) testHostFilesAndRoles(t *testing.T) {
 		Children []menu
 	}
 	var menus struct{ Menus []menu }
-	want := []string{"hostFiles", "hostMonitor", "hostProcesses", "hostSsh", "hostDisk", "hostAudit"}
+	want := []string{"hostFiles", "hostMonitor", "hostProcesses", "hostSsh", "hostDisk", "hostAudit", "portForward"}
+	if err := f.db.Model(&system.SysBaseMenu{}).Where("name = ?", "portForward").Updates(map[string]any{"parent_id": 0, "sort": 3}).Error; err != nil {
+		t.Fatal(err)
+	}
 	// Upgrading an existing installation twice must retain a single menu group
 	// and remove an obsolete grant for a read-only role.
 	if _, err := utils.GetCasbin().AddPolicy("9002", "/hostSystem/monitor", "GET"); err != nil {
@@ -121,6 +124,9 @@ func (f fileFixture) testHostFilesAndRoles(t *testing.T) {
 	expectFileResponse(t, f.call("POST", "/menu/getMenu", f.admin, "", nil, nil), 0, &menus)
 	groups := 0
 	for _, row := range menus.Menus {
+		if row.Name == "portForward" {
+			t.Fatal("port forwarding still appears at the top level")
+		}
 		if row.Name != "hostSystem" {
 			continue
 		}

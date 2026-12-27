@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -101,6 +102,12 @@ func launchTool(ctx context.Context, cli *engine.Client, t toolproxy.Target) (*t
 		port, program, endpoint = 20000+rand.IntN(40000), tensorBoardProgram, "/data/logdir"
 	}
 	dial := toolDial(cli, t, port)
+	if bundle := os.Getenv("MEDAI_TOOLS_BUNDLE_DIR"); bundle != "" {
+		if err := prepareTools(ctx, cli, t, bundle); err != nil {
+			return nil, err
+		}
+		program = toolEnvironment + "\n" + program
+	}
 	// Refuse occupied ports before launch. The Python process also disables
 	// port retries, so a late conflict cannot silently change the destination.
 	exec, err := cli.ExecCreate(ctx, t.Container, client.ExecCreateOptions{User: t.User, WorkingDir: t.Directory, AttachStdin: true, AttachStdout: true, Cmd: []string{"python3", "-P", "-c", program, t.Directory, strconv.Itoa(port), strconv.FormatUint(t.Inode, 10), logs}})

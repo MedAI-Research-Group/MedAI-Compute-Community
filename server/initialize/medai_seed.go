@@ -121,7 +121,6 @@ func seedMenus(tx *gorm.DB, administrator, member *system.SysAuthority) error {
 	rows := []system.SysBaseMenu{
 		menu("dashboard", "仪表盘", "Odometer", "view/dashboard/index.vue", 1),
 		menu("instance", "实例管理", "Box", "view/instance/instance/instance.vue", 2),
-		menu("portForward", "端口转发", "Connection", "plugin/portforward/view/portForward.vue", 3),
 		menu("computeNode", "算力节点", "Cpu", "view/computenode/computeNode/computeNode.vue", 4),
 		menu("productSpec", "产品规格", "Grid", "view/product/productSpec/productSpec.vue", 5),
 		menu("imageRegistry", "镜像库", "Files", "view/imageregistry/imageRegistry/imageRegistry.vue", 6),
@@ -131,7 +130,7 @@ func seedMenus(tx *gorm.DB, administrator, member *system.SysAuthority) error {
 	if err := tx.Create(&rows).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(administrator).Association("SysBaseMenus").Append(rows[:7]); err != nil {
+	if err := tx.Model(administrator).Association("SysBaseMenus").Append(rows[:len(rows)-1]); err != nil {
 		return err
 	}
 	memberMenus := []system.SysBaseMenu{rows[0], rows[1]}

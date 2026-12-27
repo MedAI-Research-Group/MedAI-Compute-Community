@@ -35,7 +35,7 @@ func MedAIComputeRole(authorityID uint) string {
 
 func IsMedAIAdminMenu(name string) bool {
 	switch name {
-	case "hostSystem", "hostFiles", "hostMonitor", "hostProcesses", "hostSsh", "hostDisk", "hostAudit":
+	case "hostSystem", "hostFiles", "hostMonitor", "hostProcesses", "hostSsh", "hostDisk", "hostAudit", "portForward":
 		return true
 	default:
 		return false

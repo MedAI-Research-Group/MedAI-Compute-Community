@@ -1,4 +1,4 @@
-// Package toolproxy serves instance-controlled applications on disposable HTTPS
+// Package toolproxy serves instance-controlled applications on disposable
 // origins. It must be mounted on its own listener, never under the Compute UI.
 package toolproxy
 
@@ -12,14 +12,22 @@ import (
 	"time"
 )
 
-const cookieName = "__Host-medai-tool"
+type plainHTTPKey struct{}
 
 type Gateway struct {
-	domain, console string
-	grants          sync.Map
+	domain, console    string
+	scheme, cookieName string
+	grants             sync.Map
 }
 
-func New(domain, console string) *Gateway { return &Gateway{domain: domain, console: console} }
+func New(domain, console string) *Gateway {
+	return &Gateway{domain: domain, console: console, scheme: "https", cookieName: "__Host-medai-tool"}
+}
+
+// NewHTTP is for explicitly configured, separate plain HTTP sites only.
+func NewHTTP(domain, console string) *Gateway {
+	return &Gateway{domain: domain, console: console, scheme: "http", cookieName: "medai-tool-http"}
+}
 
 type Link struct {
 	Origin string `json:"origin"`
@@ -51,7 +59,7 @@ func (g *Gateway) IssueUntil(valid func(context.Context) bool, handler http.Hand
 	host := secret() + "." + g.domain
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &grant{ctx: ctx, valid: valid, handler: handler, ticket: secret(), deadline: time.Now().Add(time.Minute)}
-	link := Link{Origin: "https://" + host, Ticket: a.ticket, Revoke: func() { g.grants.Delete(host); cancel() }}
+	link := Link{Origin: g.scheme + "://" + host, Ticket: a.ticket, Revoke: func() { g.grants.Delete(host); cancel() }}
 	g.grants.Store(host, a)
 	go func() {
 		defer link.Revoke()
@@ -110,18 +118,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.ticket = ""
 		a.cookie = secret()
 		a.deadline = time.Now().Add(8 * time.Hour)
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: a.cookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.SetCookie(w, &http.Cookie{Name: g.cookieName, Value: a.cookie, Path: "/", Secure: g.scheme == "https", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		// Complete a top-level navigation before sending the Strict cookie.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(`<!doctype html><meta http-equiv="refresh" content="0;url=/"><a href="/">打开工具</a>`))
 		return
 	}
-	cookie, err := r.Cookie(cookieName)
+	cookie, err := r.Cookie(g.cookieName)
 	a.mu.Lock()
 	allowed := err == nil && a.cookie != "" && cookie.Value == a.cookie && time.Now().Before(a.deadline)
 	a.mu.Unlock()
 	requireOrigin := origin != "" || r.Header.Get("Upgrade") != "" || r.Method != "GET" && r.Method != "HEAD"
-	if !allowed || requireOrigin && origin != "https://"+r.Host || r.Header.Get("Sec-Fetch-Site") == "same-site" ||
+	if !allowed || requireOrigin && origin != g.scheme+"://"+r.Host || r.Header.Get("Sec-Fetch-Site") == "same-site" ||
 		r.Header.Get("Service-Worker") != "" || r.Header.Get("Sec-Fetch-Dest") == "serviceworker" || !a.check(r.Context()) {
 		deny()
 		return
@@ -132,6 +140,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(a.ctx, cancel)
 	defer stop()
+	if g.scheme == "http" {
+		ctx = context.WithValue(ctx, plainHTTPKey{}, true)
+	}
 	r = r.Clone(ctx)
 	xsrf, _ := r.Cookie("_xsrf")
 	for _, key := range []string{"Cookie", "Authorization", "X-Token", "Proxy-Authorization", "Referer"} {
