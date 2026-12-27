@@ -124,18 +124,21 @@ func recallRun(ctx context.Context, db *gorm.DB, actor, nodeID, id uint, selecte
 		t.BorrowerName = user.Username
 	}
 	var rows []model.GPUAllocation
-	if db.Where("instance_id = ? AND released_at IS NULL", id).Order("id").Find(&rows).Error != nil || len(rows) != len(t.Devices) {
+	// Reject conflicting open intervals, including a second instance claiming the same UUID.
+	if db.Where("released_at IS NULL AND (instance_id = ? OR (node_id = ? AND device IN ?))", id, nodeID, t.Devices).Order("id").Find(&rows).Error != nil || len(rows) != len(t.Devices) {
 		return t, inst, nil, errRecall
 	}
+	seen := map[string]bool{}
 	for _, a := range rows {
-		if a.Pending || a.OwnerID != t.borrower || a.NodeID != nodeID || !slices.Contains(t.Devices, a.Device) || owners[a.Device].UUID == "" || holds[a.Device].ID != 0 {
+		if seen[a.Device] || a.InstanceID != id || a.Pending || a.OwnerID != t.borrower || a.NodeID != nodeID || !slices.Contains(t.Devices, a.Device) || owners[a.Device].UUID == "" || holds[a.Device].ID != 0 {
 			return t, inst, nil, errRecall
 		}
+		seen[a.Device] = true
 		t.allocations = append(t.allocations, a.ID)
 		t.ownership = append(t.ownership, owners[a.Device])
 	}
 	for _, device := range selected {
-		if !slices.Contains(t.Devices, device) {
+		if !seen[device] {
 			return t, inst, nil, errRecall
 		}
 	}
