@@ -1,7 +1,9 @@
 package utils
 
 import (
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -69,5 +71,18 @@ func TestChunkFailureCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat("fileDir/x"); !os.IsNotExist(err) {
 		t.Fatal("partial file retained")
+	}
+}
+
+func TestComputeIDBounds(t *testing.T) {
+	for _, value := range []int{0, 1, math.MaxInt} {
+		if id, err := ParseComputeID(strconv.Itoa(value)); err != nil || id != uint(value) {
+			t.Fatalf("incorrect ID %d: %v", id, err)
+		}
+	}
+	for _, value := range []string{"", "-1", "-0", "+1", "1x", " 1", strconv.FormatUint(uint64(math.MaxInt)+1, 10)} {
+		if _, err := ParseComputeID(value); err == nil {
+			t.Fatalf("accepted %q", value)
+		}
 	}
 }

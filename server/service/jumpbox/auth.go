@@ -32,11 +32,11 @@ func targetID(name string) uint {
 	if m == nil {
 		return 0
 	}
-	n, err := strconv.ParseUint(m[1], 10, strconv.IntSize-1)
+	n, err := utils.ParseComputeID(m[1])
 	if err != nil {
 		return 0
 	}
-	return uint(n)
+	return n
 }
 
 func serverConfig(signer ssh.Signer) *ssh.ServerConfig {

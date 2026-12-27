@@ -10,6 +10,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/checkpoint"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -109,9 +110,9 @@ func (*InstanceApi) Training(c *gin.Context) {
 			return
 		}
 		if c.Query("archive") == "1" {
-			before, err := strconv.ParseUint(c.DefaultQuery("before", "0"), 10, strconv.IntSize-1)
+			before, err := utils.ParseComputeID(c.DefaultQuery("before", "0"))
 			if err == nil {
-				rows, err := service.ExperimentArchive(ctx, owner, uint(before))
+				rows, err := service.ExperimentArchive(ctx, owner, before)
 				if err == nil {
 					response.OkWithData(rows, c)
 					return

@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -160,11 +160,11 @@ func ComputeAudit(c *gin.Context) {
 }
 
 func auditID(s string) uint {
-	id, err := strconv.ParseUint(s, 10, strconv.IntSize-1)
+	id, err := utils.ParseComputeID(s)
 	if err != nil {
 		return 0
 	}
-	return uint(id)
+	return id
 }
 
 func fingerprint(path string) string {
