@@ -68,6 +68,7 @@
             <ComputeQuotaPanel />
             <SystemDiskPanel />
             <GPUInventoryPanel />
+            <GPUOwnership />
             <el-button  type="primary" :icon="Plus" @click="openDialog()">新增</el-button>
             <el-button  :icon="Delete" style="margin-left: 10px;" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
         </div>
@@ -309,6 +310,7 @@
 
 <script setup>
 import ComputeQuotaPanel from './ComputeQuotaPanel.vue'
+import GPUOwnership from './GPUOwnership.vue'
 import GPUInventoryPanel from './GPUInventoryPanel.vue'
 import SystemDiskPanel from './SystemDiskPanel.vue'
 import { ArrowDown, ArrowUp, Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'

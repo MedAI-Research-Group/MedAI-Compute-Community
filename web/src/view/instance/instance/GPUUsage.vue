@@ -40,7 +40,7 @@
         <StorageTrend v-if="report.storage" :trend="report.storage" />
         <GPUReservations v-if="report.reservations && (admin || owners.length > 1)" :schedule="report.reservations" :disabled="changed || busy" @refresh="load" />
         <p>按每张卡的分配时长累计，待核期间继续计时。利用率和显存占用按有效采样时长加权，缺样不补零。低利用指 GPU 利用率低于 10%，空闲指 GPU 利用率与显存占用均为零。</p>
-        <p v-if="applied.device">排队和预约尚未绑定设备，按设备查询时不列入。</p>
+        <p v-if="applied.device">按设备查询时只统计收回预留，不含尚未绑定设备的排队和预约。预留时间不计入卡时。</p>
         <el-table :data="pageRows" empty-text="此范围内暂无用量记录" max-height="430" stripe>
           <el-table-column label="类型 / 状态" width="152">
             <template #default="{ row }">{{ labels[row.kind] || row.kind }}<br />{{ labels[row.status] || row.status }}</template>
@@ -124,7 +124,7 @@ const params = computed(() => Object.fromEntries(Object.entries(filters.value).f
 const changed = computed(() => JSON.stringify(params.value) !== JSON.stringify(applied.value))
 const pageRows = computed(() => report.value.rows.slice((page.value - 1) * 25, page.value * 25))
 const labels = {
-  held: '待领取', booked: '已预约', queued: '排队中', expired: '已过期', cancelled: '已取消',
+  released: '已解除预留', claimed: '已领取', held: '待领取', booked: '已预约', queued: '排队中', expired: '已过期', cancelled: '已取消',
   started: '已启动', starting: '启动中', failed: '失败', success: '成功', failure: '失败', denied: '已拒绝',
   'idle.notify': '闲置提醒', 'idle.stop': '闲置停机', 'gpu.reclaim': '回收', 'idle.release': '闲置释放',
   'gpu.report.grant': '报表授权', 'gpu.report.revoke': '撤销授权', 'instance.stop': '人工停机',
@@ -140,7 +140,7 @@ const metrics = computed(() => {
     ['累计卡时', num(r.cardHours)], ['有效利用率', pct(r.utilization)], ['采样覆盖率', pct(r.coverage)],
     ['显存占用', pct(r.memory)], ['低利用卡时', r.sampleHours ? num(r.lowHours) : '未知'],
     ['空闲卡时', r.sampleHours ? num(r.idleHours) : '未知'],
-    ['排队分钟', applied.value.device ? '—' : num(r.waitMinutes)], ['保留分钟', applied.value.device ? '—' : num(r.holdMinutes)]
+    ['排队分钟', applied.value.device ? '—' : num(r.waitMinutes)], [applied.value.device ? '收回预留分钟' : '保留分钟', num(r.holdMinutes)]
   ]
 })
 let generation = 0

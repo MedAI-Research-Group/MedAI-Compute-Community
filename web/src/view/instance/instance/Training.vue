@@ -51,6 +51,7 @@
         <p>失败、中断或取消时不执行成功动作，已写入的日志和检查点保留。定时关机与闲置回收仍按原规则执行。</p>
         <p>预计时长仅供参考，到时不会自动关机。请使用前台命令，勿填写密钥。成功后转无卡或关机会断开连接，请先保存工作。</p>
         <template v-if="preview.queue">
+          <BorrowConsent v-model="allowBorrow" :count="form.cards" :disabled="busy" />
           <label>调度方式<select v-model="mode">
             <option value="queue">直接排队</option><option value="book">预约</option><option value="short">短任务</option>
           </select></label>
@@ -140,6 +141,7 @@ import { archiveStates } from './trainingStates'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/pinia'
+import BorrowConsent from './BorrowConsent.vue'
 import service from '@/utils/request'
 import { newCreationRequestId } from '@/api/instance/instance'
 import GPUGrant from './GPUGrant.vue'
@@ -167,6 +169,7 @@ function experimentFields() {
 }
 const retryOf = ref()
 const commandInput = ref()
+const allowBorrow = ref(false)
 const mode = ref('queue')
 const start = ref('')
 const end = ref('')
@@ -174,13 +177,13 @@ const requestedEnd = computed(() => mode.value === 'queue' ? Date.now() + form.v
 const waitlist = ref(false)
 const interrupt = ref(false)
 watch([mode, () => form.value.cards], () => {
-  allowSwitch.value = interrupt.value = waitlist.value = false
+  allowBorrow.value = allowSwitch.value = interrupt.value = waitlist.value = false
   start.value = end.value = ''
 })
 let pending
 function resetSubmission() {
   retryOf.value = pending = undefined
-  allowSwitch.value = false
+  allowBorrow.value = allowSwitch.value = false
   form.value = defaults()
   parameters.value = {}
 }
@@ -198,6 +201,7 @@ function submit() {
   if (preview.value.queue) {
     if (!allowSwitch.value) return
     change.allowSwitch = true
+    change.allowBorrow = allowBorrow.value
     if (mode.value === 'book') {
       change.startsAt = new Date(start.value).toISOString()
       change.endsAt = new Date(end.value).toISOString()
@@ -288,7 +292,7 @@ async function load(run, change) {
         retryOf.value = pending = undefined
         form.value.command = ''
         interrupt.value = false
-        allowSwitch.value = false
+        allowBorrow.value = allowSwitch.value = false
       } else action.value = 'keep'
     }
     const response = await service({ url, method: 'get', params: { ID, run }, dontShowLoading: true })
@@ -303,7 +307,7 @@ async function load(run, change) {
       if (current !== generation) return
       const next = check?.data
       if (preview.value?.boot !== next?.boot) {
-        allowSwitch.value = interrupt.value = false
+        allowBorrow.value = allowSwitch.value = interrupt.value = false
         mode.value = 'queue'
       }
       if (preview.value?.boot && next?.boot && preview.value.boot !== next.boot) {

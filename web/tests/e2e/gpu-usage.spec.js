@@ -122,3 +122,23 @@ test.describe('工作区入口', () => {
     await expect.poll(() => requests).toEqual(['8', '8'])
   })
 })
+
+test.describe('贡献者用量', () => {
+  test.use({ role: 'member' })
+  test('按设备查询时单列收回预留分钟，保留期间不增加卡时', async ({ page }) => {
+    await page.route('**/api/instance/gpuUsage*', route => route.fulfill({ json: { code: 0, data: {
+      ...metrics, from, to, cardHours: 0, holdMinutes: 12,
+      rows: [{ ...metrics, cardHours: 0, holdMinutes: 12, start: from, end: '2026-02-01T00:12:00+08:00',
+        ownerId: 1, nodeId: 3, device: 'GPU-4', kind: '收回预留', status: 'released' }]
+    } } }))
+    await signIn(page)
+    await page.goto('/#/layout/instance')
+    await page.getByRole('button', { name: 'GPU 用量报表' }).click()
+    const panel = page.getByRole('dialog', { name: 'GPU 用量报表' })
+    await panel.getByLabel('设备', { exact: true }).fill('GPU-4')
+    await panel.getByRole('button', { name: '查询' }).click()
+    await expect(panel.locator('dl')).toContainText('收回预留分钟12.00')
+    await expect(panel.locator('dl')).toContainText('累计卡时0.00')
+    await expect(panel).toContainText('已解除预留')
+  })
+})
