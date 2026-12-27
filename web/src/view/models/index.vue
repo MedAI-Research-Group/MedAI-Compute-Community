@@ -4,7 +4,7 @@
       <h1>模型库</h1>
       <div class="actions">
         <el-button v-if="user.isAdmin" @click="reviewing = true">审核公开申请</el-button>
-        <el-button @click="router.push({ name: 'transfers' })">传输中心</el-button>
+        <el-button v-if="user.isAdmin || user.isSelfServiceMember" @click="router.push({ name: 'transfers' })">传输中心</el-button>
         <el-button v-if="canManage" type="primary" :icon="Plus" @click="transfer('local')">
           {{ visibility === 'public' ? '上传公开模型' : '上传模型' }}
         </el-button>
@@ -96,7 +96,7 @@
           <el-button v-if="user.canCreateInstances" type="primary" @click="create(version.id)">创建实例</el-button>
           <el-button v-if="canManage" @click="transfer('local', model)">上传新版本</el-button>
           <el-button v-if="canManage" @click="transfer('workspace', model)">从工作目录导入</el-button>
-          <el-button v-if="model.visibility === 'private' && !version.reviewActive && version.reviewStatus !== 'published'"
+          <el-button v-if="canManage && model.visibility === 'private' && !version.reviewActive && version.reviewStatus !== 'published'"
             @click="applying = true">申请公开</el-button>
         </div>
         <template v-if="canManage">
@@ -130,7 +130,7 @@ import PublicationForm from './PublicationForm.vue'
 const user = useUserStore()
 const router = useRouter()
 const route = useRoute()
-const visibility = ref('private')
+const visibility = ref(user.isReadOnly ? 'public' : 'private')
 const search = ref('')
 const sort = ref('date')
 const models = ref([])

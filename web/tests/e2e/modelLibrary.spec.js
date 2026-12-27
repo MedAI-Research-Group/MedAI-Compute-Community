@@ -48,6 +48,20 @@ async function historyDetail(page) {
   return detail
 }
 
+test.describe('只读成员模型库', () => {
+  test.use({ role: 'legacy' })
+
+  test('可浏览公开模型且不开放传输和实例创建', async ({ page }) => {
+    await openLibrary(page, [shared])
+    await expect(page.getByRole('heading', { name: shared.name })).toBeVisible()
+    await expect(button(page, '传输中心')).toHaveCount(0)
+    await expect(button(page, '上传公开模型')).toHaveCount(0)
+    await expect(button(page, '挂载')).toHaveCount(0)
+    await button(page, '查看详情').click()
+    await expect(page.getByRole('dialog', { name: '模型详情' })).toContainText(shared.versions[0].mountPath)
+  })
+})
+
 for (const width of [1440, 390]) {
   test.describe('成员模型库 ' + width, () => {
     test.use({ role: 'member', viewport: { width, height: 900 } })

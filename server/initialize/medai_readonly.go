@@ -56,9 +56,9 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 		}).Create(authority).Error; err != nil {
 			return err
 		}
-		names := []string{"dashboard", "instance", "workDirectories", "datasets"}
+		names := []string{"dashboard", "instance", "workDirectories", "datasets", "models"}
 		if authority.AuthorityId == system.MedAIMemberAuthority {
-			names = append(names, "models", "transfers")
+			names = append(names, "transfers")
 		}
 		var menus []system.SysBaseMenu
 		if err := tx.Where("parent_id = 0 AND name IN ?", names).Find(&menus).Error; err != nil {

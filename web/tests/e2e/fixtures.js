@@ -74,7 +74,7 @@ function apiResponse(url, role) {
     case '/api/base/sso/exchange':
     case '/api/base/login': return { user }
     case '/api/user/getUserInfo': return { userInfo: user }
-    case '/api/menu/getMenu': return { menus: admin ? adminMenu : memberMenu }
+    case '/api/menu/getMenu': return { menus: admin ? adminMenu : memberMenu.filter(item => role !== 'legacy' || item.name !== 'transfers') }
     case '/api/system/hostMetrics': return metrics
     case '/api/system/getJumpboxConfig': return { enabled: true, ...metrics.jumpbox }
     case '/api/hostSystem/audit': return admin ? {

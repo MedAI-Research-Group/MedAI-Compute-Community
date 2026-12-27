@@ -15,8 +15,9 @@ import (
 func TestModelComputeAudit(t *testing.T) {
 	f := newFileFixture(t)
 	t.Setenv("EVAL_DATASETS_ROOT", t.TempDir())
-	owner, member := f.tokenFor(t, 9103)
-	_, other := f.tokenFor(t, 9104)
+	login := f.memberLogin(t)
+	owner, member := login(1)
+	_, other := login(2)
 	const secret = "private-audit-marker"
 	seedMountedWeight(t, f.db, owner, 31, 42, secret)
 	check := func(res *httptest.ResponseRecorder, action, result, target string) {

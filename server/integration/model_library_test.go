@@ -20,8 +20,9 @@ func TestModelLibrary(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("EVAL_DATASETS_ROOT", root)
 	t.Setenv("MEDAI_PROJECT_QUOTA", "0")
-	owner, member := f.tokenFor(t, 9103)
-	_, other := f.tokenFor(t, 9104)
+	login := f.memberLogin(t)
+	owner, member := login(1)
+	_, other := login(2)
 	get := func(who string) []modellibrary.Model {
 		t.Helper()
 		var rows []modellibrary.Model
@@ -160,5 +161,16 @@ func TestModelLibrary(t *testing.T) {
 	}
 	if _, err = modeldelivery.Commit(t.Context(), &j); err == nil {
 		t.Fatal("old transfer recreated deleted version")
+	}
+	// A former member keeps read access after losing the self-service grant.
+	legacyID, legacy := f.tokenFor(t, system.MedAILegacyAuthority)
+	seedMountedWeight(t, f.db, legacyID, 501, 601, "retained")
+	seedMountedWeight(t, f.db, 0, 502, 602, "public")
+	removal["modelId"], removal["versionId"] = 501, 601
+	expectFileResponse(t, f.json("DELETE", "/models", legacy, removal), 7, nil)
+	review["versionId"] = 601
+	post("", legacy, review, 7, nil)
+	if len(get(legacy)) != 2 || len(get(other)) != 1 {
+		t.Fatal("read-only account lost catalog access or shared a private model")
 	}
 }

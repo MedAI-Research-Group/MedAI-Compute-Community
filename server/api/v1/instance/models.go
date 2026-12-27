@@ -31,6 +31,10 @@ func modelAdmin(c *gin.Context) bool {
 }
 
 func modelInput(c *gin.Context, dst any) bool {
+	if !modelAdmin(c) && !utils.GetUserInfo(c).IsSelfServiceMember() {
+		response.NoPermission(c)
+		return false
+	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 	if c.ShouldBindJSON(dst) != nil {
 		response.FailWithMessage("请核对模型操作参数", c)

@@ -304,7 +304,7 @@ func TestMedAIPulseSSO(t *testing.T) {
 	for _, item := range menu.Data.Menus {
 		menuNames = append(menuNames, item.Name)
 	}
-	if !slices.Equal(menuNames, []string{"dashboard", "instance", "workDirectories", "datasets"}) {
+	if !slices.Equal(menuNames, []string{"dashboard", "instance", "workDirectories", "datasets", "models"}) {
 		t.Errorf("unexpected read-only menu: %v", menuNames)
 	}
 	changeRole(9002)

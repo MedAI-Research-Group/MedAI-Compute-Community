@@ -156,9 +156,9 @@ func (f fileFixture) testHostFilesAndRoles(t *testing.T) {
 		for _, row := range menus.Menus {
 			names = append(names, row.Name)
 		}
-		expected := []string{"dashboard", "instance", "workDirectories", "datasets"}
+		expected := []string{"dashboard", "instance", "workDirectories", "datasets", "models"}
 		if authority == system.MedAIMemberAuthority {
-			expected = append(expected, "models", "transfers")
+			expected = append(expected, "transfers")
 		}
 		if !slices.Equal(names, expected) {
 			t.Fatalf("system menus leaked to authority %d: %v", authority, names)
