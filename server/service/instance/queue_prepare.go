@@ -65,7 +65,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		}
 		others = append(others, q)
 	}
-	changed := r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
+	changed := r.AllowBorrow != in.AllowBorrow || r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
 	if changed {
 		r.CreatedAt = now
 		r.Priority = false
@@ -74,6 +74,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	}
 	r.InstanceID = in.InstanceID
 	r.GPUs = in.GPUs
+	r.AllowBorrow = in.AllowBorrow
 	r.ShortJob = in.ShortJob
 	r.StartsAt = in.StartsAt
 	r.EndsAt = in.EndsAt
@@ -126,6 +127,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		return errQueueChanged
 	}
 	capacity := free[int64(node.ID)]
+	capacity.forMember(r.OwnerID, r.AllowBorrow && r.StartsAt == nil)
 	if capacity.gpuUnavailable || int64(len(capacity.cards)) < r.GPUs {
 		return errors.New("GPU 健康或容器引擎尚未通过核验")
 	}
@@ -151,7 +153,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		if changed && !in.training && capacity.checkCapacity(target) == nil && bookingPeak(others, node.ID, now, r.EndsAt) == 0 {
 			ahead := false
 			for _, q := range others {
-				if q.NodeID == r.NodeID && q.Status == "queued" && (q.StartsAt == nil || !q.StartsAt.After(now)) {
+				if capacity.compete(q, *r) && q.Status == "queued" && (q.StartsAt == nil || !q.StartsAt.After(now)) {
 					ahead = true
 					break
 				}
@@ -173,8 +175,12 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	if err := windowQuota(ctx, db, *r); err != nil {
 		return err
 	}
-	available := min(capacity.gpuSlots(target), capacity.cpu/12, capacity.memory/24)
-	if bookingPeak(others, node.ID, start, &end)+r.GPUs > available {
+	group := capacity.bookings(others, node.ID)[capacity.pool(r.OwnerID)]
+	fits := func(from, to time.Time) bool {
+		return bookingPeak(group, node.ID, from, &to)+r.GPUs <= capacity.gpuSlots(target) &&
+			bookingPeak(others, node.ID, from, &to)+r.GPUs <= min(capacity.cpu/12, capacity.memory/24)
+	}
+	if !fits(start, end) {
 		hint := "当前容量无法保证，可选择时段候补"
 		var alternative time.Time
 		for _, q := range others {
@@ -182,7 +188,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 				continue
 			}
 			until := q.EndsAt.Add(end.Sub(start))
-			if bookingPeak(others, node.ID, *q.EndsAt, &until)+r.GPUs <= available {
+			if fits(*q.EndsAt, until) {
 				alternative = *q.EndsAt
 			}
 		}
@@ -208,6 +214,10 @@ func checkConcurrentCards(db *gorm.DB, a quotaAccount, requested int64) error {
 	if err != nil {
 		return errQueueChanged
 	}
+	if requested > p.MaxCards {
+		return fmt.Errorf("%w，单次申请上限 %d 张 GPU", ErrQuota, p.MaxCards)
+	}
+	p.MaxCards = max(p.MaxCards, a.contributed)
 	if a.Unverified || a.Used.GPU+a.Reserved.GPU+requested > p.MaxCards {
 		return fmt.Errorf("%w，账号并发上限 %d 张 GPU（含已保留）", ErrQuota, p.MaxCards)
 	}

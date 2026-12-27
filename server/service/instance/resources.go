@@ -22,6 +22,8 @@ type nodeResources struct {
 	cpu, memory, systemDisk, dataDisk int64
 	gpuCount, perCardMemory           int64
 	cards                             []GPUCard
+	owners                            map[string]model.GPUOwnership
+	holds                             map[string]model.GPURecall
 	reason                            string
 	gpuUnavailable                    bool
 }
@@ -166,7 +168,7 @@ func (s *InstanceService) GetAvailableNodes(ctx context.Context, requested model
 			return nil, err
 		}
 	}
-	nodes, err := availableNodes(ctx, spec, requested.SpecId, meta, 0)
+	nodes, err := availableNodes(ctx, spec, requested.SpecId, meta, 0, owner)
 	if err == nil && len(nodes) > 0 && spec.SystemDiskGb > 0 {
 		if err := SystemDiskReady(ctx); err != nil {
 			return nil, err
@@ -175,7 +177,7 @@ func (s *InstanceService) GetAvailableNodes(ctx context.Context, requested model
 	return nodes, err
 }
 
-func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta SchedulingRequestMeta, selected uint) ([]AvailableNode, error) {
+func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta SchedulingRequestMeta, selected, owner uint) ([]AvailableNode, error) {
 	if spec.DataDiskGb > 0 {
 		return nil, fmt.Errorf("共享工作区暂不支持单实例数据盘配额，请选择不设配额的规格")
 	}
@@ -195,6 +197,7 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 	nodes := make([]AvailableNode, 0, len(localNodes))
 	for _, node := range localNodes {
 		free := remaining[int64(node.ID)]
+		free.forMember(owner, borrowing(ctx))
 		if err := free.checkCapacity(spec); err != nil {
 			if meta.Explain {
 				shortfalls = append(shortfalls, fmt.Errorf("节点 #%d %w", node.ID, err))
@@ -207,7 +210,7 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 		availableGpu := free.gpuSlots(spec)
 		nodes = append(nodes, AvailableNode{
 			ID: node.ID, Name: value(node.Name), Region: value(node.Region), PublicIp: value(node.PublicIp),
-			GpuName: value(node.GpuName), GpuCount: value(node.GpuCount), AvailableGpu: availableGpu,
+			GpuName: value(node.GpuName), GpuCount: free.gpuCount, AvailableGpu: availableGpu,
 			MemoryCapacity: free.availableGpuMemory(),
 			Cpu:            strconv.FormatInt(value(node.Cpu), 10), AvailableCpu: free.cpu,
 			Memory: strconv.FormatInt(value(node.Memory), 10), AvailableMemory: free.memory,
@@ -260,6 +263,11 @@ func remainingResources(ctx context.Context, localNodes []computenode.ComputeNod
 	for _, r := range remaining {
 		if r.gpuCount > 0 {
 			r.probeGPUs(ctx, excludeCID)
+			var err error
+			r.owners, r.holds, err = gpuSharingRows(db, r.node.ID, gpuNow(ctx))
+			if err != nil {
+				return nil, err
+			}
 			var controls []model.GPUControl
 			if err := db.Where("node_id = ?", r.node.ID).Find(&controls).Error; err != nil {
 				r.freeze("无法确认 GPU 隔离与复验预留")
@@ -348,6 +356,25 @@ func remainingResources(ctx context.Context, localNodes []computenode.ComputeNod
 		}
 	}
 
+	for _, r := range remaining {
+		if len(r.owners) == 0 {
+			continue
+		}
+		for i := range r.cards {
+			c := &r.cards[i]
+			if c.State != "available" {
+				continue
+			}
+			if _, ok := r.owners[c.UUID]; !ok {
+				c.State, c.Reason = "unknown", "GPU 归属未匹配，请管理员核对设备 UUID"
+			} else if h, ok := r.holds[c.UUID]; ok {
+				c.State, c.Reason = "reserved", "收回中，等待核实设备释放"
+				if h.Status == "held" {
+					c.State, c.Reason = "held", "贡献者专属预留"
+				}
+			}
+		}
+	}
 	reserveSwitchPreviews(remaining, exclude)
 	if err := reserveQueue(ctx, remaining, exclude); err != nil {
 		return nil, err

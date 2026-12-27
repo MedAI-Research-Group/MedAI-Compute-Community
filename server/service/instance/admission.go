@@ -117,6 +117,7 @@ func applyContainerState(ctx context.Context, inst *model.Instance, node *comput
 		}
 		compute := spec
 		compute.SystemDiskGb, compute.DataDiskGb = 0, 0
+		free[int64(node.ID)].forMember(uint(value(inst.UserId)), borrowing(ctx))
 		ids, err := selectSwitchDevices(free[int64(node.ID)], compute, devices)
 		if err != nil {
 			return err

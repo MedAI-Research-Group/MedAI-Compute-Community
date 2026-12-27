@@ -45,6 +45,9 @@ func trainingAAD(r *model.TrainingRun, inst model.Instance, q *model.GPURequest)
 		}
 		b, _ = json.Marshal([]any{"training-v2", json.RawMessage(b), r.Minutes, stamp(q.StartsAt), stamp(q.EndsAt), q.ShortJob})
 	}
+	if q.AllowBorrow {
+		b = append(b, []byte(":allowBorrow")...)
+	}
 	return b
 }
 
@@ -69,7 +72,7 @@ func enqueueTraining(ctx context.Context, db *gorm.DB, r model.TrainingRun, c Tr
 		return r, errQueueChanged
 	}
 	q := model.GPURequest{OwnerID: r.OwnerID}
-	in := QueueInput{InstanceID: r.InstanceID, GPUs: int64(r.Cards), AutoStart: true, AllowSwitch: true, training: true, StartsAt: c.StartsAt, EndsAt: c.EndsAt, Waitlist: c.Waitlist, ShortJob: c.ShortJob, minutes: r.Minutes}
+	in := QueueInput{AllowBorrow: c.AllowBorrow, InstanceID: r.InstanceID, GPUs: int64(r.Cards), AutoStart: true, AllowSwitch: true, training: true, StartsAt: c.StartsAt, EndsAt: c.EndsAt, Waitlist: c.Waitlist, ShortJob: c.ShortJob, minutes: r.Minutes}
 	if err = prepareQueue(ctx, db, &q, in, policy, time.Now().UTC()); err != nil {
 		return r, err
 	}
