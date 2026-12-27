@@ -102,21 +102,27 @@ func TestModelProjectQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer filler.Close()
-		if err := unix.Fallocate(int(filler.Fd()), 0, 0, (1<<30)-int64(used(project))-int64(half)); err != nil {
+		baseline := used(project)
+		if err := unix.Fallocate(int(filler.Fd()), 0, 0, (1<<30)-int64(baseline)-int64(half)); err != nil {
 			t.Fatal(err)
 		}
 		if used(project) <= (1<<30)-uint64(len(data)) {
 			t.Fatalf("%s allocation not charged to project %d", kind, project)
 		}
 		return root, func() {
+			t.Helper()
+			if err := os.Truncate(filler.Name(), 0); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.Remove(filler.Name()); err != nil {
 				t.Fatal(err)
 			}
+			waitProjectUsage(t, scope, project, baseline)
 		}
 	}
 	privateRoot, release := fill("private", owner, private)
-	if _, err := transfer.Action(ctx, adminID, true, transfer.Request{Action: "approve", ID: j.ID}); err == nil {
-		t.Fatal("approved despite insufficient private quota")
+	if _, err := transfer.Action(ctx, adminID, true, transfer.Request{Action: "approve", ID: j.ID}); err == nil || !strings.Contains(err.Error(), "硬配额") {
+		t.Fatalf("expected insufficient private quota, got %v", err)
 	}
 	release()
 	action("approve", "waiting")
@@ -203,7 +209,8 @@ func TestModelProjectQuota(t *testing.T) {
 	}
 	expectFileResponse(t, f.json("DELETE", "/models", member, map[string]any{"modelId": own[0].ID, "versionId": v.ID, "confirm": true}), 0, nil)
 	check(copyPath)
-	if used(private) >= charged || used(public) != published {
+	waitProjectUsage(t, scope, private, charged-1)
+	if used(public) != published {
 		t.Fatal("private deletion affected wrong project")
 	}
 	// A missing shard must release admission and staging so a corrected

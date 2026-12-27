@@ -2,15 +2,40 @@ package integration
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
-	"mime/multipart"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"golang.org/x/sys/unix"
 )
+
+// XFS may reclaim an unlinked inode after the remove call returns. Observe
+// the kernel counters before testing the next admission, without retrying it.
+func waitProjectUsage(t *testing.T, scope *filemanager.Scope, project uint32, maxBytes uint64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, used, err := scope.ProjectQuota(project, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if used <= maxBytes {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("project %d still uses %d bytes, expected at most %d", project, used, maxBytes)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
 
 // Called only inside the disposable XFS runner. Direct allocations exercise
 // kernel enforcement independently of the HTTP admission path.
@@ -19,17 +44,23 @@ func (f fileFixture) checkProjectDatasets(t *testing.T) {
 	owner, a := login(1)
 	_, b := login(2)
 	endpoint := func(action string) string { return datasetScopeFiles(action, "private", "") }
-	create := func(token, name string) {
-		expectFileResponse(t, f.json("POST", endpoint("create"), token, map[string]string{"path": name}), 0, nil)
+	// Seed pre-existing, unversioned files in the real private project.
+	// Members can still read and remove them, but cannot create or edit them.
+	scope, err := instance.TransferTarget(t.Context(), "private", owner, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	create(a, "retained")
-	create(a, "one")
-	create(a, "two")
-	update := func(text string, code int) {
-		expectFileResponse(t, f.json("PUT", endpoint("content"), a, map[string]string{"path": "retained", "content": text}), code, nil)
+	defer scope.Close()
+	path := scope.LibraryRoot()
+	for _, name := range []string{"one", "two", "retained"} {
+		if err := scope.Create(name, false); err != nil {
+			t.Fatal(err)
+		}
 	}
-	update("original", 0)
-	path := filepath.Join(os.Getenv("EVAL_DATASETS_ROOT"), collectionDirectory, "private", fmt.Sprint(owner))
+	if _, err := scope.Save("retained", "original", nil); err != nil {
+		t.Fatal(err)
+	}
+	expectFileResponse(t, f.json("POST", endpoint("create"), a, map[string]string{"path": "unapproved"}), 7, nil)
 	allocate := func(name string, size int64) error {
 		f, err := os.OpenFile(filepath.Join(path, name), os.O_WRONLY, 0)
 		if err != nil {
@@ -84,30 +115,44 @@ func (f fileFixture) checkProjectDatasets(t *testing.T) {
 	if _, err := unix.Read(watch, make([]byte, 4096)); !errors.Is(err, unix.EAGAIN) {
 		t.Fatalf("quota refresh read the dataset directory: %v", err)
 	}
-	update("must not replace", 7)
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	part, err := form.CreateFormFile("file", "overflow")
-	if err != nil {
-		t.Fatal(err)
+	expectFileResponse(t, f.json("PUT", endpoint("content"), a, map[string]string{"path": "retained", "content": "must not replace"}), 7, nil)
+	data := make([]byte, 65536)
+	submit := func(token string) uint {
+		t.Helper()
+		return f.transferAction(t, token, transfer.Request{
+			Action: "submit", Kind: "dataset", Visibility: "private", Source: "local", Confirmed: true,
+			Reason: "quota test", Name: "quota sample", Version: "v1",
+			Files: []transfer.File{{Path: "input.bin", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}},
+		}).ID
 	}
-	if _, err := part.Write(make([]byte, 65536)); err != nil {
-		t.Fatal(err)
+	send := func(token string, id uint, code int) {
+		t.Helper()
+		url := fmt.Sprintf("%s?id=%d&file=0&offset=0", transferRoute, id)
+		expectFileResponse(t, f.call("PUT", url, token, "application/octet-stream", bytes.NewReader(data), nil), code, nil)
 	}
-	if err := form.Close(); err != nil {
-		t.Fatal(err)
+	deliver := func(token string, id uint) {
+		t.Helper()
+		f.transferAction(t, f.admin, transfer.Request{ID: id, Action: "approve"})
+		f.transferAction(t, token, transfer.Request{ID: id, Action: "start"})
+		send(token, id, 0)
+		if done := f.transferAction(t, token, transfer.Request{ID: id, Action: "finish"}); done.State != "done" || done.Result == "" {
+			t.Fatal("missing private dataset receipt")
+		}
 	}
-	expectFileResponse(t, f.call("POST", endpoint("upload"), a, form.FormDataContentType(), &body, nil), 7, nil)
-	if _, err := os.Stat(filepath.Join(path, "overflow")); !os.IsNotExist(err) {
-		t.Fatal("failed upload published")
+	id := submit(a)
+	denied := f.json("POST", transferRoute, f.admin, transfer.Request{ID: id, Action: "approve"})
+	if msg := expectFileResponse(t, denied, 7, nil); !strings.Contains(msg, "硬配额") {
+		t.Fatalf("expected quota denial, got %q", msg)
 	}
+	send(a, id, 7)
 	raw := f.call("GET", datasetScopeFiles("raw", "private", "retained"), a, "", nil, nil)
 	if raw.Body.String() != "original" {
 		t.Fatal("existing file damaged")
 	}
-	create(b, "independent")
+	deliver(b, submit(b))
 	for _, name := range []string{"one", "two"} {
 		expectFileResponse(t, f.json("DELETE", endpoint("delete"), a, map[string]string{"path": name}), 0, nil)
 	}
-	update("recovered", 0)
+	waitProjectUsage(t, scope, 2000000+uint32(owner), (1<<30)-uint64(len(data)))
+	deliver(a, id)
 }

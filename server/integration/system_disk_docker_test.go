@@ -11,6 +11,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/google/uuid"
 )
@@ -208,8 +209,17 @@ func (f fileFixture) testDockerMemberLifecycle(t *testing.T, admin string, image
 		expectFileResponse(t, f.json("PUT", quotaURL, admin, map[string]any{"ownerId": id, "limit": limit}), 0, nil)
 		expectFileResponse(t, f.json("PUT", "/instance/systemDisk", admin, map[string]any{"ownerId": id, "limitGiB": count}), 0, nil)
 	}
-	for visibility, actor := range map[string]string{"public": admin, "private": token} {
-		expectFileResponse(t, f.json("POST", datasetScopeFiles("mkdir", visibility, ""), actor, map[string]string{"path": "samples"}), 0, nil)
+	samples := map[string]string{"path": "samples"}
+	expectFileResponse(t, f.json("POST", datasetScopeFiles("mkdir", "public", ""), admin, samples), 0, nil)
+	expectFileResponse(t, f.json("POST", datasetScopeFiles("mkdir", "private", ""), token, samples), 7, nil)
+	// Exercise mounts of a retained private directory from before versioning.
+	private, err := instance.TransferTarget(t.Context(), "private", owner, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer private.Close()
+	if err := private.Create("samples", true); err != nil {
+		t.Fatal(err)
 	}
 	t.Run("concurrent Docker creates", func(t *testing.T) {
 		f.checkDockerCreateRace(t, imageID, nodeID, token, second)
