@@ -73,6 +73,7 @@ func MemberContainerAPIs() [][2]string {
 	return [][2]string{
 		{"GET", "/instance/gpuQueue"},
 		{"GET", "/instance/gpuSharing"},
+		{"POST", "/instance/gpuRecall"},
 		{"POST", "/instance/gpuQueue"},
 		{"GET", "/instance/gpuGrant"},
 		{"POST", "/instance/gpuGrant"},

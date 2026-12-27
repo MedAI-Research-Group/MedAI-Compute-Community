@@ -105,6 +105,9 @@ func reconcileContainers(ctx context.Context) {
 		global.GVA_LOG.Warn("核对换卡交接失败", zap.Error(err))
 	}
 	instance.CheckAllContainerStatusAndMetrics(ctx)
+	if err := instance.ReconcileGPURecalls(ctx); err != nil {
+		global.GVA_LOG.Warn("核对显卡收回和预留失败", zap.Error(err))
+	}
 	if err := instance.RefreshDashboardGPUs(ctx); err != nil {
 		global.GVA_LOG.Warn("刷新首页 GPU 分配状态失败", zap.Error(err))
 	}
