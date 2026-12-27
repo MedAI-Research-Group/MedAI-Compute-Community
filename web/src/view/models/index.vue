@@ -15,16 +15,28 @@
       <el-tab-pane label="公开模型" name="public" />
     </el-tabs>
     <div class="row summary">
-      <div>
-        <strong>{{ visibility === 'public' ? '公开库' : '私有库' }}</strong>
+      <div class="usage">
+        <div class="amounts">
+          <span>{{ visibility === 'public' ? '公开库' : '私有库' }}</span>
+          <template v-if="quota">
+            <strong>模型文件 {{ displayBytes(quota.modelUsed) }}</strong>
+            <span>数据集文件 {{ displayBytes(quota.datasetUsed) }}</span>
+          </template>
+          <span v-else-if="!loading">配额暂不可用</span>
+        </div>
         <template v-if="quota">
-          · 已用 {{ displayBytes(quota.used) }} / {{ quota.limit ? displayBytes(quota.limit) : '未配置上限' }}
-          · 已预留 {{ displayBytes(quota.reserved) }}
+          <div class="amounts">
+            <span>共享磁盘已用 {{ displayBytes(quota.used) }}</span>
+            <span>上限 {{ quota.limit ? displayBytes(quota.limit) : '未配置' }}</span>
+            <span>预留 {{ displayBytes(quota.reserved) }}</span>
+            <span>剩余 {{ quota.limit ? displayBytes(Math.max(0, quota.limit - quota.used - quota.reserved)) : '—' }}</span>
+          </div>
           <el-progress v-if="quota.limit" :percentage="Math.min(100, 100 * (quota.used + quota.reserved) / quota.limit)"
             :show-text="false" :stroke-width="5" />
+          <p v-if="quota.enforced === false">硬配额未生效，磁盘用量为估算值。{{ quota.reason }}</p>
+          <p>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
         </template>
-        <span v-else-if="!loading"> · 配额暂不可用</span>
-        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '仅自己可见，上传和导入须经管理员批准。' }}模型与数据集共用配额。</p>
+        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '仅自己可见，上传和导入须经管理员批准。' }}</p>
       </div>
       <el-button v-if="canManage" @click="transfer('workspace')">从工作目录导入</el-button>
     </div>
@@ -236,6 +248,10 @@ header { margin-bottom: 10px; }
 p { margin: 5px 0; color: var(--el-text-color-regular); line-height: 1.6; }
 .summary, article { border: 1px solid var(--el-border-color-light); border-radius: 12px; padding: 16px; background: var(--el-bg-color); }
 .summary { font-size: 13px; }
+.usage { flex: 1 1 480px; min-width: 0; overflow-wrap: anywhere; }
+.amounts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
+.amounts strong { font-size: 16px; }
+.amounts + .amounts { margin-top: 10px; }
 .summary p { margin-bottom: 0; }
 .el-progress { margin-top: 8px; }
 .tools { margin: 18px 0; }

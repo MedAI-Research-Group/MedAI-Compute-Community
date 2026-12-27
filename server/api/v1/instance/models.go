@@ -83,7 +83,11 @@ func (*InstanceApi) ModelQuota(c *gin.Context) {
 			response.FailWithMessage("无法读取模型库配额", c)
 			return
 		}
-		out[string(scope)] = gin.H{"used": u.UsedBytes, "limit": u.LimitGiB << 30, "reserved": reserved, "enforced": u.Enforced, "reason": u.Reason}
+		out[string(scope)] = gin.H{
+			"modelUsed": u.ModelUsed, "datasetUsed": u.DatasetUsed,
+			"used": u.UsedBytes, "limit": u.LimitGiB << 30, "reserved": reserved,
+			"enforced": u.Enforced, "reason": u.Reason,
+		}
 	}
 	response.OkWithData(out, c)
 }

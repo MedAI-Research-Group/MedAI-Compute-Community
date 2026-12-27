@@ -14,17 +14,22 @@
       <el-tab-pane label="公开数据集" name="public" />
     </el-tabs>
     <div v-if="quota" class="quota medai-card">
-      <strong>{{ personal ? '私有库' : '公开库' }} · 数据集与模型共用</strong>
-      <span v-if="quota.enforced === false">硬配额未生效，用量为估算值</span>
-      <span>总额 {{ displayBytes(quota.total) }}</span>
-      <span>已用 {{ displayBytes(quota.used) }}</span>
+      <div class="amounts">
+        <span>{{ personal ? '私有库' : '公开库' }}</span>
+        <strong>数据集文件 {{ displayBytes(quota.datasetUsed) }}</strong>
+        <span>模型文件 {{ displayBytes(quota.modelUsed) }}</span>
+      </div>
+      <span>共享磁盘已用 {{ displayBytes(quota.used) }}</span>
+      <span>上限 {{ quota.total ? displayBytes(quota.total) : '未配置' }}</span>
       <span>预留 {{ displayBytes(quota.reserved) }}</span>
-      <strong>剩余 {{ displayBytes(quota.remaining) }}</strong>
+      <span>剩余 {{ quota.total ? displayBytes(quota.remaining) : '—' }}</span>
+      <span v-if="quota.enforced === false">硬配额未生效，磁盘用量为估算值</span>
       <span v-if="quota.reason">{{ quota.reason }}</span>
       <div v-if="quota.total > 0" class="meter">
         <i :style="{ width: quota.used / quota.total * 100 + '%' }"></i>
         <i :style="{ width: quota.reserved / quota.total * 100 + '%' }"></i>
       </div>
+      <p>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
     </div>
     <div v-if="manage" class="bar intro">
       <div>
@@ -245,7 +250,10 @@ h1, h2 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; 
 h2 { font-size: 16px; }
 p { color: var(--medai-muted); font-size: 13px; margin: 5px 0; }
 .quota, .intro, .panel { padding: 16px 18px; }
-.quota { gap: 10px 22px; font-size: 13px; }
+.quota { gap: 10px 18px; font-size: 13px; overflow-wrap: anywhere; }
+.amounts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; width: 100%; }
+.amounts strong { font-size: 16px; }
+.quota p { width: 100%; margin: 0; line-height: 1.6; }
 .meter { display: flex; width: 100%; height: 6px; border-radius: 4px; overflow: hidden; background: var(--medai-secondary); }
 .meter i:first-child { background: var(--medai-primary); }
 .meter i + i { background: var(--medai-ring); }

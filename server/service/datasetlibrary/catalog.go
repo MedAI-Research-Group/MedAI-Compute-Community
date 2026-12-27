@@ -43,12 +43,14 @@ type Entry struct {
 }
 
 type Quota struct {
-	Total     uint64 `json:"total"`
-	Used      uint64 `json:"used"`
-	Reserved  uint64 `json:"reserved"`
-	Remaining uint64 `json:"remaining"`
-	Enforced  bool   `json:"enforced"`
-	Reason    string `json:"reason"`
+	ModelUsed   uint64 `json:"modelUsed"`
+	DatasetUsed uint64 `json:"datasetUsed"`
+	Total       uint64 `json:"total"`
+	Used        uint64 `json:"used"`
+	Reserved    uint64 `json:"reserved"`
+	Remaining   uint64 `json:"remaining"`
+	Enforced    bool   `json:"enforced"`
+	Reason      string `json:"reason"`
 }
 
 type Library struct {
@@ -129,6 +131,7 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 		return out, errUnavailable
 	}
 	q := &out.Quota
+	q.ModelUsed, q.DatasetUsed = usage.ModelUsed, usage.DatasetUsed
 	q.Total, q.Used = uint64(usage.LimitGiB)<<30, usage.UsedBytes
 	q.Enforced, q.Reason = usage.Enforced, usage.Reason
 	if usage.RemainingBytes > q.Reserved {
