@@ -99,6 +99,7 @@ function apiResponse(url, role) {
       systemDiskQuota: [{ configured: true, supported: true, limitGiB: 4, remainingGiB: 4 }],
       nodeId: [], userId: [], allNodes: []
     }
+    case '/api/instance/gpuSharing': return { admin, managed: false, contributor: false, cards: [] }
     case '/api/instance/idle': return { instances: [] }
     case '/api/instance/computeQuota': return { accounts: [{ used: {}, reserved: {} }] }
     case '/api/instance/getAvailableNodes': return []

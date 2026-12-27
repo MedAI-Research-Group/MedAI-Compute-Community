@@ -90,6 +90,7 @@
               <GPUQueue :rows="tableData" @refresh="getTableData" />
               <GPUGrant ref="grant" />
               <GPUUsage />
+              <MyGPUs v-if="sharing?.contributor" :report="sharing" @refresh="refreshSharing" />
               <Notices />
             </template>
             <el-dropdown v-if="canManageSSH" trigger="click" @command="sshKeysOpen = true">
@@ -277,6 +278,14 @@
       <FileManager v-if="workspaceInstance" ref="workspaceManager" :key="workspaceInstance.ID" :instance-id="workspaceInstance.ID" :writable="userStore.isAdmin || (userStore.isSelfServiceMember && workspaceInstance.userId === userStore.userInfo.ID)" />
     </el-dialog>
 
+    <el-dialog v-model="powerVisible" :title="'确认' + power.action" append-to-body width="min(460px, 94vw)">
+      <p>{{ power.row?.name }} · 申请 {{ power.count }} 张显卡</p>
+      <BorrowConsent v-model="power.allowBorrow" :count="power.count" />
+      <template #footer>
+        <el-button @click="powerVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmPower">确认{{ power.action }}</el-button>
+      </template>
+    </el-dialog>
     <EnvironmentSnapshots v-if="userStore.canCreateInstances" ref="snapshots" @restore="restoreSnapshot" />
     <!-- 新建容器弹窗 - 参考图片设计 -->
     <el-dialog 
@@ -411,6 +420,7 @@
           </div>
         </div>
 
+        <BorrowConsent v-model="createForm.allowBorrow" :count="requestedAmounts.gpu" :disabled="btnLoading" />
         <section v-if="nodeQuery && personalQuota" class="step-section" aria-label="个人计算配额">
           <strong>本次申请与个人计算配额</strong>
           <ComputeUsage :account="personalQuota" :has-g-p-u="Boolean(gpuNodes.length)" :request="requestedAmounts" />
@@ -939,6 +949,9 @@
 <script setup>
 import GPUQueue from './GPUQueue.vue'
 import GPUGrant from './GPUGrant.vue'
+import BorrowConsent from './BorrowConsent.vue'
+import MyGPUs from './MyGPUs.vue'
+import { getSharing } from '@/api/instance/gpuSharing'
 import GPUUsage from './GPUUsage.vue'
 import Training from './Training.vue'
 import Jupyter from './Jupyter.vue'
@@ -986,7 +999,7 @@ import { datasetMountPath } from '@/utils/datasetMount'
 // 全量引入格式化工具 请按需保留
 import { getDictFunc, formatDate, formatBoolean, filterDict ,filterDataSource, returnArrImg, onDownloadFile } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { defineAsyncComponent, ref, reactive, computed, watch, onMounted, onDeactivated, onUnmounted, nextTick } from 'vue'
+import { provide, defineAsyncComponent, ref, reactive, computed, watch, onMounted, onDeactivated, onUnmounted, nextTick } from 'vue'
 import { useAppStore, useUserStore } from "@/pinia"
 import { useRoute, useRouter } from "vue-router"
 import { copyText } from "@/utils/copyText"
@@ -1002,6 +1015,20 @@ defineOptions({
 const btnLoading = ref(false)
 const appStore = useAppStore()
 const userStore = useUserStore()
+const sharing = ref(null)
+provide('gpuSharing', sharing)
+let sharingRevision = 0
+async function refreshSharing() {
+  const revision = ++sharingRevision
+  const result = await getSharing()
+  if (revision !== sharingRevision) return
+  if (result.code === 0) sharing.value = result.data
+  else ElMessage.error(result.msg || '无法刷新显卡归属')
+}
+watch(() => userStore.userInfo.ID, id => {
+  sharing.value = null
+  if (id && (userStore.canManageInstances || userStore.canCreateInstances)) refreshSharing()
+}, { immediate: true })
 const route = useRoute()
 const router = useRouter()
 
@@ -1391,6 +1418,7 @@ async function closeWorkspace(done) {
 }
 const emptyCreateForm = () => ({
   creationRequestId: newCreationRequestId(),
+  allowBorrow: false,
   imageId: undefined,
   specId: undefined,
   nodeId: undefined,
@@ -1557,9 +1585,10 @@ function onSpecModeChange(mode) {
 }
 
 const nodeQuery = computed(() => {
+  const allowBorrow = createForm.value.allowBorrow || undefined
   if (!createDialogVisible.value || !selectedImage.value) return null
   if (specMode.value === 'preset') {
-    return selectedSpec.value ? { specId: selectedSpec.value.value } : null
+    return selectedSpec.value ? { specId: selectedSpec.value.value, allowBorrow } : null
   }
   const { cpuCores, memoryGb, systemDiskGb, dataDiskGb } = customSpec.value
   if (!Number.isInteger(cpuCores) || !Number.isInteger(memoryGb) || cpuCores < 1 || memoryGb < 1) return null
@@ -1568,7 +1597,7 @@ const nodeQuery = computed(() => {
   const supportMemorySplit = Boolean(gpuCount && customSpec.value.supportMemorySplit && selectedImage.value.supportMemorySplit)
   if (supportMemorySplit && !memoryCapacity) return null
   return {
-    mode: 'custom', cpuCores, memoryGb, gpuCount, memoryCapacity, supportMemorySplit,
+    mode: 'custom', allowBorrow, cpuCores, memoryGb, gpuCount, memoryCapacity, supportMemorySplit,
     gpuModel: gpuCount ? customSpec.value.gpuModel : '',
     systemDiskGb: systemDiskGb || 0, dataDiskGb: dataDiskGb || 0
   }
@@ -1771,17 +1800,36 @@ const refreshAfterTransition = (row) => {
   if (detailShow.value && detailForm.value.ID === row.ID) refreshDetail()
 }
 
-const handleStartContainer = async (row) => {
+const powerVisible = ref(false)
+const power = ref({ count: 0, action: '' })
+function requestPower(row, action) {
+  const count = row.spec?.gpuCount || 0
+  if (count && sharing.value?.managed && !sharing.value.contributor) {
+    power.value = { row, action, count, allowBorrow: false }
+    powerVisible.value = true
+    return
+  }
+  return runPower(row, action)
+}
+const handleStartContainer = row => requestPower(row, '启动')
+const handleRestartContainer = row => requestPower(row, '重启')
+function confirmPower() {
+  powerVisible.value = false
+  const { row, action, allowBorrow } = power.value
+  return runPower(row, action, allowBorrow)
+}
+async function runPower(row, action, allowBorrow) {
+  const request = action === '启动' ? startContainer : restartContainer
   try {
-    const res = await startContainer({ ID: row.ID })
+    const res = await request({ ID: row.ID, allowBorrow })
     if (res.code === 0) {
-      ElMessage.success('启动成功')
+      ElMessage.success(action + '成功')
     } else {
-      await ElMessageBox.alert(res.msg, '启动失败').catch(() => {})
+      await ElMessageBox.alert(res.msg, action + '失败').catch(() => {})
     }
     refreshAfterTransition(row)
   } catch (e) {
-    ElMessage.error('启动失败')
+    ElMessage.error(action + '失败')
   }
 }
 
@@ -1806,20 +1854,6 @@ const handleStopContainer = async (row) => {
   }).catch(() => {})
 }
 
-// 重启容器
-const handleRestartContainer = async (row) => {
-  try {
-    const res = await restartContainer({ ID: row.ID })
-    if (res.code === 0) {
-      ElMessage.success('重启成功')
-    } else {
-      await ElMessageBox.alert(res.msg, '重启失败').catch(() => {})
-    }
-    refreshAfterTransition(row)
-  } catch (e) {
-    ElMessage.error('重启失败')
-  }
-}
 
 // ============== 日志相关 ==============
 const logsDialogVisible = ref(false)

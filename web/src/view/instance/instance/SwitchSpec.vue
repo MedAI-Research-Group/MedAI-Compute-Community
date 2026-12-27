@@ -31,7 +31,11 @@
       </el-radio>
     </el-radio-group>
     <p v-if="gpus === 2">双卡训练需要相应额度或有效审批。</p>
+    <BorrowConsent v-model="allowBorrow" :count="gpus" :disabled="busy || !!preview" />
     <template v-if="preview">
+      <p v-if="preview.publicGPUs || preview.borrowedGPUs">
+        公共卡 {{ preview.publicGPUs }} 张 · 借用贡献卡 {{ preview.borrowedGPUs }} 张
+      </p>
       <p>本次额度变化 · CPU {{ signed(preview.delta.cpu) }} 核 · 内存 {{ signed(preview.delta.memoryGiB) }} GiB · GPU {{ signed(preview.delta.gpu) }} 张</p>
       <p v-if="!busy">{{ remaining ? '目标资源保留 ' + remaining + ' 秒' : '预留已过期，请重新检查资源' }}</p>
       <p v-if="preview.running">检查时未发现阻塞任务 · 网页终端 {{ preview.terminals ?? '未知' }} · 交互式 SSH 会话 {{ preview.sshSessions ?? '未知' }}。编辑器和转发连接也会断开。</p>
@@ -57,6 +61,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/pinia'
+import BorrowConsent from './BorrowConsent.vue'
 import service from '@/utils/request'
 
 const props = defineProps({ row: { type: Object, required: true } })
@@ -67,6 +72,7 @@ const running = computed(() => props.row.containerStatus === 'running')
 const specs = ['无卡开发 · 4 核 / 8 GiB', '单卡训练 · 12 核 / 24 GiB', '双卡训练 · 24 核 / 48 GiB']
 const visible = ref(false)
 const gpus = ref(0)
+const allowBorrow = ref(false)
 const preview = ref(null)
 const busy = ref(false)
 const failure = ref('')
@@ -97,6 +103,7 @@ async function showTraining(ID) {
   }
 }
 function open(target) {
+  allowBorrow.value = false
   instanceId = props.row.ID
   if (running.value && user.isSelfServiceMember && props.row.userId === user.userInfo.ID) showTraining(instanceId)
   releaseOnly.value = target === 0
@@ -111,7 +118,7 @@ function request(action, token) {
     method: 'post',
     params: { ID: instanceId },
     timeout: action === 'confirm' ? 600000 : 30000,
-    data: { instanceId, gpus: gpus.value, action, token }
+    data: { instanceId, gpus: gpus.value, allowBorrow: allowBorrow.value, action, token }
   })
 }
 

@@ -18,6 +18,7 @@
         </section>
         <article v-for="item in state.requests" :key="item.id">
           <strong>{{ instance(item.instanceId)?.name || '实例 #' + item.instanceId }} · {{ item.gpus }} 卡 · {{ labels[item.status] || item.status }}</strong>
+          <p v-if="item.allowBorrow">允许借用贡献卡，收回时会立即整机关机。</p>
           <p v-if="item.shortJob">短任务将于 {{ format(item.endsAt) }} 关机，届时会中断任务。</p>
           <p v-if="item.startsAt">{{ format(item.startsAt) }} 至 {{ format(item.endsAt) }}</p>
           <p v-if="item.status === 'queued'">
@@ -45,7 +46,7 @@
             </label>
             <div class="actions">
               <el-button v-if="item.mine !== false && !item.trainingRunId" type="primary" :disabled="locked || !remaining(item.deadline) || (needsConsent(item) && !consents[key(item)])"
-                @click="submit('claim', item, { allowSwitch: needsConsent(item) && !!consents[key(item)] })">领取并启动</el-button>
+                @click="submit('claim', item, { allowBorrow: !!item.allowBorrow, allowSwitch: needsConsent(item) && !!consents[key(item)] })">领取并启动</el-button>
               <el-button :disabled="locked" @click="submit('cancel', item)">放弃领取</el-button>
             </div>
           </template>
@@ -53,7 +54,7 @@
         <form v-if="!active || editing" @submit.prevent="save">
           <strong v-if="editing">修改实例 #{{ editing.instanceId }} 的申请</strong>
           <label v-else>目标实例
-            <select v-model="draft.instanceId" required @change="draft.allowSwitch = false">
+            <select v-model="draft.instanceId" required @change="draft.allowSwitch = draft.allowBorrow = false">
               <option disabled value="">请选择当前页实例</option>
               <option v-for="row in rows" :key="row.ID" :value="row.ID">{{ row.name }} (#{{ row.ID }})</option>
             </select>
@@ -61,6 +62,7 @@
           <label>申请卡数
             <select v-model="draft.gpus"><option :value="1">1 卡</option><option :value="2">2 卡</option></select>
           </label>
+          <BorrowConsent v-model="draft.allowBorrow" :count="draft.gpus" :disabled="locked" />
           <p v-if="editing && editing.gpus !== draft.gpus">修改卡数将重新排队。</p>
           <label class="check"><input v-model="booking" type="checkbox" :disabled="!!editing" />预约时段</label>
           <template v-if="booking">
@@ -108,6 +110,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import BorrowConsent from './BorrowConsent.vue'
 import service from '@/utils/request'
 import { newCreationRequestId } from '@/api/instance/instance'
 
@@ -162,7 +165,7 @@ watch(visible, (opened, _, onCleanup) => {
 
 function reset() {
   editing.value = null
-  draft.value = { instanceId: '', gpus: 1, autoStart: false, allowSwitch: false }
+  draft.value = { instanceId: '', gpus: 1, allowBorrow: false, autoStart: false, allowSwitch: false }
   booking.value = false
   start.value = end.value = ''
   consents.value = {}
@@ -179,8 +182,8 @@ function open() {
 }
 
 function settings(item) {
-  const { instanceId, gpus, autoStart, allowSwitch, startsAt, endsAt, shortJob } = item
-  return { instanceId, gpus, autoStart, allowSwitch, startsAt, endsAt, shortJob }
+  const { instanceId, gpus, allowBorrow, autoStart, allowSwitch, startsAt, endsAt, shortJob } = item
+  return { instanceId, gpus, allowBorrow, autoStart, allowSwitch, startsAt, endsAt, shortJob }
 }
 
 function edit(item) {
@@ -222,11 +225,15 @@ function prioritize(item) {
   if (reason) submit('prioritize', item, { reason })
 }
 
+watch(() => draft.value.allowBorrow, () => {
+  if (visible.value && !busy.value) load(true)
+})
+
 async function load(background = false) {
   if (busy.value) return
   busy.value = true
   try {
-    const result = await service.get(url, { quiet: true })
+    const result = await service.get(url, { quiet: true, params: draft.value.allowBorrow ? { allowBorrow: true } : undefined })
     if (result?.code !== 0 || !Array.isArray(result.data?.requests)) {
       loadError.value = result?.msg || '无法加载队列，请刷新重试'
       return

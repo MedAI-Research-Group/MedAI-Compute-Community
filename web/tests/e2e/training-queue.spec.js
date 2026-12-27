@@ -3,6 +3,7 @@ import { expect, signIn, test } from './fixtures.js'
 test.use({ role: 'member' })
 
 test('无卡训练单独确认切换，重新打开可见排位并能撤回', async ({ page }) => {
+  await page.route('**/api/instance/gpuSharing', route => route.fulfill({ json: { code: 0, data: { managed: true } } }))
   const posts = []
   const rows = []
   await page.route('**/api/instance/training*', route => {
@@ -28,9 +29,12 @@ test('无卡训练单独确认切换，重新打开可见排位并能撤回', as
   const button = drawer.getByRole('button', { name: '提交训练' })
   await expect(button).toBeDisabled()
   await drawer.getByLabel(/同意.*中断当前会话/).check()
+  await expect(drawer.getByLabel(/同意借用/)).not.toBeChecked()
+  await drawer.getByLabel(/同意借用/).check()
   await button.click()
   await expect(drawer).toContainText('第 3 位')
-  expect(posts).toMatchObject([{ op: 'submit', allowSwitch: true, boot: 'cpu' }])
+  await expect(drawer.getByLabel(/同意借用/)).not.toBeChecked()
+  expect(posts).toMatchObject([{ op: 'submit', allowSwitch: true, allowBorrow: true, boot: 'cpu' }])
   await page.reload()
   await open()
   await expect(drawer).toContainText('等待预约释放')
