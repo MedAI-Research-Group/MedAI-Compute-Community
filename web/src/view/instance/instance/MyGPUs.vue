@@ -30,7 +30,7 @@
     :before-close="() => !busy && (preview = null)" :close-on-click-modal="false">
     <el-alert type="warning" :closable="false" title="以下实例将立即整机关闭，未保存的训练进度可能丢失。原环境、工作目录和已写入的数据会保留。" />
     <article v-for="item in preview?.instances" :key="item.instanceId">
-      <strong>实例 #{{ item.instanceId }} · {{ item.borrowerName }}</strong>
+      <strong>实例 #{{ item.instanceId }}<template v-if="item.borrowerName"> · {{ item.borrowerName }}</template></strong>
       <p>全部设备 · {{ item.devices.join('、') }}</p>
       <p>仅预留 · {{ item.selected.join('、') }}</p>
     </article>
