@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -11,20 +12,46 @@ import (
 )
 
 var dashboardGPUs atomic.Pointer[gpustatus.Snapshot]
+var dashboardChanges = make(chan struct{}, 1)
+var dashboardProbe sync.Mutex
 
 func DashboardGPUs() *gpustatus.Snapshot { return dashboardGPUs.Load() }
 
-// Probe once on the health-check schedule, never on the HTTP request path.
+// Coalesce events from the same handoff. Never probe while the caller holds
+// the admission lock or an open ledger transaction.
+func requestDashboardUpdate() {
+	select {
+	case dashboardChanges <- struct{}{}:
+	default:
+	}
+}
+
+func RunDashboardUpdates(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-dashboardChanges:
+			// The periodic health check retries and logs failed probes.
+			_ = RefreshDashboardGPUs(ctx)
+		}
+	}
+}
+
+// Serialize periodic and event-driven updates so an older observation
+// cannot overwrite a newer one.
 // A failed or ambiguous probe must not advertise capacity.
 func RefreshDashboardGPUs(ctx context.Context) error {
+	dashboardProbe.Lock()
+	defer dashboardProbe.Unlock()
 	if os.Getenv("MEDAI_GPU_INVENTORY_FILE") == "" {
 		dashboardGPUs.Store(nil)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	at := time.Now().UTC()
 	nodes, err := GPUInventory(ctx)
+	at := time.Now().UTC()
 	if err != nil {
 		dashboardGPUs.Store(nil)
 		return err

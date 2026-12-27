@@ -1,13 +1,84 @@
 package integration
 
 import (
+	"context"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"testing"
 	"time"
 )
 
+func TestGPUSharingDashboardUpdate(t *testing.T) {
+	f := newContentionFixture(t, 1)
+	f.free(t, 8)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); service.RunDashboardUpdates(ctx) }()
+	defer func() { cancel(); <-done }()
+	if err := service.RefreshDashboardGPUs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := service.DashboardGPUs()
+	if before == nil || len(before.Devices) != 8 {
+		t.Fatal("missing initial eight-card snapshot")
+	}
+	var cards []map[string]any
+	for i, c := range f.proof.Cards {
+		var owner uint
+		if i >= 4 {
+			owner = f.members[0].owner
+		}
+		cards = append(cards, map[string]any{"uuid": c.UUID, "ownerId": owner})
+	}
+	req := map[string]any{"action": "preview", "nodeId": f.node, "cards": cards}
+	var preview struct{ Token string }
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, req), 0, &preview)
+	req["action"], req["token"] = "confirm", preview.Token
+	at := time.Now()
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, req), 0, nil)
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if got := service.DashboardGPUs(); got != nil && got.At.After(at) && len(got.Devices) == 8 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("dashboard still has the snapshot from before confirmation")
+}
+
 const sharingPath = "/instance/gpuSharing"
+
+func TestGPUSharingHoldUsage(t *testing.T) {
+	f := newContentionFixture(t, 2)
+	a, b := f.members[0], f.members[1]
+	start := time.Date(2026, 2, 1, 1, 0, 0, 0, time.UTC)
+	device := f.proof.Cards[5].UUID
+	held := model.GPURecall{OwnerID: a.owner, NodeID: f.node, UUID: device, InstanceID: b.id, BorrowerID: b.owner, Status: "held", CreatedAt: start.Add(-time.Minute), ExpiresAt: ptr(start.Add(15 * time.Minute))}
+	if err := f.db.Create(&model.GPUOwnership{NodeID: f.node, UUID: device, OwnerID: a.owner, Version: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&held).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed := model.Instance{NodeId: ptr(int64(f.node)), UserId: ptr(int64(a.owner)), GPUDeviceIDs: []string{device}}
+	claimed.ID = a.id
+	if err := service.SyncGPUAllocation(f.db, claimed, start.Add(5*time.Minute), "running"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SyncGPUAllocation(f.db, claimed, start.Add(65*time.Minute), "released"); err != nil {
+		t.Fatal(err)
+	}
+	path := "/instance/gpuUsage?period=custom&from=2026-02-01&to=2026-02-01&device=" + device
+	var report service.GPUReport
+	expectFileResponse(t, f.call("GET", path, a.token, "", nil, nil), 0, &report)
+	if report.HoldMinutes != 5 || report.CardHours != 1 {
+		t.Fatalf("hold minutes %v, running hours %v", report.HoldMinutes, report.CardHours)
+	}
+	var other service.GPUReport
+	expectFileResponse(t, f.call("GET", path, b.token, "", nil, nil), 0, &other)
+	if other.HoldMinutes != 0 || other.CardHours != 0 {
+		t.Fatal("private hold attributed to borrower")
+	}
+}
 
 func TestGPUSharingOwnership(t *testing.T) {
 	f := newContentionFixture(t, 2)

@@ -3,6 +3,7 @@ package initialize
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	computeNodeSvc "github.com/flipped-aurora/gin-vue-admin/server/service/computenode"
@@ -16,7 +17,10 @@ import (
 	"go.uber.org/zap"
 )
 
+var dashboardUpdates sync.Once
+
 func Timer() {
+	dashboardUpdates.Do(func() { go instance.RunDashboardUpdates(context.Background()) })
 	go func() {
 		var option []cron.Option
 		option = append(option, cron.WithSeconds())

@@ -242,6 +242,11 @@ func GPUUsageReport(db *gorm.DB, f UsageFilter) (GPUReport, error) {
 		report.Rows[i].finish()
 	}
 	report.finish()
+	if db.Migrator().HasTable(&model.GPURecall{}) {
+		if err := report.recallHolds(scope(db.Model(&model.GPURecall{})), f); err != nil {
+			return report, err
+		}
+	}
 	if f.Device == "" {
 		if err := report.requests(f.snapshots(scope(db.Table("gpu_requests"))), f); err != nil {
 			return report, err
@@ -296,6 +301,46 @@ func GPUUsageReport(db *gorm.DB, f UsageFilter) (GPUReport, error) {
 		}
 	}
 	return report, nil
+}
+
+// A recall has no workspace snapshot. Only the contributor and administrators
+// can see this interval. Never expose the borrower's instance in their report.
+func (r *GPUReport) recallHolds(q *gorm.DB, f UsageFilter) error {
+	if !f.Admin {
+		q = q.Where("owner_id = ?", f.Viewer)
+	}
+	if f.Node != 0 {
+		q = q.Where("node_id = ?", f.Node)
+	}
+	if f.Device != "" {
+		q = q.Where("uuid = ?", f.Device)
+	}
+	var rows []model.GPURecall
+	if err := q.Where("expires_at > ? AND expires_at < ?", f.From.UTC(), f.To.UTC().Add(model.GPURecallWindow)).Order("expires_at DESC").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, h := range rows {
+		// Creation is the stop intent. The 15-minute window starts only after
+		// the engine confirms release and sets the deadline.
+		start, end := h.ExpiresAt.Add(-model.GPURecallWindow), *h.ExpiresAt
+		if h.FinishedAt != nil && h.FinishedAt.Before(end) {
+			end = *h.FinishedAt
+		}
+		if start.Before(f.From) {
+			start = f.From
+		}
+		if end.After(f.To) {
+			end = f.To
+		}
+		if !start.Before(end) {
+			continue
+		}
+		row := GPUUsageRow{OwnerID: h.OwnerID, NodeID: h.NodeID, Device: h.UUID, Kind: "收回预留", Cards: 1, Status: h.Status, Start: start, End: end}
+		row.HoldMinutes = end.Sub(start).Minutes()
+		r.HoldMinutes += row.HoldMinutes
+		r.Rows = append(r.Rows, row)
+	}
+	return nil
 }
 
 func (r *GPUReport) requests(q *gorm.DB, f UsageFilter) error {
