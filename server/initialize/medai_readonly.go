@@ -113,6 +113,7 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 		{"gpuQueue", "GPU 排队和预约", true, true, false},
 		{"gpuSharing", "查看 GPU 归属", true, false, false},
 		{"gpuSharing", "配置 GPU 归属", false, true, true},
+		{"gpuRecall", "收回本人贡献的显卡", false, true, false},
 		{"gpuGrant", "多卡申请和审批", true, true, false},
 		{"shutdownPlan", "定时关机", true, true, false},
 		{"remoteSSH", "VS Code 连接配置", true, false, false},
