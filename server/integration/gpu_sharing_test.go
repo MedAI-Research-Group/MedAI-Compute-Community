@@ -9,6 +9,39 @@ import (
 
 const sharingPath = "/instance/gpuSharing"
 
+func TestGPUSharingHoldUsage(t *testing.T) {
+	f := newContentionFixture(t, 2)
+	a, b := f.members[0], f.members[1]
+	start := time.Date(2026, 2, 1, 1, 0, 0, 0, time.UTC)
+	device := f.proof.Cards[5].UUID
+	held := model.GPURecall{OwnerID: a.owner, NodeID: f.node, UUID: device, InstanceID: b.id, BorrowerID: b.owner, Status: "held", CreatedAt: start.Add(-time.Minute), ExpiresAt: ptr(start.Add(15 * time.Minute))}
+	if err := f.db.Create(&model.GPUOwnership{NodeID: f.node, UUID: device, OwnerID: a.owner, Version: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&held).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed := model.Instance{NodeId: ptr(int64(f.node)), UserId: ptr(int64(a.owner)), GPUDeviceIDs: []string{device}}
+	claimed.ID = a.id
+	if err := service.SyncGPUAllocation(f.db, claimed, start.Add(5*time.Minute), "running"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SyncGPUAllocation(f.db, claimed, start.Add(65*time.Minute), "released"); err != nil {
+		t.Fatal(err)
+	}
+	path := "/instance/gpuUsage?period=custom&from=2026-02-01&to=2026-02-01&device=" + device
+	var report service.GPUReport
+	expectFileResponse(t, f.call("GET", path, a.token, "", nil, nil), 0, &report)
+	if report.HoldMinutes != 5 || report.CardHours != 1 {
+		t.Fatalf("hold minutes %v, running hours %v", report.HoldMinutes, report.CardHours)
+	}
+	var other service.GPUReport
+	expectFileResponse(t, f.call("GET", path, b.token, "", nil, nil), 0, &other)
+	if other.HoldMinutes != 0 || other.CardHours != 0 {
+		t.Fatal("private hold attributed to borrower")
+	}
+}
+
 func TestGPUSharingOwnership(t *testing.T) {
 	f := newContentionFixture(t, 2)
 	f.free(t, 8)

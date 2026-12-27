@@ -10,6 +10,8 @@ type GPUOwnership struct {
 	Version uint64 `json:"version"`
 }
 
+const GPURecallWindow = 15 * time.Minute
+
 type GPURecall struct {
 	ID          uint `gorm:"primaryKey"`
 	NodeID      uint `gorm:"index"`
