@@ -14,6 +14,35 @@ import (
 
 const sharingPath = "/instance/gpuSharing"
 
+func TestGPUSharingBorrowerVisibility(t *testing.T) {
+	f := newRecallFixture(t)
+	preview := f.recall(t, 0, 0, "preview", "", 4)
+	if len(preview.Instances) != 1 || preview.Instances[0].BorrowerName == "" {
+		t.Fatal("same group should see borrower", preview)
+	}
+	// A member's current group cannot grant access to another group's allocation.
+	if err := f.db.Model(&model.GPUAllocation{}).Where("instance_id = ?", f.members[1].id).Update("workspace_id", "2").Error; err != nil {
+		t.Fatal(err)
+	}
+	other := f.recall(t, 0, 0, "preview", "", 4)
+	if len(other.Instances) != 1 || other.Instances[0].BorrowerName != "" || other.Instances[0].InstanceID != f.members[1].id {
+		t.Fatal("expected only affected instance details across groups", other)
+	}
+	var view struct {
+		Cards []struct{ BorrowerName string }
+	}
+	expectFileResponse(t, f.call("GET", sharingPath, f.members[0].token, "", nil, nil), 0, &view)
+	for _, c := range view.Cards {
+		if c.BorrowerName != "" {
+			t.Fatal("borrower disclosed across groups")
+		}
+	}
+	result := f.recall(t, 0, 0, "confirm", other.Token, 4)
+	if len(result.Instances) != 1 || result.Instances[0].BorrowerName != "" || !f.machine.stopped {
+		t.Fatal("recall must work without disclosing the borrower", result)
+	}
+}
+
 func sharingFixtureCards(f contentionFixture) []map[string]any {
 	var cards []map[string]any
 	for i, c := range f.proof.Cards {

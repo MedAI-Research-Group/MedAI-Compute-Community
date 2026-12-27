@@ -1,6 +1,8 @@
 package instance
 
 import (
+	"slices"
+
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
@@ -23,6 +25,20 @@ func (*InstanceApi) GPURecall(c *gin.Context) {
 	if err != nil {
 		response.FailWithMessage(err.Error(), c)
 		return
+	}
+	names := make(borrowerNames)
+	// The confirmation token keeps its own copy, without any presentation data.
+	data.Instances = slices.Clone(data.Instances)
+	if input.Action == "preview" {
+		for _, target := range data.Instances {
+			for _, device := range target.Selected {
+				names.add(input.NodeID, device, target.InstanceID)
+			}
+		}
+	}
+	visible := names.visible(c)
+	for i, target := range data.Instances {
+		data.Instances[i].BorrowerName = visible[target.InstanceID]
 	}
 	response.OkWithData(data, c)
 }

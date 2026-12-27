@@ -119,10 +119,6 @@ func recallRun(ctx context.Context, db *gorm.DB, actor, nodeID, id uint, selecte
 	if db.First(&user, t.borrower).Error != nil {
 		return t, inst, nil, errRecall
 	}
-	t.BorrowerName = user.NickName
-	if t.BorrowerName == "" {
-		t.BorrowerName = user.Username
-	}
 	var rows []model.GPUAllocation
 	// Reject conflicting open intervals, including a second instance claiming the same UUID.
 	if db.Where("released_at IS NULL AND (instance_id = ? OR (node_id = ? AND device IN ?))", id, nodeID, t.Devices).Order("id").Find(&rows).Error != nil || len(rows) != len(t.Devices) {
