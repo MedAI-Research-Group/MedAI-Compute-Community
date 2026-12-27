@@ -1,11 +1,49 @@
 package integration
 
 import (
+	"context"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"testing"
 	"time"
 )
+
+func TestGPUSharingDashboardUpdate(t *testing.T) {
+	f := newContentionFixture(t, 1)
+	f.free(t, 8)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); service.RunDashboardUpdates(ctx) }()
+	defer func() { cancel(); <-done }()
+	if err := service.RefreshDashboardGPUs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := service.DashboardGPUs()
+	if before == nil || len(before.Devices) != 8 {
+		t.Fatal("missing initial eight-card snapshot")
+	}
+	var cards []map[string]any
+	for i, c := range f.proof.Cards {
+		var owner uint
+		if i >= 4 {
+			owner = f.members[0].owner
+		}
+		cards = append(cards, map[string]any{"uuid": c.UUID, "ownerId": owner})
+	}
+	req := map[string]any{"action": "preview", "nodeId": f.node, "cards": cards}
+	var preview struct{ Token string }
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, req), 0, &preview)
+	req["action"], req["token"] = "confirm", preview.Token
+	at := time.Now()
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, req), 0, nil)
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if got := service.DashboardGPUs(); got != nil && got.At.After(at) && len(got.Devices) == 8 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("dashboard still has the snapshot from before confirmation")
+}
 
 const sharingPath = "/instance/gpuSharing"
 

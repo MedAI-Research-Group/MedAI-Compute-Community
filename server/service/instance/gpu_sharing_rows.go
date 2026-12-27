@@ -31,7 +31,11 @@ func gpuSharingRows(db *gorm.DB, nodeID uint, now time.Time) (map[string]model.G
 }
 
 func recordGPUSharing(db *gorm.DB, actor, nodeID uint, device string, instanceID uint, action, result string) error {
-	return db.Create(&model.GPUSharingEvent{Actor: actor, NodeID: nodeID, UUID: device, InstanceID: instanceID, Action: action, Result: result, CreatedAt: time.Now().UTC()}).Error
+	err := db.Create(&model.GPUSharingEvent{Actor: actor, NodeID: nodeID, UUID: device, InstanceID: instanceID, Action: action, Result: result, CreatedAt: time.Now().UTC()}).Error
+	if err == nil {
+		requestDashboardUpdate()
+	}
+	return err
 }
 
 // Write the borrow / claim event in the transaction that opens the allocation.
