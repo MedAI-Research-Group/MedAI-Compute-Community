@@ -17,6 +17,12 @@ func checkSwitchSettled(ctx context.Context, id uint) error {
 	if global.GVA_DB.WithContext(ctx).Model(&model.SwitchHandoff{}).Where("instance_id = ?", id).Count(&pending).Error != nil || pending != 0 {
 		return errSwitchRecovery
 	}
+	if err := global.GVA_DB.WithContext(ctx).Model(&model.GPURecall{}).Where("instance_id = ? AND status = ?", id, "pending").Count(&pending).Error; err != nil {
+		return err
+	}
+	if pending != 0 {
+		return errors.New("显卡收回待核实，请稍后重试")
+	}
 	return nil
 }
 
@@ -57,6 +63,17 @@ func (s *InstanceService) changeContainerState(ctx context.Context, id, action s
 	apply := func() error { return applyContainerState(ctx, inst, node, action) }
 	if action == "stop" {
 		return apply()
+	}
+	// Reject stale consent before opening the workspace. Selection is checked
+	// again against the actual engine binding immediately before activation.
+	if borrowing(ctx) && inst.ProvisionedSpec != nil && inst.ProvisionedSpec.GpuCount > 0 {
+		plan, err := powerGPUs(ctx, inst, node)
+		if err != nil {
+			return err
+		}
+		if err := checkBorrow(ctx, uint(value(inst.UserId)), node.ID, inst.ID, action, plan.BorrowedGPUs, false); err != nil {
+			return err
+		}
 	}
 	// Remote compute-only containers have no local storage to migrate. Verify
 	// that neither the registry nor Docker exposes a workspace or dataset.
@@ -120,6 +137,11 @@ func applyContainerState(ctx context.Context, inst *model.Instance, node *comput
 		free[int64(node.ID)].forMember(uint(value(inst.UserId)), borrowing(ctx))
 		ids, err := selectSwitchDevices(free[int64(node.ID)], compute, devices)
 		if err != nil {
+			return err
+		}
+		owner := uint(value(inst.UserId))
+		counts := countGPUs(free[int64(node.ID)].owners, owner, ids)
+		if err := checkBorrow(ctx, owner, node.ID, inst.ID, action, counts.BorrowedGPUs, true); err != nil {
 			return err
 		}
 		if !slices.Equal(ids, devices) {

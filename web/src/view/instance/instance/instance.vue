@@ -280,7 +280,8 @@
 
     <el-dialog v-model="powerVisible" :title="'确认' + power.action" append-to-body width="min(460px, 94vw)">
       <p>{{ power.row?.name }} · 申请 {{ power.count }} 张显卡</p>
-      <BorrowConsent v-model="power.allowBorrow" :count="power.count" />
+      <p>公共卡 {{ power.publicGPUs }} 张 · 借用贡献卡 {{ power.borrowedGPUs }} 张</p>
+      <BorrowConsent v-if="power.borrowedGPUs" v-model="power.allowBorrow" :count="power.borrowedGPUs" />
       <template #footer>
         <el-button @click="powerVisible = false">取消</el-button>
         <el-button type="primary" @click="confirmPower">确认{{ power.action }}</el-button>
@@ -420,6 +421,9 @@
           </div>
         </div>
 
+        <p v-if="selectedNode && sharing?.managed && !sharing.contributor && requestedAmounts.gpu && !nodesLoading">
+          公共卡 {{ selectedNode.publicGPUs }} 张 · 借用贡献卡 {{ selectedNode.borrowedGPUs }} 张
+        </p>
         <BorrowConsent v-model="createForm.allowBorrow" :count="requestedAmounts.gpu" :disabled="btnLoading" />
         <section v-if="nodeQuery && personalQuota" class="step-section" aria-label="个人计算配额">
           <strong>本次申请与个人计算配额</strong>
@@ -1450,6 +1454,7 @@ const sshResetBusy = ref(false)
 const sshResetPassword = ref('')
 const sshCredentials = ref(null)
 const availableNodes = ref([])
+const selectedNode = computed(() => availableNodes.value.find(node => node.id === createForm.value.nodeId))
 const onlyNode = computed(() => availableNodes.value.length === 1 ? availableNodes.value[0] : null)
 const nodesLoading = ref(false)
 const nodesError = ref('')
@@ -1708,6 +1713,7 @@ const submitCreate = async () => {
   try {
     creationError.value = ''
     const payload = { ...createForm.value, specMode: specMode.value }
+    if (payload.allowBorrow) payload.borrowToken = selectedNode.value?.borrowToken
     if (payload.sshAuthMode === 'key') delete payload.sshPassword
     if (directoryId.value) payload.workDirectoryId = directoryId.value
     if (specMode.value === 'custom') {
@@ -1802,10 +1808,13 @@ const refreshAfterTransition = (row) => {
 
 const powerVisible = ref(false)
 const power = ref({ count: 0, action: '' })
-function requestPower(row, action) {
+async function requestPower(row, action) {
   const count = row.spec?.gpuCount || 0
   if (count && sharing.value?.managed && !sharing.value.contributor) {
-    power.value = { row, action, count, allowBorrow: false }
+    const request = action === '启动' ? startContainer : restartContainer
+    const preview = await request({ ID: row.ID, preview: true })
+    if (preview.code !== 0) return ElMessage.warning(preview.msg)
+    power.value = { ...preview.data, row, action, count, allowBorrow: false }
     powerVisible.value = true
     return
   }
@@ -1815,13 +1824,13 @@ const handleStartContainer = row => requestPower(row, '启动')
 const handleRestartContainer = row => requestPower(row, '重启')
 function confirmPower() {
   powerVisible.value = false
-  const { row, action, allowBorrow } = power.value
-  return runPower(row, action, allowBorrow)
+  const { row, action, allowBorrow, borrowToken } = power.value
+  return runPower(row, action, allowBorrow, borrowToken)
 }
-async function runPower(row, action, allowBorrow) {
+async function runPower(row, action, allowBorrow, borrowToken) {
   const request = action === '启动' ? startContainer : restartContainer
   try {
-    const res = await request({ ID: row.ID, allowBorrow })
+    const res = await request({ ID: row.ID, allowBorrow, borrowToken: allowBorrow ? borrowToken : undefined })
     if (res.code === 0) {
       ElMessage.success(action + '成功')
     } else {

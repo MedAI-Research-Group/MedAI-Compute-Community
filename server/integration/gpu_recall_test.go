@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 )
 
@@ -20,6 +22,7 @@ type recallMachine struct {
 	sync.Mutex
 	devices                      []string
 	boot                         string
+	stopEntered, resumeStop      chan struct{}
 	stopped                      bool
 	failStop, offline, wrongExit bool
 }
@@ -95,9 +98,17 @@ func setupRecall(t *testing.T, batch bool) recallFixture {
 		case strings.HasSuffix(r.URL.Path, "/info"):
 			fmt.Fprint(w, `{"ID":"test-engine","DefaultRuntime":"runc","Runtimes":{"nvidia":{}}}`)
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			if !m.stopped {
+				fmt.Fprint(w, `[{"Id":"fixture1"}]`)
+				return
+			}
 			fmt.Fprint(w, "[]")
 		case batch && strings.HasSuffix(r.URL.Path, "/fixture2/json"):
 			fmt.Fprintf(w, `{"Id":"fixture2","State":{"Running":true,"Status":"running","Pid":99,"StartedAt":"two"},"HostConfig":{"DeviceRequests":[{"Driver":"nvidia","DeviceIDs":[%q]}]}}`, f.proof.Cards[6].UUID)
+		case strings.HasSuffix(r.URL.Path, "/fixture0/json"):
+			fmt.Fprint(w, `{"Id":"fixture0","State":{"Status":"exited"},"HostConfig":{"RestartPolicy":{"Name":"no"}}}`)
+		case !batch && strings.HasSuffix(r.URL.Path, "/fixture2/json"):
+			fmt.Fprintf(w, `{"Id":"fixture2","Image":"sha256:%s","State":{"Status":"exited"},"HostConfig":{"RestartPolicy":{"Name":"no"}}}`, strings.Repeat("a", 64))
 		case batch && strings.HasSuffix(r.URL.Path, "/fixture2/stop"):
 			t.Error("unverified instance stopped")
 			w.WriteHeader(500)
@@ -117,6 +128,11 @@ func setupRecall(t *testing.T, batch bool) recallFixture {
 			devices, _ := json.Marshal(m.devices)
 			fmt.Fprintf(w, `{"Id":%q,"State":{"Running":%t,"Status":%q,"Pid":42,"StartedAt":%q},"HostConfig":{"RestartPolicy":{"Name":"no"},"DeviceRequests":[{"Driver":"nvidia","DeviceIDs":%s}]}}`, id, !m.stopped, status, m.boot, devices)
 		case strings.HasSuffix(r.URL.Path, "/fixture1/stop"):
+			if m.stopEntered != nil {
+				close(m.stopEntered)
+				m.stopEntered = nil
+				<-m.resumeStop
+			}
 			if m.failStop {
 				m.offline = true
 				http.Error(w, "timeout", 504)
@@ -153,6 +169,28 @@ func (f recallFixture) recall(t *testing.T, user, code int, action, token string
 	rec := f.json("POST", "/instance/gpuRecall", f.members[user].token, map[string]any{"action": action, "nodeId": f.node, "devices": ids, "token": token})
 	expectFileResponse(t, rec, code, &out)
 	return out
+}
+
+func TestGPUSharingCurrentUser(t *testing.T) {
+	f := newRecallFixture(t)
+	var view struct {
+		Cards []struct {
+			OwnerName, BorrowerName, State string
+			InstanceID                     uint
+		}
+	}
+	expectFileResponse(t, f.call("GET", sharingPath, f.admin, "", nil, nil), 0, &view)
+	if len(view.Cards) != 8 {
+		t.Fatal(view)
+	}
+	pub, loan := view.Cards[3], view.Cards[4]
+	if pub.State != "public" || loan.State != "borrowed" || pub.InstanceID != f.members[1].id || loan.InstanceID != pub.InstanceID || pub.BorrowerName == "" || pub.BorrowerName != loan.BorrowerName || loan.OwnerName == "" || loan.OwnerName == loan.BorrowerName {
+		t.Fatal(pub, loan)
+	}
+	expectFileResponse(t, f.call("GET", sharingPath, f.members[1].token, "", nil, nil), 0, &view)
+	if len(view.Cards) != 0 {
+		t.Fatal(view)
+	}
 }
 
 func TestGPURecallPreview(t *testing.T) {
@@ -258,6 +296,21 @@ func TestGPURecallRelease(t *testing.T) {
 	}
 }
 
+func TestGPURecallDisabledContributor(t *testing.T) {
+	f := newRecallFixture(t)
+	p := f.recall(t, 0, 0, "preview", "", 4)
+	if err := f.db.Model(&system.SysUser{}).Where("id=?", f.members[0].owner).Update("enable", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := f.json("POST", "/instance/gpuRecall", f.members[0].token, map[string]any{"action": "confirm", "nodeId": f.node, "devices": []string{f.proof.Cards[4].UUID}, "token": p.Token})
+	if r.Code == 200 {
+		expectFileResponse(t, r, 7, nil)
+	}
+	if f.machine.stopped {
+		t.Fatal("disabled contributor stopped borrower")
+	}
+}
+
 func TestGPURecallRecovery(t *testing.T) {
 	f := newRecallFixture(t)
 	f.machine.failStop = true
@@ -269,6 +322,9 @@ func TestGPURecallRecovery(t *testing.T) {
 	f.state(t, 4, "pending")
 	f.recall(t, 0, 7, "release", "", 4)
 	f.recall(t, 0, 7, "confirm", p.Token, 4)
+	if msg := expectFileResponse(t, f.json("DELETE", fmt.Sprintf("/instance/deleteInstance?ID=%d", f.members[1].id), f.members[1].token, nil), 7, nil); !strings.Contains(msg, "收回") {
+		t.Fatal(msg)
+	}
 	// A fresh timer pass must not replay the stop while the engine is unreachable.
 	_ = service.ReconcileGPURecalls(t.Context())
 	f.state(t, 4, "pending")
@@ -383,6 +439,91 @@ func TestGPURecallScope(t *testing.T) {
 	}
 	f.recall(t, 0, 7, "confirm", p.Token, 4)
 	f.recall(t, 0, 0, "preview", "", 4)
+}
+
+func TestGPURecallConcurrentPowerAndClaim(t *testing.T) {
+	f := newRecallFixture(t)
+	a, b, c := f.members[0], f.members[1], f.members[2]
+	if err := f.db.Save(&model.ComputeQuota{OwnerID: b.owner, ComputeAmounts: model.ComputeAmounts{GPU: 2, CPU: 24, MemoryGiB: 48, Running: 1, Instances: 1}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.free(t, 0)
+	f.change(t, c, service.QueueInput{Action: "join", RequestID: "join", GPUs: 1, AllowBorrow: true}, 0)
+	f.free(t, 1)
+	f.tick(t)
+	hold := f.request(t, c, "held")
+	var power struct {
+		BorrowToken  string
+		BorrowedGPUs int
+	}
+	start := fmt.Sprintf("/instance/startContainer?ID=%d&allowBorrow=true", b.id)
+	expectFileResponse(t, f.json("POST", start+"&preview=true", b.token, nil), 0, &power)
+	if power.BorrowedGPUs != 1 {
+		t.Fatal(power)
+	}
+	p := f.recall(t, 0, 0, "preview", "", 4)
+	entered, resume := make(chan struct{}), make(chan struct{})
+	f.machine.Lock()
+	f.machine.stopEntered, f.machine.resumeStop = entered, resume
+	f.machine.Unlock()
+	results := make(chan string, 4)
+	post := func(path, token string, body any, want int) {
+		r := f.json("POST", path, token, body)
+		var out struct{ Code int }
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &out) != nil || out.Code != want {
+			results <- path + " " + r.Body.String()
+			return
+		}
+		results <- ""
+	}
+	go post("/instance/gpuRecall", a.token, map[string]any{"action": "confirm", "nodeId": f.node, "devices": []string{f.proof.Cards[4].UUID}, "token": p.Token}, 0)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(resume)
+		t.Fatal("recall did not reach stop")
+	}
+	// Lose the queue's original spare card while the engine is stopping.
+	// After release only the selected contribution card is healthy.
+	f.free(t, 0)
+	path := os.Getenv("MEDAI_GPU_INVENTORY_FILE")
+	sample, err := os.ReadFile(path)
+	if err != nil {
+		close(resume)
+		t.Fatal(err)
+	}
+	card := f.proof.Cards[4].UUID + ", NVIDIA L20, "
+	if err := os.WriteFile(path, []byte(strings.Replace(string(sample), card+"4096", card+"0", 1)), 0600); err != nil {
+		close(resume)
+		t.Fatal(err)
+	}
+	go post(fmt.Sprintf("/instance/stopContainer?ID=%d", b.id), b.token, nil, 0)
+	go post(start+"&borrowToken="+power.BorrowToken, b.token, nil, 7)
+	go post(contentionPath, c.token, service.QueueInput{Action: "claim", RequestID: "claim", ID: hold.ID, Version: hold.Version}, 7)
+	close(resume)
+	for range 4 {
+		if failure := <-results; failure != "" {
+			t.Error(failure)
+		}
+	}
+	f.checkStopped(t)
+	f.state(t, 4, "held")
+	f.request(t, c, "held")
+	// The owner can still allocate the only healthy device. Neither competing
+	// path acquired it, and no second public or borrowed allocation is possible.
+	for _, m := range []contender{b, a} {
+		want := 7
+		if m == a {
+			want = 0
+		}
+		body := map[string]any{"action": "preview", "instanceId": m.id, "gpus": 1, "allowBorrow": true}
+		var plan struct{ Token string }
+		expectFileResponse(t, f.json("POST", "/instance/switchSpec", m.token, body), want, &plan)
+		if want == 0 {
+			body["action"], body["token"] = "cancel", plan.Token
+			expectFileResponse(t, f.json("POST", "/instance/switchSpec", m.token, body), 0, nil)
+		}
+	}
 }
 
 func TestGPURecallConcurrentConfirm(t *testing.T) {

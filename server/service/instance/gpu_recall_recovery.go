@@ -73,7 +73,7 @@ func recoverGPURecall(ctx context.Context, db *gorm.DB, rows []model.GPURecall) 
 		}
 		if !stopped {
 			for _, row := range rows {
-				if err := endRecall(tx, row, tx.NowFunc().UTC(), "failed", "recall", "实例仍在运行，请重新预览"); err != nil {
+				if err := endRecall(tx, row, tx.NowFunc().UTC(), recallFailed, "实例仍在运行，请重新预览"); err != nil {
 					return err
 				}
 			}

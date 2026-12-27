@@ -176,9 +176,10 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		return err
 	}
 	group := capacity.bookings(others, node.ID)[capacity.pool(r.OwnerID)]
+	unit := queueTarget(1)
 	fits := func(from, to time.Time) bool {
 		return bookingPeak(group, node.ID, from, &to)+r.GPUs <= capacity.gpuSlots(target) &&
-			bookingPeak(others, node.ID, from, &to)+r.GPUs <= min(capacity.cpu/12, capacity.memory/24)
+			bookingPeak(others, node.ID, from, &to)+r.GPUs <= min(capacity.cpu/unit.CPU, capacity.memory/unit.MemoryGiB)
 	}
 	if !fits(start, end) {
 		hint := "当前容量无法保证，可选择时段候补"
@@ -244,8 +245,9 @@ func windowQuota(ctx context.Context, db *gorm.DB, r model.GPURequest) error {
 		}
 		return ErrQuota
 	}
+	need := queueTarget(r.GPUs)
 	fits := func(l amounts) bool {
-		return !a.Unverified && l.GPU >= r.GPUs+a.Used.GPU+a.Reserved.GPU && l.Running > a.Used.Running+a.Reserved.Running && l.CPU >= 12*r.GPUs+a.Used.CPU+a.Reserved.CPU && l.MemoryGiB >= 24*r.GPUs+a.Used.MemoryGiB+a.Reserved.MemoryGiB
+		return !a.Unverified && l.GPU >= r.GPUs+a.Used.GPU+a.Reserved.GPU && l.Running > a.Used.Running+a.Reserved.Running && l.CPU >= need.CPU+a.Used.CPU+a.Reserved.CPU && l.MemoryGiB >= need.MemoryGiB+a.Used.MemoryGiB+a.Reserved.MemoryGiB
 	}
 	if fits(*base) {
 		return nil

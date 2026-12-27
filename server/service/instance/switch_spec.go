@@ -230,15 +230,8 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 		if err != nil {
 			return out, err
 		}
-		for _, id := range ids {
-			switch owners[id].OwnerID {
-			case 0:
-				out.PublicGPUs++
-			case owner:
-			default:
-				out.BorrowedGPUs++
-			}
-		}
+		counts := countGPUs(owners, owner, ids)
+		out.PublicGPUs, out.BorrowedGPUs = counts.PublicGPUs, counts.BorrowedGPUs
 		if !preview && out.BorrowedGPUs > h.BorrowedGPUs {
 			return out, errSwitchChanged
 		}
