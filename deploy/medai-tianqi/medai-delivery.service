@@ -1,0 +1,16 @@
+[Unit]
+Description=Check for a verified MedAI compute release
+Wants=network-online.target
+After=network-online.target medai-tianqi.service
+ConditionPathExists=!/etc/medai-tianqi/delivery/paused
+
+[Service]
+Type=oneshot
+UMask=0077
+StateDirectory=medai-delivery
+StateDirectoryMode=0700
+EnvironmentFile=/etc/medai-tianqi/delivery/site.env
+ExecStart=/usr/bin/python3 -I /etc/medai-tianqi/delivery/delivery.py pull
+TimeoutStartSec=20min
+PrivateTmp=yes
+ProtectHome=yes

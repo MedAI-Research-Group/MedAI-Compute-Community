@@ -110,6 +110,23 @@ sudo -u medai-tianqi cat /run/medai-gpu-metrics/gpus.csv
 
 ## 服务器部署
 
+### 主站自动发布
+
+主仓库推送到 `main` 后，GitHub 托管机器构建一次。等 `medai-tianqi` 工作流的四个验证作业通过，`publish` 再核对分支最新提交，取出同一次运行的发布包并校验。分支推送、PR 和手动触发的验证不会发布。GitHub Pages 仅分发经过 Fernet 认证加密的清单和包。工作流成功表示分发完成，线上版本以服务器的 `REVISION` 和健康检查为准。
+
+服务器每分钟检查一次，网络错误自动重试。安装会重启管理服务，断开平台 SSH 和网页终端连接，容器继续运行。失败回退后同一次发布不会反复重启。修复后可在 Actions 重新运行最新主分支推送的所有作业。要暂停自动安装，创建 `/etc/medai-tianqi/delivery/paused`，恢复时移除。手工回退前先暂停并确认没有正在执行的安装。
+
+```bash
+systemctl status medai-delivery.timer
+sudo journalctl -u medai-delivery.service -n 40
+cat /data/medai-tianqi/REVISION
+curl -fsS http://127.0.0.1:18880/health
+```
+
+重建主站分发配置时，在仓库启用 Actions 模式的 Pages，将 `github-pages` 环境限定到 `main` 分支。用 `cryptography.fernet.Fernet.generate_key()` 新生成专用密钥，存入该环境的 `DELIVERY_KEY` 和服务器 `/etc/medai-tianqi/delivery/key`。密钥不得入库。服务器需安装 `python3-cryptography` 和 curl。在该 root 专属目录中放置 `scripts/delivery.py`、经审核的 `scripts/deploy-medai-tianqi.sh`（命名为 `deploy.sh`）及设置下述数据集环境变量的 `site.env`。这些文件仅由管理员更新。将 `deploy/medai-tianqi/medai-delivery.{service,timer}` 安装到 `/etc/systemd/system/` 后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now medai-delivery.timer`。保留 `/var/lib/medai-delivery/attempted` 中的工作流运行序号和重试序号，以拒绝旧包。
+
+### 手动安装与回退
+
 首次部署或升级前，请对每个计算节点运行 `bash scripts/deploy-medai-tianqi.sh --check-docker`。使用下载的发布包时，在解压目录运行 `bash deploy-medai-tianqi.sh --check-docker`。检查使用当前 Docker 上下文，专用引擎需指定对应的 DOCKER_HOST。部署命令本身不会自动检查或升级引擎。详见[引擎补丁要求](SECURITY.md#docker-engine)。
 
 参考部署使用 `medai-tianqi` systemd 服务和 Nginx。`deploy/medai-tianqi/` 提供服务、反向代理、应用配置和 SSO 环境文件的示例。已有部署继续读取 `/data/medai-tianqi/data/config.yaml` 和 `/etc/medai-tianqi/sso.env`。在私有应用配置中设置 JWT 签名密钥，在 `0600` 环境文件中设置免登共享密钥。配置项见 [MedAI-Pulse 部署文档](docs/standalone.md)。
