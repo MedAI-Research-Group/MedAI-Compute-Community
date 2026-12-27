@@ -327,10 +327,11 @@ func TestMedAIPulseSSO(t *testing.T) {
 		}
 	})
 	assertRestricted(member.Token)
-	t.Run("Remote-SSH only returns fallback information for an unstarted owned instance", func(t *testing.T) {
+	checkRemoteSSH := func(t *testing.T, token string, ownerID, instanceID, foreignID uint) {
+		t.Helper()
 		const path = "/instance/remoteSSH?ID=%d"
-		assertDenied("another member's project", call("GET", fmt.Sprintf(path, other.ID), "", member.Token, ""))
-		w := call("GET", fmt.Sprintf(path, own.ID), "", member.Token, "")
+		assertDenied("another owner's project", call("GET", fmt.Sprintf(path, foreignID), "", token, ""))
+		w := call("GET", fmt.Sprintf(path, instanceID), "", token, "")
 		var result struct {
 			Code int
 			Data struct {
@@ -340,10 +341,16 @@ func TestMedAIPulseSSO(t *testing.T) {
 			}
 		}
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Code != 0 ||
-			result.Data.OwnerID != member.User.ID || result.Data.InstanceID != own.ID || result.Data.Ready ||
+			result.Data.OwnerID != ownerID || result.Data.InstanceID != instanceID || result.Data.Ready ||
 			result.Data.Username != "" || result.Data.Reason == "" || w.Header().Get("Cache-Control") != "no-store" {
-			t.Fatal("expected non-cacheable Remote-SSH recovery instructions without a launch target")
+			t.Fatalf("expected non-cacheable Remote-SSH recovery instructions for owner, got code %d", result.Code)
 		}
+	}
+	t.Run("Remote-SSH member", func(t *testing.T) {
+		checkRemoteSSH(t, member.Token, member.User.ID, own.ID, other.ID)
+	})
+	t.Run("Remote-SSH local admin", func(t *testing.T) {
+		checkRemoteSSH(t, localToken, local.ID, other.ID, own.ID)
 	})
 	checkLinkedResetDenied(t, call, localToken, member.User.ID)
 	t.Run("personal SSH keys", func(t *testing.T) {
@@ -526,6 +533,9 @@ func TestMedAIPulseSSO(t *testing.T) {
 		len(admin.User.Authorities) != 1 || admin.User.Authorities[0].AuthorityId != 888 {
 		t.Fatalf("SSO did not update the bound account: %+v", admin.User)
 	}
+	t.Run("Remote-SSH linked admin", func(t *testing.T) {
+		checkRemoteSSH(t, admin.Token, admin.User.ID, own.ID, other.ID)
+	})
 	t.Run("instance SSH credentials", func(t *testing.T) {
 		assertDenied("admin cross-owner reset", reset(admin.Token, other.ID))
 		assertDenied("admin cross-owner reveal", reveal(admin.Token, other.ID))

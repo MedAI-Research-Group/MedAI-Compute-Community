@@ -166,6 +166,7 @@ func authorizedInstance(ctx context.Context, p *ssh.Permissions) (instance.Insta
 		return inst, ssh.ErrNoAuth
 	}
 	query := db.Where("user_id = ?", id)
+	var grant string
 	switch mode {
 	case instance.SSHAuthPassword:
 		var account system.SysUser
@@ -179,11 +180,10 @@ func authorizedInstance(ctx context.Context, p *ssh.Permissions) (instance.Insta
 			(account.AuthorityId != system.MedAIMemberAuthority || account.ComputeRole != "member" || account.SessionVersion == 0)) {
 			return inst, ssh.ErrNoAuth
 		}
-		grant := fmt.Sprintf("%s/%d", account.UUID, account.SessionVersion)
+		grant = fmt.Sprintf("%s/%d", account.UUID, account.SessionVersion)
 		if p.Extensions["binding"] == "" {
 			p.Extensions["authorityId"] = fmt.Sprint(account.AuthorityId)
-			p.Extensions["grant"] = grant
-		} else if grant != p.Extensions["grant"] || account.AuthorityId != authority {
+		} else if account.AuthorityId != authority {
 			return inst, ssh.ErrNoAuth
 		}
 	case instance.SSHAuthBoth, instance.SSHAuthKey:
@@ -196,7 +196,7 @@ func authorizedInstance(ctx context.Context, p *ssh.Permissions) (instance.Insta
 		claims := request.CustomClaims{BaseClaims: request.BaseClaims{
 			ID: id, UUID: key.AccountUUID, AuthorityId: authority, ComputeRole: key.ComputeRole, SessionVersion: key.SessionVersion,
 		}}
-		if authority != system.MedAIAdminAuthority && !claims.IsSelfServiceMember() {
+		if !claims.CanManageSSH() {
 			return inst, ssh.ErrNoAuth
 		}
 		// Only explicitly granted keys can follow a linked account across session
@@ -210,20 +210,24 @@ func authorizedInstance(ctx context.Context, p *ssh.Permissions) (instance.Insta
 				(account.ExternalSub == nil && (account.UUID != key.AccountUUID || account.SessionVersion != key.SessionVersion)) {
 				return inst, ssh.ErrNoAuth
 			}
-			grant := fmt.Sprintf("%s/%d", account.UUID, account.SessionVersion)
-			if p.Extensions["binding"] == "" {
-				p.Extensions["grant"] = grant
-			} else if p.Extensions["grant"] != grant {
+			grant = fmt.Sprintf("%s/%d", account.UUID, account.SessionVersion)
+		} else {
+			// A local administrator's key is valid only for its exact session.
+			if utils.ValidateComputeSession(ctx, &claims) != nil {
 				return inst, ssh.ErrNoAuth
 			}
-		} else if utils.ValidateComputeSession(ctx, &claims) != nil {
-			return inst, ssh.ErrNoAuth
+			grant = fmt.Sprintf("%s/%d", key.AccountUUID, key.SessionVersion)
 		}
 		// The status round trip can overlap a revocation and restoration. Verify
 		// the signed registration still exists after reconciling the account.
 		registered := db.Model(&instance.SSHKey{}).Select("1").Where("id = ? AND owner_id = ? AND fingerprint = ?", keyID, id, key.Fingerprint)
 		query = query.Where("EXISTS (?)", registered)
 	default:
+		return inst, ssh.ErrNoAuth
+	}
+	if p.Extensions["binding"] == "" {
+		p.Extensions["grant"] = grant
+	} else if p.Extensions["grant"] != grant {
 		return inst, ssh.ErrNoAuth
 	}
 	if query.First(&inst, target).Error != nil || instance.EffectiveSSHAuthMode(inst.SshAuthMode) != mode ||
@@ -264,12 +268,9 @@ func runningClient(ctx context.Context, inst instance.Instance, p *ssh.Permissio
 	if err != nil {
 		return nil, err
 	}
-	if project := p.Extensions["project"]; project != "" {
-		if number(p, "authorityId") != system.MedAIMemberAuthority ||
-			project != projectUsername(ctx, inst, info, p.Extensions["grant"]) {
-			cli.Close()
-			return nil, ssh.ErrNoAuth
-		}
+	if project := p.Extensions["project"]; project != "" && project != projectUsername(ctx, inst, info, p.Extensions["grant"]) {
+		cli.Close()
+		return nil, ssh.ErrNoAuth
 	}
 	// A stop/start between two checks keeps the same Docker ID. Bind the
 	// connection to one run, writing permissions only during authentication.
@@ -331,8 +332,14 @@ func recordSSHTarget(p *ssh.Permissions, action, result, reason, target string) 
 	}
 }
 
-// AuthorizeExecution gates shell and remote commands. Caller closes the Docker client.
+// AuthorizeExecution gates interactive shells and file transfers.
 func AuthorizeExecution(ctx context.Context, p *ssh.Permissions) (*engine.Client, instance.Instance, string, error) {
+	return authorizeExecution(ctx, p, false)
+}
+
+// Remote-SSH bootstrap and forwarding always require a verified personal
+// identity, including when the client uses the ordinary inst-N username.
+func authorizeExecution(ctx context.Context, p *ssh.Permissions, remote bool) (*engine.Client, instance.Instance, string, error) {
 	if p == nil || p.Extensions["binding"] == "" {
 		return nil, instance.Instance{}, "", ssh.ErrNoAuth
 	}
@@ -344,12 +351,12 @@ func AuthorizeExecution(ctx context.Context, p *ssh.Permissions) (*engine.Client
 	if err != nil {
 		return nil, instance.Instance{}, "", err
 	}
-	member := number(p, "authorityId") == system.MedAIMemberAuthority
-	if err = instances.RequireSystemDiskWrite(ctx, inst); err == nil && (member || instances.NetworkIsolationEnabled()) {
+	personal := remote || p.Extensions["project"] != "" || number(p, "authorityId") == system.MedAIMemberAuthority
+	if err = instances.RequireSystemDiskWrite(ctx, inst); err == nil && (personal || instances.NetworkIsolationEnabled()) {
 		_, err = instances.CheckNetworkIsolation(ctx, cli, *inst.ContainerId)
 	}
 	var user string
-	if err == nil && member {
+	if err == nil && personal {
 		details, inspectErr := cli.Inspect(ctx, *inst.ContainerId)
 		if inspectErr != nil || details.ID == "" || details.State == nil ||
 			details.ID != *inst.ContainerId || details.State.StartedAt != p.Extensions["startedAt"] || !details.State.Running {

@@ -17,6 +17,26 @@ async function enter(page, info = target, instance = row) {
 }
 
 test.use({ role: 'member' })
+test.describe('administrator', () => {
+  test.use({ role: 'admin' })
+  test('opens VS Code from the SSH dialog for an owned instance', async ({ page }) => {
+    await enter(page, { ...target, sshAuthMode: 'password' }, { ...row, sshAuthMode: 'password' })
+    await page.getByRole('row', { name: /liver-seg/ }).getByRole('button', { name: 'SSH连接' }).click()
+    await page.getByRole('dialog', { name: 'SSH连接' }).getByRole('button', { name: 'VS Code' }).click()
+    const dialog = page.getByRole('dialog', { name: 'VS Code Remote-SSH' })
+    await expect(dialog.getByLabel('SSH 配置')).toHaveValue(/PreferredAuthentications password/)
+    await expect(dialog.getByRole('link', { name: '打开 VS Code' })).toHaveAttribute('href',
+      `vscode://vscode-remote/ssh-remote+medai-${target.username}/data`)
+  })
+
+  test('cannot request SSH settings for another owner', async ({ page }) => {
+    await enter(page, target, { ...row, userId: 2 })
+    const other = page.getByRole('row', { name: /liver-seg/ })
+    await expect(other).toBeVisible()
+    await expect(other.getByRole('button', { name: /SSH连接|VS Code/ })).toHaveCount(0)
+  })
+})
+
 test('configure Remote-SSH and open only the authorized workspace', async ({ page }) => {
   const open = await enter(page)
   await open.click()

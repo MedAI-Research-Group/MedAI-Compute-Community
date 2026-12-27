@@ -22,7 +22,7 @@ func runBootstrap(ctx context.Context, ch ssh.Channel, p *ssh.Permissions, shell
 	}()
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cli, inst, user, err := AuthorizeExecution(check, p)
+	cli, inst, user, err := authorizeExecution(check, p, true)
 	if err != nil || user == "" {
 		if cli != nil {
 			cli.Close()

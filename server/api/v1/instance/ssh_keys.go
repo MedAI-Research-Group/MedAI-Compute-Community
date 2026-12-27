@@ -18,7 +18,7 @@ import (
 
 func (InstanceApi) SSHKeys(c *gin.Context) {
 	claims := utils.GetUserInfo(c)
-	if !canManageSSH(c) {
+	if !claims.CanManageSSH() {
 		response.NoPermission(c)
 		return
 	}

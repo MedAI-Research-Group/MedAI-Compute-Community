@@ -41,13 +41,13 @@ func projectUsername(ctx context.Context, inst instance.Instance, info container
 	return fmt.Sprintf("inst-%d-%x", inst.ID, sum[:16])
 }
 
-// RemoteSSHProject uses only the authenticated member and the fixed /data mount.
+// RemoteSSHProject uses only the authenticated owner and the fixed /data mount.
 // The browser cannot select a gateway, OS user, working path or container.
 func RemoteSSHProject(ctx context.Context, claims *request.CustomClaims, id uint) (RemoteSSHConfig, error) {
 	var out RemoteSSHConfig
 	var inst instance.Instance
 	db := global.GVA_DB.WithContext(ctx)
-	if !claims.IsSelfServiceMember() || claims.BaseClaims.ID == 0 || id == 0 ||
+	if !claims.CanManageSSH() || id == 0 ||
 		db.Where("user_id = ?", claims.BaseClaims.ID).First(&inst, id).Error != nil {
 		return out, ssh.ErrNoAuth
 	}

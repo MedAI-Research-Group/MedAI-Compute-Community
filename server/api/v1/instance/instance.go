@@ -205,14 +205,9 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 	}{instanceSSHCredentials(c, inst.ID, inst.SshAuthMode, password), inst.Name, inst.ContainerName}, "创建成功", c)
 }
 
-func canManageSSH(c *gin.Context) bool {
-	claims := utils.GetUserInfo(c)
-	return claims != nil && (claims.AuthorityId == system.MedAIAdminAuthority || claims.IsSelfServiceMember())
-}
-
 func (instanceApi *InstanceApi) RevealPassword(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if !canManageSSH(c) || utils.GetUserID(c) == 0 {
+	if !utils.GetUserInfo(c).CanManageSSH() {
 		response.NoPermission(c)
 		return
 	}
@@ -238,7 +233,7 @@ func (instanceApi *InstanceApi) RevealPassword(c *gin.Context) {
 
 func (instanceApi *InstanceApi) ResetPassword(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if !canManageSSH(c) || utils.GetUserID(c) == 0 {
+	if !utils.GetUserInfo(c).CanManageSSH() {
 		response.NoPermission(c)
 		return
 	}

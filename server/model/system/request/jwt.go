@@ -19,6 +19,12 @@ func (c *CustomClaims) IsSelfServiceMember() bool {
 	return c != nil && c.AuthorityId == system.MedAIMemberAuthority && c.ComputeRole == "member" && c.SessionVersion > 0
 }
 
+// CanManageSSH grants access to personal SSH credentials and connection
+// settings. Every instance lookup must still be scoped to the caller.
+func (c *CustomClaims) CanManageSSH() bool {
+	return c != nil && c.BaseClaims.ID != 0 && (c.AuthorityId == system.MedAIAdminAuthority || c.IsSelfServiceMember())
+}
+
 type BaseClaims struct {
 	ComputeRole    string
 	SessionVersion uint64

@@ -310,6 +310,9 @@ func TestInstanceSSHLogin(t *testing.T) {
 		}
 		deny(sshUser(row), password, key)
 	})
+	t.Run("administrator Remote-SSH", func(t *testing.T) {
+		testAdminRemoteSSH(t, user, newInstance(user.ID, "project", true), ownerKey, password, dial)
+	})
 	t.Run("OpenSSHTransfers", func(t *testing.T) {
 		testOpenSSHTransfers(t, listener.Addr().(*net.TCPAddr), signer.PublicKey(), user, running, password)
 	})
