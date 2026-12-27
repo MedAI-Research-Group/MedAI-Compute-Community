@@ -250,7 +250,11 @@ func (f fileFixture) testDatasetTree(t *testing.T) {
 		for _, menu := range menus.Menus {
 			names = append(names, menu.Name)
 		}
-		if !slices.Equal(names, []string{"dashboard", "instance", "workDirectories", "datasets"}) {
+		expected := []string{"dashboard", "instance", "workDirectories", "datasets"}
+		if role == system.MedAIMemberAuthority {
+			expected = append(expected, "models", "transfers")
+		}
+		if !slices.Equal(names, expected) {
 			t.Fatalf("role %d received unexpected menus: %v", role, names)
 		}
 	}

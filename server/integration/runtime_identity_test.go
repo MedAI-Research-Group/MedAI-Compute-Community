@@ -73,7 +73,14 @@ func (f fileFixture) checkPersonalFiles(t *testing.T, id uint, name, identity, o
 	if err := form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	expectFileResponse(t, f.call("POST", f.query("upload", "web"), f.admin, form.FormDataContentType(), &body, nil), 0, nil)
+	// Even an administrator needs approval. The project-quota fixture covers
+	// approved uploads. Here the editor creates the file for the ownership check.
+	upload := f.call("POST", f.query("upload", "web"), f.admin, form.FormDataContentType(), &body, nil)
+	if msg := expectFileResponse(t, upload, 7, nil); !strings.Contains(msg, "传输中心") {
+		t.Fatalf("expected upload approval guidance, got %q", msg)
+	}
+	expectFileResponse(t, f.change("POST", "create", map[string]string{"path": "web/input.txt"}), 0, nil)
+	expectFileResponse(t, f.change("PUT", "content", map[string]string{"path": "web/input.txt", "content": "input"}), 0, nil)
 	expectFileResponse(t, f.call("GET", f.query("content", "web/input.txt"), other, "", nil, nil), 7, nil)
 	dockerOutput(t, "exec", name, "sh", "-ec", `cd /data; echo result > web/result
 for file in . web web/code.py web/input.txt web/result; do test "$(stat -c %u:%g "$file")" = "$1"; done
