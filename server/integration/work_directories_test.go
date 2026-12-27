@@ -216,6 +216,40 @@ func (f fileFixture) testManagedWorkDirectories(t *testing.T) {
 		if row.MeasuredAt == nil || (row.ID == first.ID) != (row.DiskBytes != nil) {
 			t.Fatalf("invalid measured or failed state: %+v", row)
 		}
+		if row.ID != first.ID && (row.MeasurementError != "目录或文件不存在" || row.LastSuccessAt != nil) {
+			t.Fatal("missing directory must report a safe reason without a previous success")
+		}
+	}
+
+	// A later failure must not erase a previously measured value or count it as zero.
+	rescanFirst := func() instanceModel.WorkDirectory {
+		t.Helper()
+		if err := f.db.Model(&first).UpdateColumn("measured_at", time.Now().Add(-time.Hour)).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := instanceService.ScanWorkDirectoryUsage(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return f.workDirectoryRecord(t, first.Name)
+	}
+	if err := os.Rename(firstPath, firstPath+".backup"); err != nil {
+		t.Fatal(err)
+	}
+	stale := rescanFirst()
+	if err := os.Rename(firstPath+".backup", firstPath); err != nil {
+		t.Fatal(err)
+	}
+	if stale.DiskBytes == nil || *stale.DiskBytes != usage.DiskBytes || stale.MeasurementError != "目录或文件不存在" ||
+		stale.LastSuccessAt == nil || !stale.MeasuredAt.After(*stale.LastSuccessAt) {
+		t.Fatal("failed scan erased the last successful disk measurement")
+	}
+	if summary := f.workDirectories(t, member); summary.Unmeasured != 1 || summary.DiskBytes != usage.DiskBytes {
+		t.Fatal("summary dropped the cached disk measurement")
+	}
+	recovered := rescanFirst()
+	if recovered.DiskBytes == nil || *recovered.DiskBytes != usage.DiskBytes || recovered.MeasurementError != "" ||
+		recovered.LastSuccessAt == nil || !recovered.MeasuredAt.Equal(*recovered.LastSuccessAt) {
+		t.Fatal("restored directory did not recover")
 	}
 
 	for _, route := range []string{"/instance/deleteInstance", "/instance/deleteInstanceByIds"} {

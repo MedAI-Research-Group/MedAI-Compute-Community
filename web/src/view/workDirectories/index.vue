@@ -19,6 +19,7 @@
         <span>已测磁盘占用</span>
         <strong>{{ displayBytes(overview.diskBytes) }}</strong>
         <small v-if="overview.unmeasured">{{ overview.unmeasured }} 个目录尚无可用的测量结果</small>
+        <small v-if="staleCount">其中 {{ staleCount }} 个目录使用上次成功的结果</small>
       </article>
     </div>
 
@@ -63,16 +64,22 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column label="磁盘占用" min-width="100">
+        <el-table-column label="磁盘占用" min-width="132">
           <template #default="{ row }">
             <span :class="{ 'measurement-error': row.diskBytes == null && row.measuredAt }">{{ usageLabel(row) }}</span>
+            <div v-if="row.measurementError && row.diskBytes != null" class="measurement-warning">
+              {{ row.measurementError }}，沿用上次结果
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="闲置时长" min-width="100">
           <template #default="{ row }">{{ idleLabel(row) }}</template>
         </el-table-column>
         <el-table-column label="最近测量" min-width="155">
-          <template #default="{ row }">{{ localDateTime(row.measuredAt) }}</template>
+          <template #default="{ row }">
+            {{ localDateTime(row.measuredAt) }}
+            <div v-if="row.measurementError && row.lastSuccessAt" class="linked-instance">上次成功 {{ localDateTime(row.lastSuccessAt) }}</div>
+          </template>
         </el-table-column>
         <el-table-column v-if="user.isAdmin" label="操作" min-width="203">
           <template #default="{ row }">
@@ -149,6 +156,7 @@ import { displayBytes, localDateTime } from '@/utils/hostFormat'
 
 const user = useUserStore()
 const overview = shallowRef()
+const staleCount = computed(() => overview.value?.directories.filter(row => row.measurementError && row.diskBytes != null).length ?? 0)
 const copies = shallowRef([])
 const loading = ref(false)
 const loadError = ref('')
@@ -229,6 +237,7 @@ function idleLabel(row) {
 
 function usageLabel(row) {
   if (row.diskBytes != null) return displayBytes(row.diskBytes)
+  if (row.measurementError) return row.measurementError
   return row.measuredAt ? '测量失败' : '未测量'
 }
 
@@ -363,6 +372,7 @@ h1 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; }
 .directory-name { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .linked-instance, .history-message { margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
 .measurement-error { color: var(--el-color-danger); }
+.measurement-warning { margin-top: 4px; font-size: 12px; color: var(--el-color-warning-dark-2); }
 .disabled-action { margin-left: 12px; }
 .editor-directory { margin: 0 0 12px; font-weight: 600; overflow-wrap: anywhere; }
 .full-width { width: 100%; }

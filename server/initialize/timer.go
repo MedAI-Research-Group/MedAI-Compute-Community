@@ -108,11 +108,11 @@ func reconcileContainers(ctx context.Context) {
 
 func maintainWorkDirectories(ctx context.Context) {
 	instance.ProcessWorkDirectoryCopies()
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	if err := instance.RegisterWorkDirectories(ctx); err != nil {
+	registerCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	if err := instance.RegisterWorkDirectories(registerCtx); err != nil {
 		global.GVA_LOG.Warn("登记已有工作目录失败", zap.Error(err))
 	}
+	cancel()
 	if err := instance.ScanWorkDirectoryUsage(ctx); err != nil {
 		global.GVA_LOG.Warn("更新工作目录用量失败", zap.Error(err))
 	}

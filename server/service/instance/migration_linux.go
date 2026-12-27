@@ -183,7 +183,9 @@ func switchWorkspace(ctx context.Context, root *os.File, req MigrationRequest, c
 		if apply {
 			runtimeID = &r.Target
 		}
-		change := tx.Model(&dir).Where("owner_id=? AND path=?", r.Owner, r.Path).Updates(map[string]any{"runtime_id": runtimeID, "measured_at": nil, "disk_bytes": nil})
+		change := tx.Model(&dir).Where("owner_id=? AND path=?", r.Owner, r.Path).Updates(map[string]any{
+			"runtime_id": runtimeID, "measured_at": nil, "disk_bytes": nil, "last_success_at": nil, "measurement_error": "",
+		})
 		if change.Error != nil || change.RowsAffected != 1 {
 			return errors.New("directory_changed")
 		}
