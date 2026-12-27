@@ -15,35 +15,55 @@ import (
 var imageID = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 func verification(address *string) imageregistry.Verification {
+	v, _ := readVerification(address)
+	return v
+}
+
+// The second result distinguishes an absent per-image report from a broken
+// report directory, an invalid report or an explicit verification failure.
+func readVerification(address *string) (imageregistry.Verification, bool) {
 	if address == nil || !imageID.MatchString(*address) {
-		return imageregistry.Verification{Status: "legacy", Reason: "基础镜像，未验证训练环境"}
+		return imageregistry.Verification{Status: "legacy", Reason: "基础镜像，未验证训练环境"}, false
 	}
 	unknown := imageregistry.Verification{Digest: *address, Status: "unverified", Reason: "缺少独立引擎验证报告"}
 	dir := os.Getenv("MEDAI_IMAGE_REPORT_DIR")
 	if !filepath.IsAbs(dir) {
-		return unknown
+		return unknown, false
 	}
 	reports, err := os.OpenRoot(dir)
 	if err != nil {
-		return unknown
+		return unknown, false
 	}
 	defer reports.Close()
 	data, err := reports.ReadFile((*address)[7:] + ".json")
 	if errors.Is(err, os.ErrNotExist) {
-		return unknown
+		return unknown, true
 	}
 	var v imageregistry.Verification
 	unknown.Reason = "验证报告不可读、不完整或摘要不匹配"
 	if err != nil || json.Unmarshal(data, &v) != nil || v.Digest != *address || v.CheckedAt == nil || v.CheckedAt.IsZero() {
-		return unknown
+		return unknown, false
 	}
 	if v.Status == "failed" && v.Reason != "" {
-		return v
+		return v, false
 	}
 	if v.Status != "passed" || v.NodeID == 0 || v.Python == "" || v.CUDA == "" || v.PyTorch == "" || v.MONAI == "" {
-		return unknown
+		return unknown, false
 	}
-	return v
+	return v, false
+}
+
+// CheckExistingImage allows an existing private environment to keep its
+// immutable image when switching devices. It does not certify it for training.
+func CheckExistingImage(image string, nodeID uint) error {
+	v, missing := readVerification(&image)
+	if missing {
+		return nil
+	}
+	if v.Status == "legacy" {
+		return errors.New(v.Reason)
+	}
+	return checkReport(v, nodeID)
 }
 
 func validatePublication(row imageregistry.ImageRegistry) error {

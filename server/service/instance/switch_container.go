@@ -25,6 +25,14 @@ import (
 var errSwitchHealth = errors.New("新环境未通过启动、设备或挂载检查")
 var errSwitchRecovery = errors.New("交接状态待核实，原环境已保留，请联系管理员，勿手动启动旧容器")
 
+func checkSwitchImage(ctx context.Context, image string, nodeID uint) error {
+	// Queue claims must recheck the training report even after admission.
+	if _, queued := ctx.Value(queueAdmissionKey{}).(queueAdmission); queued || trainingDispatchFrom(ctx) != nil {
+		return registry.CheckImage(imageregistry.ImageRegistry{Address: &image}, nodeID)
+	}
+	return registry.CheckExistingImage(image, nodeID)
+}
+
 // Called under provisionMu with verified bind paths pinned. Create a stopped
 // candidate first, so an incompatible image or invalid limits cannot stop work.
 func replaceContainer(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, spec instanceSpec, ids []string, run string, expires time.Time) (err error) {
@@ -46,7 +54,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 		return errSwitchChanged
 	}
 	if spec.GpuCount > 0 {
-		if err := registry.CheckImage(imageregistry.ImageRegistry{Address: &old.Image}, node.ID); err != nil {
+		if err := checkSwitchImage(ctx, old.Image, node.ID); err != nil {
 			return fmt.Errorf("训练镜像验证失败：%w", err)
 		}
 	}
