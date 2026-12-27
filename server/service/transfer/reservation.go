@@ -140,7 +140,7 @@ func (r *Record) approve(ctx context.Context, actor uint) error {
 	if err := j.plan(ctx); err != nil {
 		return err
 	}
-	if j.Source != "local" {
+	if !j.clientUpload() {
 		if err := CheckSource(ctx, j); err != nil {
 			return err
 		}
@@ -165,7 +165,9 @@ func (r *Record) approve(ctx context.Context, actor uint) error {
 	j.ApprovedBy = actor
 	deadline := time.Now().UTC().Add(retention)
 	j.ExpiresAt = &deadline
-	if j.Source == "local" {
+	if j.Source == "ssh" {
+		j.transition(actor, "waiting", "已批准，等待源服务器通过 SSH 上传")
+	} else if j.Source == "local" {
 		j.transition(actor, "waiting", "已批准，请在原设备确认并开始传输")
 	} else {
 		j.transition(actor, "running", "已批准，服务器将自动传输")

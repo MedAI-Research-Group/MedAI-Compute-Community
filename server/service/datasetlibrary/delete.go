@@ -34,7 +34,7 @@ type removal struct {
 
 func activeTransfers(db *gorm.DB, d model.Dataset) ([]transfer.Job, error) {
 	var rows []transfer.Record
-	q := db.Select("id", "job").Where("state IN ?", []string{"pending", "waiting", "running", "paused", "verifying", "failed"})
+	q := db.Select("id", "job").Where("state IN ?", []string{"preparing", "pending", "waiting", "running", "paused", "verifying", "failed"})
 	if d.Visibility == model.DatasetPrivate {
 		q = q.Where("owner_id = ?", d.OwnerID)
 	}

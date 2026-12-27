@@ -57,20 +57,22 @@ type Event struct {
 
 type Job struct {
 	Request
-	Training   *checkpoint.Index `json:"training,omitempty"`
-	OwnerID    uint              `json:"ownerId"`
-	Owner      string            `json:"owner"`
-	ApprovedBy uint              `json:"approvedBy,omitempty"`
-	State      string            `json:"state"`
-	Submitted  time.Time         `json:"submitted"`
-	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
-	Size       int64             `json:"size"`
-	Received   int64             `json:"received"`
-	Reserved   int64             `json:"reserved"`
-	Rejection  string            `json:"rejection,omitempty"`
-	Message    string            `json:"message"`
-	Result     string            `json:"result,omitempty"`
-	Events     []Event           `json:"events"`
+	Training         *checkpoint.Index `json:"training,omitempty"`
+	OwnerID          uint              `json:"ownerId"`
+	Owner            string            `json:"owner"`
+	ApprovedBy       uint              `json:"approvedBy,omitempty"`
+	State            string            `json:"state"`
+	Submitted        time.Time         `json:"submitted"`
+	ExpiresAt        *time.Time        `json:"expiresAt,omitempty"`
+	SSHCodeExpiresAt *time.Time        `json:"sshCodeExpiresAt,omitempty"`
+	SSHCode          string            `json:"-"` // Returned only once to the owner, never serialized into Job.
+	Size             int64             `json:"size"`
+	Received         int64             `json:"received"`
+	Reserved         int64             `json:"reserved"`
+	Rejection        string            `json:"rejection,omitempty"`
+	Message          string            `json:"message"`
+	Result           string            `json:"result,omitempty"`
+	Events           []Event           `json:"events"`
 }
 
 // Keep the secret staging key out of application JSON. The accounting columns
@@ -80,6 +82,8 @@ type Record struct {
 	OwnerID    uint   `gorm:"index;not null"`
 	State      string `gorm:"index;size:16"`
 	Key        string `gorm:"size:36;uniqueIndex"`
+	SSHBinding string `gorm:"size:64" json:"-"`
+	SSHGrant   string `gorm:"size:64" json:"-"`
 	Pool       string `gorm:"size:16"`
 	Device     string `gorm:"size:32"`
 	Remaining  int64
@@ -106,6 +110,11 @@ func (j *Job) transition(actor uint, state, text string) {
 }
 
 func (rec *Record) save(ctx context.Context) error {
+	// Verification can return to a resumable failure. Block login while it
+	// runs, but retain the binding until the result is final.
+	if rec.Job.Source == "ssh" && rec.Job.State != "verifying" && !rec.Job.canUseSSH() {
+		rec.SSHBinding, rec.SSHGrant, rec.Job.SSHCodeExpiresAt = "", "", nil
+	}
 	rec.State = rec.Job.State
 	rec.OwnerID = rec.Job.OwnerID
 	db := global.GVA_DB.WithContext(ctx)

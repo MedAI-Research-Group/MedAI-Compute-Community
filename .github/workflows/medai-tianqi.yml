@@ -122,14 +122,14 @@ jobs:
           # only a loopback interface and report test names, never file contents.
           sudo unshare --net -- bash -ec '
             ip link set lo up
-            "$1" -test.v -test.timeout=120s -test.run "^Test(DeliveryResumeAndRecover|DeliveryOver100MiB|DeliveryServerCopy|RemoteDeliveryResume|DeliveryIncompleteModel)$"
+            "$1" -test.v -test.timeout=120s -test.run "^Test(DeliveryResumeAndRecover|DeliveryOver100MiB|DeliveryServerCopy|RemoteDeliveryResume|DeliveryIncompleteModel|SSHDatasetDelivery)$"
             "$2" -test.v -test.timeout=60s -test.run "^TestTransferLibrary$"
           ' _ "$RUNNER_TEMP/transfer.test" "$RUNNER_TEMP/filemanager.test" 2>&1 |
             awk '
               /^--- PASS: Test/ { print $2, $3; count++ }
               /--- (FAIL|SKIP): Test/ { print; bad=1 }
               match($0, /[[:alnum:]_]+_test\.go:[0-9]+:/) { print "fixture", substr($0, RSTART, RLENGTH) }
-              END { if (bad || count != 6) exit 1 }
+              END { if (bad || count != 7) exit 1 }
             '
 
   development-tools:
@@ -248,6 +248,7 @@ jobs:
           /usr/bin/python3 scripts/test_delivery.py
           /usr/bin/python3 scripts/test_relay_download.py
           /usr/bin/python3 scripts/test_reuse_web.py
+          /usr/bin/python3 scripts/test_ssh_upload.py
           bash scripts/test-build-reuse-web.sh
           bash -n scripts/build-medai-tianqi.sh
           bash -n scripts/deploy-medai-tianqi.sh

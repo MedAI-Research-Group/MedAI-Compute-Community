@@ -35,7 +35,7 @@ func Run(ctx context.Context) {
 
 func recoverJobs(ctx context.Context) {
 	var ids []uint
-	if global.GVA_DB.WithContext(ctx).Model(&Record{}).Where("cleanup = ? OR state IN ?", true, []string{"running", "waiting", "paused", "failed", "verifying"}).Order("id").Pluck("id", &ids).Error != nil {
+	if global.GVA_DB.WithContext(ctx).Model(&Record{}).Where("cleanup = ? OR state IN ?", true, []string{"preparing", "running", "waiting", "paused", "failed", "verifying"}).Order("id").Pluck("id", &ids).Error != nil {
 		return
 	}
 	for _, id := range ids {
@@ -56,6 +56,9 @@ func runJob(ctx context.Context, id uint) {
 	}
 	j := &r.Job
 	switch {
+	case j.State == "preparing" && (j.SSHCodeExpiresAt == nil || !time.Now().Before(*j.SSHCodeExpiresAt)):
+		j.transition(0, "expired", "未收到文件清单，SSH 上传码已过期，请重新申请")
+		_ = r.save(ctx)
 	case r.Cleanup:
 		_ = r.cleanup(ctx)
 	case j.State == "verifying":
@@ -64,7 +67,7 @@ func runJob(ctx context.Context, id uint) {
 		_ = r.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 	case j.ExpiresAt != nil && j.revoked(ctx):
 		_ = r.end(ctx, 0, "failed", "来源授权已撤销，请重新申请")
-	case j.State == "running" && j.Source != "local":
+	case j.State == "running" && !j.clientUpload():
 		mu.Unlock()
 		err = copyFiles(ctx, j)
 		mu.Lock()

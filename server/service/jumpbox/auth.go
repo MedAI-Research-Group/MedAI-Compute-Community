@@ -43,8 +43,15 @@ func serverConfig(signer ssh.Signer) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		MaxAuthTries: 6, PublicKeyCallback: publicKeyAuth, VerifiedPublicKeyCallback: signedKeyAuth,
 		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if id := uploadID(meta.User()); id != 0 {
+				return loginUpload(meta, id, password)
+			}
+			id := targetID(meta.User())
+			if id == 0 {
+				return nil, ssh.ErrNoAuth
+			}
 			return finishLogin(meta, &ssh.Permissions{Extensions: map[string]string{
-				targetInstanceIDKey: fmt.Sprint(targetID(meta.User())), "mode": instance.SSHAuthPassword,
+				targetInstanceIDKey: fmt.Sprint(id), "mode": instance.SSHAuthPassword,
 			}}, password)
 		},
 	}
@@ -318,6 +325,9 @@ func recordSSHTarget(p *ssh.Permissions, action, result, reason, target string) 
 	}
 	event := system.ComputeEvent{RequestID: uuid.NewString(), ActorID: actor, ActorKind: kind, InstanceID: id,
 		Action: action, Result: result, Reason: reason, Target: target}
+	if number(p, uploadIDKey) != 0 {
+		event.OwnerID = actor
+	}
 	var inst instance.Instance
 	if id != 0 && global.GVA_DB.Select("user_id").First(&inst, id).Error == nil && inst.UserId != nil && *inst.UserId > 0 {
 		event.OwnerID = uint(*inst.UserId)

@@ -146,6 +146,7 @@ const hasInPlace = item => item?.versions?.some(version => version.inPlace)
 const reservedName = computed(() => hasInPlace(duplicate.value))
 const states = computed(() => [...new Set(tasks.value.map(task => task.status))].filter(state => state !== 'ready'))
 const labels = {
+  preparing: '等待 SSH 文件清单',
   pending: '待审批', approved: '已批准', rejected: '已驳回', queued: '排队中', transferring: '传输中',
   uploading: '上传中', paused: '已暂停', verifying: '校验中', failed: '失败', cancelled: '已取消',
   withdrawn: '已撤回', waiting: '等待传输', running: '传输中', done: '已完成', expired: '已过期'

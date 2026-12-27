@@ -128,10 +128,11 @@ func (s *JumpboxService) handleConnection(conn net.Conn) {
 	// An unsigned key offer cannot identify an actor. Record at most one
 	// anonymous denial per failed handshake, never the proposed username.
 	config := *s.config
-	var attempted uint
+	var attempted, attemptedUpload uint
 	var audited bool
 	config.AuthLogCallback = func(meta ssh.ConnMetadata, method string, err error) {
 		attempted = targetID(meta.User())
+		attemptedUpload = uploadID(meta.User())
 		if method == "password" {
 			audited = true
 		}
@@ -139,6 +140,9 @@ func (s *JumpboxService) handleConnection(conn net.Conn) {
 	sshConn, chans, reqs, err := ssh.NewServerConn(conn, &config)
 	_ = conn.SetDeadline(time.Time{})
 	if err != nil {
+		if !audited && attemptedUpload != 0 {
+			recordUpload(uploadPermissions(attemptedUpload), "login", "denied", "invalid_credentials_or_access")
+		}
 		if !audited && attempted != 0 {
 			recordSSH(&ssh.Permissions{Extensions: map[string]string{targetInstanceIDKey: fmt.Sprint(attempted)}}, "ssh.login", "denied", "invalid_credentials_or_access")
 		}
@@ -146,10 +150,16 @@ func (s *JumpboxService) handleConnection(conn net.Conn) {
 		return
 	}
 	defer sshConn.Close()
-	instances.MarkSSHLogin(number(sshConn.Permissions, targetInstanceIDKey))
-	recordSSH(sshConn.Permissions, "ssh.login", "success", "")
 	s.active.Add(1)
 	defer s.active.Add(-1)
+	if id := uploadID(sshConn.User()); id != 0 {
+		if id == number(sshConn.Permissions, uploadIDKey) {
+			handleUpload(conn, sshConn.Permissions, chans, reqs)
+		}
+		return
+	}
+	instances.MarkSSHLogin(number(sshConn.Permissions, targetInstanceIDKey))
+	recordSSH(sshConn.Permissions, "ssh.login", "success", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	recheckDone := make(chan struct{})
 	defer func() { <-recheckDone }()

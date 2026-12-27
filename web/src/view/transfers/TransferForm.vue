@@ -8,10 +8,21 @@
         <h3>01&emsp;选择来源</h3>
         <label>传输来源
           <select v-model="draft.source" :disabled="!!draft.run" @change="changeSource">
-            <option v-for="(name, key) in sources" :key="key" :value="key">{{ name }}</option>
+            <option v-for="(name, key) in sources" :key="key" :value="key" :disabled="key === 'ssh' && fixedModel">{{ name }}</option>
           </select>
         </label>
-        <LocalFiles v-if="draft.source === 'local'" @select="select" />
+        <p v-if="!fixedModel && !draft.run && ['local', 'remote'].includes(draft.source)" class="hint">
+          数据在另一台 Linux 服务器上？
+          <button type="button" @click="draft.source = 'ssh'; changeSource()">使用 SSH 直传</button>
+          无需创建实例或配置远程来源。
+        </p>
+        <div v-if="ssh" class="picked">
+          <b>从另一台 Linux 服务器上传数据集</b>
+          <p>无需创建实例，也无需管理员配置远程服务器。创建任务后，将命令复制到源服务器运行，按提示选择文件或目录。</p>
+          <p>先提交清单，管理员批准后自动上传。保留原文件和目录结构，压缩包不解压。</p>
+          <p v-if="!overview.ssh?.running" role="alert">SSH 直传服务暂不可用，请稍后重试或联系管理员。</p>
+        </div>
+        <LocalFiles v-else-if="draft.source === 'local'" @select="select" />
         <template v-else>
           <template v-if="draft.run">
             <p>实验档案 · 最佳模型，提交时将重新核对训练索引。</p>
@@ -62,7 +73,7 @@
       <section>
         <h3>02&emsp;确认目标</h3>
         <label>目标类型
-          <select v-model="draft.kind" :disabled="!!draft.resourceId || !!draft.run">
+          <select v-model="draft.kind" :disabled="ssh || !!draft.resourceId || !!draft.run">
             <option v-for="(name, key) in kinds" :key="key" :value="key">{{ name }}</option>
           </select>
         </label>
@@ -85,7 +96,7 @@
           <label>简介<input v-model.trim="draft.description"></label>
           <p v-if="draft.visibility === 'private'" class="hint">仅本人可见。公开共享需在入库后另行申请。</p>
         </template>
-        <p class="estimate">预计峰值 <b>{{ displayBytes(peak) }}</b>&emsp;可用 <b>{{ space >= 0 ? displayBytes(space) : '未核实' }}</b></p>
+        <p class="estimate"><span v-if="ssh">提交清单后核算用量</span><span v-else>预计峰值 <b>{{ displayBytes(peak) }}</b></span>&emsp;可用 <b>{{ space >= 0 ? displayBytes(space) : '未核实' }}</b></p>
         <p v-if="space === -1 || space < peak" role="alert">{{ space === -1 ? '硬配额未生效，请联系管理员' : '空间不足，请减少文件或清理存储' }}</p>
       </section>
     </div>
@@ -94,8 +105,8 @@
     <label><input v-model="draft.confirmed" type="checkbox" required> 我已取得授权，并按要求完成脱敏</label>
     <p v-if="error" role="alert">{{ error }}</p>
     <footer class="row">
-      <span class="hint">审批前只登记清单，私有上传同样需要审批。</span>
-      <button class="primary" :disabled="!selection?.files.length || saving || loading || !draft.confirmed || !draft.reason || space < peak">提交申请</button>
+      <span class="hint">{{ ssh ? '创建后获取命令和临时上传码，提交清单后进入审批。' : '审批前只登记清单，私有上传同样需要审批。' }}</span>
+      <button class="primary" :disabled="!ready || saving || loading || !draft.confirmed || !draft.reason || space < peak">{{ ssh ? '创建 SSH 任务' : '提交申请' }}</button>
     </footer>
   </form>
 </template>
@@ -122,10 +133,13 @@ const draft = reactive({
   name: init.name || '', version: String(init.version || '1'), description: init.description || '',
   reason: init.reason || '', confirmed: false, extract: !!init.extract, expandedSize: Number(init.expandedSize) || 0
 })
+const fixedModel = !!draft.resourceId && draft.kind === 'model'
+const ssh = computed(() => draft.source === 'ssh')
 const workspace = computed(() => draft.kind === 'workspace')
 const roots = computed(() => draft.source === 'workspace' ? props.overview.directories || []
   : (props.overview.sources || []).filter(s => s.source === draft.source && s.ownerId === user.userInfo.ID))
 const selection = shallowRef()
+const ready = computed(() => ssh.value ? props.overview.ssh?.running : selection.value?.files.length)
 const pageSize = 50
 const offset = ref(0)
 const error = ref('')
@@ -147,6 +161,7 @@ function resetSource() {
   error.value = ''
 }
 function changeSource() {
+  if (ssh.value) draft.kind = 'dataset'
   draft.sourceId = ''
   resetSource()
 }
@@ -180,6 +195,8 @@ async function read(action, path) {
 }
 const browse = path => read('browse', path)
 const inspect = () => read('inspect', draft.sourcePath)
+if (ssh.value && (fixedModel || draft.run)) draft.source = draft.run ? 'workspace' : 'local'
+if (ssh.value) changeSource()
 if (draft.run) inspect()
 function choose(entry) {
   if (loading.value) return
@@ -188,15 +205,17 @@ function choose(entry) {
   selection.value = null
 }
 async function submit() {
-  if (saving.value || !selection.value) return
+  if (saving.value || !ready.value) return
   saving.value = true
   error.value = ''
   try {
-    const { files, folder } = selection.value
+    const selected = ssh.value ? { files: [], folder: false } : selection.value
+    const { files, folder } = selected
     const job = await request('submit', { ...draft, files, folder, sourceId: Number(draft.sourceId),
       directoryId: workspace.value ? Number(draft.directoryId) : 0, visibility: workspace.value ? 'private' : draft.visibility,
-      extract: archive.value && draft.extract, expandedSize: Number(draft.expandedSize) || 0 })
-    emit('submitted', job, selection.value)
+      destination: workspace.value ? draft.destination : '',
+      extract: archive.value && draft.extract, expandedSize: archive.value && draft.extract ? Number(draft.expandedSize) : 0 })
+    emit('submitted', job, selected)
   } catch (e) {
     error.value = e.message
   } finally {

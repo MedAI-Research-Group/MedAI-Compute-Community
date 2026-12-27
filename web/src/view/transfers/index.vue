@@ -18,8 +18,13 @@
         <button :disabled="uploading" @click="refresh">刷新</button>
         <button :disabled="uploading" @click="back">返回列表</button>
       </header>
-      <progress class="wide" :value="progressValue(job)" max="1" />
-      <p>{{ displayBytes(job.received || 0) }} / {{ displayBytes(job.size) }}　{{ job.message }}</p>
+      <template v-if="job.state !== 'preparing'">
+        <progress class="wide" :value="progressValue(job)" max="1" />
+        <p>{{ displayBytes(job.received || 0) }} / {{ displayBytes(job.size) }}　{{ job.message }}</p>
+      </template>
+      <SshUpload v-if="own(job) && job.source === 'ssh' && (resumable || ['preparing', 'pending'].includes(job.state))"
+        :key="job.id" :job="job" :ssh="overview.ssh" :initial-code="issued?.id === job.id ? issued.code : ''"
+        @consumed="issued = undefined" @reset="refresh" />
       <div class="facts">
         <div><small>申请人</small>{{ job.owner }} #{{ job.ownerId }}</div>
         <div><small>来源</small>{{ sources[job.source] }} {{ job.sourceId ? '#' + job.sourceId : '' }} {{ job.sourcePath }}</div>
@@ -69,7 +74,7 @@
           <p v-else>正在上传，请保持页面打开。</p>
         </template>
         <footer class="row">
-          <button v-if="job.state === 'pending'" :disabled="busy" @click="act('withdraw', job)">撤回</button>
+          <button v-if="['preparing', 'pending'].includes(job.state)" :disabled="busy" @click="act('withdraw', job)">撤回</button>
           <button v-if="job.state === 'rejected'" class="primary" @click="create({ ...job, priorId: job.id })">修改并重新申请</button>
           <button v-if="job.state === 'running'" :disabled="busy" @click="act('pause', job)">暂停</button>
           <button v-if="job.source !== 'local' && resumable && ['paused','failed'].includes(job.state)" :disabled="busy" @click="act('retry', job)">继续传输</button>
@@ -102,6 +107,7 @@ import TransferForm from './TransferForm.vue'
 import TaskList from './TaskList.vue'
 import SourceGrants from './SourceGrants.vue'
 import LocalFiles from './LocalFiles.vue'
+import SshUpload from './SshUpload.vue'
 import { request, sources, kinds, states, progressValue } from './transfer'
 import { match, upload } from './upload'
 
@@ -111,6 +117,7 @@ const own = item => item.ownerId === user.userInfo.ID
 const overview = shallowRef({})
 const jobs = computed(() => overview.value.jobs || [])
 const job = ref()
+const issued = shallowRef()
 const creating = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -167,6 +174,7 @@ function show(q) {
   grants.value = creating.value = false
   reason.value = error.value = ''
   selectedId = Number(q.id) || undefined
+  if (selectedId !== issued.value?.id) issued.value = undefined
   chosen.value = cache.get(selectedId)
   if (!selectedId && q.kind) create(q)
   refresh()
@@ -178,6 +186,10 @@ function select(selection) {
   else cache.delete(selectedId)
 }
 function submitted(item, selection) {
+  if (item.source === 'ssh') {
+    issued.value = { id: item.id, code: item.sshCode }
+    return detail(item.id)
+  }
   if (selection.local) cache.set(item.id, selection)
   back()
 }
@@ -223,7 +235,8 @@ async function start() {
 
 const timer = setInterval(() => {
   if (!creating.value && !uploading.value && !busy.value && !document.hidden &&
-    jobs.value.some(j => ['pending','running','verifying'].includes(j.state))) refresh()
+    jobs.value.some(j => ['preparing','pending','running','verifying'].includes(j.state) ||
+      (j.source === 'ssh' && j.state === 'waiting'))) refresh()
 }, 5000)
 onBeforeUnmount(() => {
   clearInterval(timer)
@@ -261,7 +274,7 @@ onBeforeUnmount(() => {
 .transfers .entries button { display: flex; justify-content: space-between; gap: 8px; text-align: left; }
 .transfers .picked, .transfers .estimate, .transfers .review { background: var(--el-color-primary-light-9); border-radius: 8px; padding: 12px; }
 .transfers .status { font-size: 13px; padding: 3px 10px; border-radius: 8px; background: var(--el-fill-color); }
-.transfers .pending, .transfers .waiting { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
+.transfers .preparing, .transfers .pending, .transfers .waiting { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
 .transfers .running, .transfers .verifying { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
 .transfers .done { color: var(--el-color-success-dark-2); background: var(--el-color-success-light-9); }
 .transfers .failed, .transfers .rejected { color: var(--el-color-danger); }

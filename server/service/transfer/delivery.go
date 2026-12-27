@@ -12,7 +12,7 @@ import (
 
 // AcceptsChunk is checked before reading the HTTP body and again under the job lock.
 func (j *Job) AcceptsChunk(local bool, index int, offset int64) bool {
-	return j.State == "running" && j.approved() && (j.Source == "local") == local &&
+	return j.State == "running" && j.approved() && j.Source != "ssh" && (j.Source == "local") == local &&
 		index >= 0 && index < len(j.Files) && offset >= 0 && offset <= j.Files[index].Received
 }
 
@@ -35,9 +35,7 @@ func writeChunk(ctx context.Context, owner, id uint, index int, offset int64, b 
 	if len(b) == 0 || len(b) > ChunkSize {
 		return 0, errInvalid
 	}
-	f := &j.Files[index]
-	n := int64(len(b))
-	if offset > f.Size-n {
+	if offset > j.Files[index].Size-int64(len(b)) {
 		return 0, errors.New("分片不连续或超出申请范围")
 	}
 	if j.registeredSource() {
@@ -47,29 +45,55 @@ func writeChunk(ctx context.Context, owner, id uint, index int, offset int64, b 
 			return 0, errSource
 		}
 	}
-	if err = r.checkCapacity(ctx); err != nil {
-		return 0, r.failure(ctx, err)
+	if err = r.stageBytes(ctx, index, offset, b); err != nil {
+		return 0, err
+	}
+	return j.Files[index].Received, nil
+}
+
+// The caller holds the job lock and has checked the transport and offsets.
+// An SSH block can span many small files. Persist the manifest once per block.
+func (r *Record) stageBytes(ctx context.Context, index int, offset int64, b []byte) error {
+	if err := r.checkCapacity(ctx); err != nil {
+		return r.failure(ctx, err)
 	}
 	s, err := r.open(ctx)
 	if err != nil {
-		return 0, r.failure(ctx, err)
+		return r.failure(ctx, err)
 	}
 	defer s.Close()
-	if err = s.WriteTransfer(ctx, specFor(&r), index, offset, b); err != nil {
-		if errors.Is(err, filemanager.ErrTransferContent) {
-			return 0, errors.New("分片与已确认的内容不一致")
+	j := &r.Job
+	before := j.Received
+	for len(b) > 0 {
+		if index >= len(j.Files) {
+			return errInvalid
 		}
-		return 0, r.failure(ctx, errors.New("暂存写入失败，请检查可用空间后重试"))
-	}
-	if end := offset + n; end > f.Received {
-		j.Received += end - f.Received
-		f.Received = end
-		r.Remaining = max(0, j.Reserved-j.Received)
-		if err = r.save(ctx); err != nil {
-			return 0, err
+		f := &j.Files[index]
+		n := min(int64(len(b)), f.Size-offset)
+		if n < 0 {
+			return errInvalid
 		}
+		if n > 0 {
+			if err = s.WriteTransfer(ctx, specFor(r), index, offset, b[:n]); err != nil {
+				if errors.Is(err, filemanager.ErrTransferContent) {
+					return errors.New("分片与已确认的内容不一致")
+				}
+				return r.failure(ctx, errors.New("暂存写入失败，请检查可用空间后重试"))
+			}
+			if end := offset + n; end > f.Received {
+				j.Received += end - f.Received
+				f.Received = end
+				r.Remaining = max(0, j.Reserved-j.Received)
+			}
+			b = b[n:]
+		}
+		index++
+		offset = 0
 	}
-	return f.Received, nil
+	if j.Received != before {
+		return r.save(ctx)
+	}
+	return nil
 }
 
 func (r *Record) failure(ctx context.Context, cause error) error {
@@ -219,7 +243,7 @@ func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec f
 			return cause
 		}
 	}
-	if r.Job.Source != "local" {
+	if !r.Job.clientUpload() {
 		if err := CheckSource(ctx, &r.Job); err != nil {
 			return r.failure(ctx, err)
 		}

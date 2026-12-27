@@ -19,16 +19,17 @@
       </div>
       <div class="progress">
         <progress :value="progressValue(item)" max="1" />
-        <small v-if="item.state === 'pending'">尚未传输</small>
+        <small v-if="item.state === 'preparing'">{{ item.ownerId === actor ? '打开详情，复制 SSH 命令' : '等待申请人提交清单' }}</small>
+        <small v-else-if="item.state === 'pending'">尚未传输</small>
         <small v-else>{{ displayBytes(item.received || 0) }} / {{ displayBytes(item.size) }}</small>
       </div>
       <span class="status" :class="item.state">{{ states[item.state] }}</span>
-      <button v-if="item.ownerId === actor && item.state === 'pending'" :disabled="busy" @click="$emit('withdraw', item)">撤回</button>
+      <button v-if="item.ownerId === actor && ['preparing', 'pending'].includes(item.state)" :disabled="busy" @click="$emit('withdraw', item)">撤回</button>
       <button @click="$emit('detail', item.id)">详情</button>
     </article>
     <div v-if="!filtered.length" class="empty">
       <h3>{{ jobs.length ? '没有符合条件的任务' : '暂无传输任务' }}</h3>
-      <p class="hint">{{ jobs.length ? '请检查名称和筛选条件' : '新建传输，选择本地文件、工作目录或已授权的服务器来源。' }}</p>
+      <p class="hint">{{ jobs.length ? '请检查名称和筛选条件' : '新建传输，选择本地上传、SSH 直传、工作目录或已授权的服务器来源。' }}</p>
     </div>
   </section>
 </template>

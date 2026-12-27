@@ -14,6 +14,7 @@ import (
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/jumpbox"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
@@ -126,7 +127,7 @@ func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
 	if global.GVA_DB.WithContext(ctx).Model(&model.WorkDirectory{}).Select("id", "name").Where("owner_id = ?", actor).Order("id").Find(&dirs).Error != nil {
 		return nil, errors.New("工作目录不可用")
 	}
-	return gin.H{"jobs": jobs, "sources": sources, "directories": dirs, "space": transfer.Space(ctx, actor, admin), "chunkSize": transfer.ChunkSize}, nil
+	return gin.H{"jobs": jobs, "sources": sources, "directories": dirs, "space": transfer.Space(ctx, actor, admin), "chunkSize": transfer.ChunkSize, "ssh": jumpbox.Status()}, nil
 }
 
 func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {
@@ -137,13 +138,23 @@ func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {
 		return nil, errors.New("请检查申请信息和文件清单")
 	}
 	switch r.Action {
-	case "submit", "approve", "reject", "withdraw", "start", "pause", "retry", "cancel", "finish", "inspect", "browse", "grant", "revoke":
+	case "submit", "approve", "reject", "withdraw", "start", "pause", "retry", "cancel", "finish", "inspect", "browse", "grant", "revoke", "sshCode":
 		c.Set("transferAction", r.Action)
 		c.Set("auditID", r.ID)
 	default:
 		return nil, errors.New("不支持的传输操作")
 	}
+	if (r.Action == "submit" && r.Source == "ssh" || r.Action == "sshCode") && !jumpbox.Status().Running {
+		return nil, errors.New("SSH 服务暂不可用，请联系管理员")
+	}
 	switch r.Action {
+	case "sshCode":
+		code, err := transfer.ResetSSHCode(ctx, actor, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		c.Set("auditOwnerID", actor)
+		return gin.H{"sshCode": code}, nil
 	case "inspect":
 		files, folder, err := transfer.Inspect(ctx, actor, r)
 		if err != nil {
@@ -176,6 +187,12 @@ func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {
 	if err == nil {
 		c.Set("auditID", j.ID)
 		c.Set("auditOwnerID", j.OwnerID)
+		if j.SSHCode != "" && j.OwnerID == actor {
+			return struct {
+				transfer.Job
+				Code string `json:"sshCode"`
+			}{transferView(j, actor, true), j.SSHCode}, nil
+		}
 	}
 	return transferView(j, actor, true), err
 }

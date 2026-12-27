@@ -3,6 +3,7 @@ import { test, expect, signIn } from './fixtures.js'
 
 const ok = (route, data) => route.fulfill({ json: { code: 0, data } })
 const overview = {
+  ssh: { running: true, host: 'upload.example.org', port: 2022, fingerprint: 'SHA256:' + 'A'.repeat(43) },
   directories: [{ id: 12, name: '闲置训练目录' }],
   space: { private: 2 ** 30, workspace: 2 ** 29 }, chunkSize: 3,
   sources: [
@@ -47,6 +48,66 @@ test.describe('成员传输', () => {
     expect(actions).toEqual([expect.objectContaining({ action: 'submit', kind: 'dataset', confirmed: true, files: [manifest] })])
     await button(page, '撤回').click()
     await expect(page.getByRole('article').getByText('已撤回', { exact: true })).toBeVisible()
+  })
+})
+
+test.describe('SSH 直传', () => {
+  test.use({ role: 'member', viewport: { width: 390, height: 844 } })
+  test('不选本地文件即可创建，命令和上传码分开复制，刷新后可重置或撤回', async ({ page }) => {
+    const jobs = []
+    const actions = []
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text } } })
+    })
+    await open(page, jobs, (route, data) => {
+      actions.push(data)
+      if (data.action === 'submit') {
+        jobs.push({ ...data, id: 41, ownerId: 1, state: 'preparing' })
+        return ok(route, { ...jobs[0], sshCode: 'first-code' })
+      }
+      if (data.action === 'sshCode') return ok(route, { sshCode: 'second-code' })
+      if (data.action === 'withdraw') jobs[0].state = 'withdrawn'
+      return ok(route, jobs[0])
+    })
+    await button(page, '新建传输').click()
+    await page.getByLabel('目标类型').selectOption('workspace')
+    await button(page, '使用 SSH 直传').click()
+    await expect(page.getByLabel('目标类型')).toHaveValue('dataset')
+    await expect(page.getByLabel('目标类型')).toBeDisabled()
+    await expect(page.getByLabel('来源范围')).toHaveCount(0)
+    await expect(page.getByLabel('选择文件', { exact: true })).toHaveCount(0)
+    await page.getByLabel('资源名称').fill('远端影像')
+    await page.getByLabel('申请用途').fill('复现实验')
+    await expect(button(page, '创建 SSH 任务')).toBeDisabled()
+    await page.getByLabel(/已取得授权/).check()
+    await button(page, '创建 SSH 任务').click()
+    await expect(page.getByRole('heading', { name: '远端影像 · #41' })).toBeVisible()
+    expect(actions).toEqual([expect.objectContaining({ action: 'submit', kind: 'dataset', source: 'ssh',
+      visibility: 'private', confirmed: true, extract: false, files: [] })])
+    await expect(page.getByText('等待清单', { exact: true })).toBeVisible()
+    await expect(page.getByText('upload-41', { exact: true })).toBeVisible()
+    await expect(page.getByText('first-code', { exact: true })).toBeVisible()
+    await button(page, '复制命令').click()
+    await expect(page.getByText('命令已复制')).toBeVisible()
+    const command = await page.evaluate(() => window.copied)
+    expect(command).toContain(overview.ssh.host)
+    expect(command).toContain(overview.ssh.fingerprint)
+    expect(command).toContain('2022')
+    expect(command).not.toContain('first-code')
+    await button(page, '复制上传码').click()
+    await expect(page.getByText('上传码已复制')).toBeVisible()
+    expect(await page.evaluate(() => window.copied)).toBe('first-code')
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(390)
+    await page.reload()
+    await expect(button(page, '重置上传码')).toBeVisible()
+    await expect(page.getByText('first-code')).toHaveCount(0)
+    await button(page, '重置上传码').click()
+    await button(page, '确定').click()
+    await expect(page.getByText('second-code')).toBeVisible()
+    expect(actions[1]).toEqual({ action: 'sshCode', id: 41 })
+    await button(page, '撤回').click()
+    await expect(page.getByText('已撤回', { exact: true })).toBeVisible()
+    await expect(button(page, '重置上传码')).toHaveCount(0)
   })
 })
 
@@ -127,6 +188,25 @@ test.describe('服务器来源', () => {
 
 test.describe('审批和来源授权', () => {
   test.use({ role: 'admin' })
+  test('管理员仅在收到清单后审批，不能查看其他申请人的连接信息', async ({ page }) => {
+    const job = { id: 42, ownerId: 44, name: '远端影像', state: 'preparing', kind: 'dataset', source: 'ssh' }
+    await open(page, [job], (route, data) => {
+      if (data.action === 'approve') job.state = 'waiting'
+      return ok(route, job)
+    })
+    await button(page, '详情').click()
+    await expect(page.getByText('等待清单', { exact: true })).toBeVisible()
+    await expect(button(page, '批准')).toHaveCount(0)
+    await expect(button(page, '撤回')).toHaveCount(0)
+    await expect(button(page, '重置上传码')).toHaveCount(0)
+    Object.assign(job, { state: 'pending', size: 7, fileCount: 1 })
+    await button(page, '刷新').click()
+    await expect(page.getByText('1 个文件')).toBeVisible()
+    await button(page, '批准').click()
+    await expect(page.getByText('待开始', { exact: true })).toBeVisible()
+    await expect(button(page, '复制命令')).toHaveCount(0)
+    await expect(page.getByText(overview.ssh.host)).toHaveCount(0)
+  })
   test('驳回需要原因，批准后服务器进入后台传输', async ({ page }) => {
     const jobs = ['待补资料', '历史权重'].map((name, i) => ({
       id: i + 7, owner: 'member', ownerId: 44, name, state: 'pending', kind: 'model', version: '1',

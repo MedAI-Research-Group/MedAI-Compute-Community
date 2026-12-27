@@ -278,7 +278,7 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 		}
 		e.OwnerID = c.GetUint("auditOwnerID")
 		switch action := c.GetString("transferAction"); action {
-		case "submit", "approve", "reject", "withdraw", "start", "pause", "retry", "cancel", "finish", "inspect", "browse", "grant", "revoke", "chunk":
+		case "submit", "approve", "reject", "withdraw", "start", "pause", "retry", "cancel", "finish", "inspect", "browse", "grant", "revoke", "chunk", "sshCode":
 			e.Action = "transfer." + action
 		}
 	case route == "/instance/gpuUsage":

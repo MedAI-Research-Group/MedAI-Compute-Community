@@ -43,6 +43,7 @@ func TestTransferAudit(t *testing.T) {
 		denied                       bool
 	}{
 		{"POST", "approve", "transfer.approve", "transfer/17", false},
+		{"POST", "sshCode", "transfer.sshCode", "transfer/17", false},
 		{"PUT", "chunk", "transfer.chunk", "transfer/17", false},
 		{"POST", "secret", "transfer.change", "transfer/17", false},
 		{"PUT", "", "transfer.chunk", "/instance/transfers", true},

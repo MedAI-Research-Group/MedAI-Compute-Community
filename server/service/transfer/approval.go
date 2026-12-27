@@ -115,7 +115,13 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	if err := validateTarget(ctx, actor, admin, &r); err != nil {
 		return Job{}, err
 	}
+	var size int64
 	switch r.Source {
+	case "ssh":
+		if r.Kind != "dataset" || len(r.Files) != 0 || r.Extract || r.Folder || r.ExpandedSize != 0 {
+			return Job{}, errInvalid
+		}
+		r.SourceID, r.SourcePath, r.Run, r.Digest, r.IndexHash = 0, "", "", "", ""
 	case "local":
 		r.SourceID, r.SourcePath, r.Run, r.Digest, r.IndexHash = 0, "", "", "", ""
 	case "workspace", "server", "remote":
@@ -143,12 +149,22 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	default:
 		return Job{}, errInvalid
 	}
-	size, err := validateFiles(&r)
-	if err != nil {
-		return Job{}, err
+	var err error
+	if r.Source != "ssh" {
+		if size, err = validateFiles(&r); err != nil {
+			return Job{}, err
+		}
 	}
 	rec := Record{Key: uuid.NewString(), Job: Job{Request: r, Size: size, OwnerID: actor, Owner: u.Username, Submitted: time.Now().UTC()}}
-	rec.Job.transition(actor, "pending", "已提交申请，审批前不会传输文件")
+	if r.Source == "ssh" {
+		if !rec.Job.authorized(ctx) {
+			return Job{}, errDenied
+		}
+		rec.issueSSHCode(&u)
+		rec.Job.transition(actor, "preparing", "请在源服务器执行 SSH 命令，发送文件清单后进入审批")
+	} else {
+		rec.Job.transition(actor, "pending", "已提交申请，审批前不会传输文件")
+	}
 	save := func() error {
 		if a, ok := libraries[r.Kind]; ok {
 			if _, err := a.plan(ctx, &rec.Job); err != nil {
@@ -193,7 +209,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	}
 	switch r.Action {
 	case "approve", "withdraw", "reject":
-		if j.State != "pending" {
+		if j.State != "pending" && !(j.State == "preparing" && r.Action == "withdraw") {
 			return Job{}, errState
 		}
 		switch r.Action {
@@ -241,7 +257,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		return Job{}, errState
 	}
 	err = rec.save(ctx)
-	if err == nil && j.State == "running" && j.Source != "local" {
+	if err == nil && j.State == "running" && !j.clientUpload() {
 		notifyWorker()
 	}
 	return *j, err
