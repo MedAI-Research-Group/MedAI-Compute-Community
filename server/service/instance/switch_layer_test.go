@@ -95,7 +95,7 @@ func TestSwitchLayerSkipsOnlyGPUGeneratedEntries(t *testing.T) {
 		t.Fatal("accepted root cache without a verified GPU source")
 	}
 	manifest := make(map[string]layerEntry)
-	if err := streamSwitchLayer(t.Context(), &src, &dst, changes, uid, manifest, true); err != nil {
+	if err := streamSwitchLayer(t.Context(), &src, &dst, changes, uid, manifest, 1); err != nil {
 		t.Fatal(err)
 	}
 	tr := tar.NewReader(&dst)
@@ -126,7 +126,7 @@ func TestSwitchProgressWhileStreaming(t *testing.T) {
 	}
 	go func() {
 		defer src.Close()
-		done <- streamSwitchLayer(ctx, src, io.Discard, changes, uid, make(map[string]layerEntry), true)
+		done <- streamSwitchLayer(ctx, src, io.Discard, changes, uid, make(map[string]layerEntry), 1)
 	}()
 	tw := tar.NewWriter(writer)
 	for _, h := range []tar.Header{
@@ -188,11 +188,15 @@ func TestSwitchLayerRejectsUnexpectedDriverFiles(t *testing.T) {
 	}
 }
 
+const nvidiaProfilePath = "etc/nvidia/nvidia-application-profiles-rc.d/10-container.conf"
+
+func nvidiaProfileBody(mask string) string {
+	return `{"profiles":[{"name":"_container_","settings":["EGLVisibleDGPUDevices",` + mask + `]}],"rules":[{"pattern":[],"profile":"_container_"}]}`
+}
+
 func TestSwitchLayerNvidia620(t *testing.T) {
 	const ldPaths = "/lib/x86_64-linux-gnu\n/usr/lib/x86_64-linux-gnu\n/lib\n/usr/lib\n"
-	const profile = `{"profiles":[{"name":"_container_","settings":["EGLVisibleDGPUDevices",0x80]}],"rules":[{"pattern":[],"profile":"_container_"}]}`
 	const conf = "etc/ld.so.conf.d/zz-nvcr-2199776590.conf"
-	const app = "etc/nvidia/nvidia-application-profiles-rc.d/10-container.conf"
 	for _, tc := range []struct {
 		name, body string
 		mode       int64
@@ -206,36 +210,72 @@ func TestSwitchLayerNvidia620(t *testing.T) {
 		{"usr/lib/x86_64-linux-gnu/libnvidia-fmdrv.so.620.70.06", "", 0644, true},
 		{"usr/lib/x86_64-linux-gnu/libnvidia-imex.so.620.70.06", "", 0644, true},
 		{"usr/lib/x86_64-linux-gnu/libnvidia-nvvm70.so.620.70.06", "", 0644, true},
-		{conf, ldPaths, 0644, true}, {app, profile, 0444, true},
+		{conf, ldPaths, 0644, true},
+		{nvidiaProfilePath, nvidiaProfileBody("0x1"), 0444, true},
+		{nvidiaProfilePath, nvidiaProfileBody("0x80"), 0444, true},
 		{conf, strings.ReplaceAll(ldPaths, "/lib", "/tmp"), 0644, false},
 		{conf, ldPaths, 0664, false}, {conf + ".bak", ldPaths, 0644, false},
-		{app, strings.Replace(profile, "0x80", "0x81", 1), 0444, false},
-		{app, profile, 0644, false},
+		{nvidiaProfilePath, nvidiaProfileBody("0x80"), 0644, false},
 	} {
-		var src bytes.Buffer
-		tw := tar.NewWriter(&src)
-		if err := tw.WriteHeader(&tar.Header{Name: tc.name, Mode: tc.mode, Size: int64(len(tc.body))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.WriteString(tw, tc.body); err != nil {
-			t.Fatal(err)
-		}
-		if err := tw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		for _, gpu := range []bool{true, false} {
+		for _, count := range []int{1, 0} {
 			for _, kind := range []container.ChangeType{container.ChangeAdd, container.ChangeModify} {
-				var dst bytes.Buffer
-				changes := []container.FilesystemChange{{Path: "/" + tc.name, Kind: kind}}
-				err := streamSwitchLayer(t.Context(), bytes.NewReader(src.Bytes()), &dst, changes, 1000007, make(map[string]layerEntry), gpu)
-				if (err == nil) != (tc.allowed && gpu && kind == container.ChangeAdd) {
-					t.Errorf("entry %s gpu=%v kind=%v err=%v", tc.name, gpu, kind, err)
-				}
-				if err == nil {
-					if _, e := tar.NewReader(&dst).Next(); e != io.EOF {
-						t.Fatal("runtime artifact was copied")
-					}
-				}
+				checkSwitchRuntimeEntry(t, tc.name, tc.body, tc.mode, kind, count, tc.allowed && count > 0 && kind == container.ChangeAdd)
+			}
+		}
+	}
+}
+
+func TestSwitchLayerNvidiaProfile(t *testing.T) {
+	for _, tc := range []struct {
+		body    string
+		count   int
+		allowed bool
+	}{
+		{nvidiaProfileBody("0x8000000000000000"), 1, true},
+		{nvidiaProfileBody("0x81"), 2, true},
+		{nvidiaProfileBody("0xa"), 2, true},
+		{nvidiaProfileBody("0x81"), 1, false},
+		{nvidiaProfileBody("0x1"), 2, false},
+		{nvidiaProfileBody("0x0"), 0, false},
+		{nvidiaProfileBody("0x0"), 1, false},
+		{nvidiaProfileBody("0x01"), 1, false},
+		{nvidiaProfileBody("0X1"), 1, false},
+		{nvidiaProfileBody("0xA"), 2, false},
+		{nvidiaProfileBody("1"), 1, false},
+		{nvidiaProfileBody("0x"), 1, false},
+		{nvidiaProfileBody("0x10000000000000000"), 1, false},
+		{strings.Replace(nvidiaProfileBody("0x1"), "_container_", "_modified_", 1), 1, false},
+		{nvidiaProfileBody("0x1") + "\n", 1, false},
+		{nvidiaProfileBody("0x1") + "{}", 1, false},
+	} {
+		checkSwitchRuntimeEntry(t, nvidiaProfilePath, tc.body, 0444, container.ChangeAdd, tc.count, tc.allowed)
+	}
+}
+
+func checkSwitchRuntimeEntry(t *testing.T, name, body string, mode int64, kind container.ChangeType, count int, allowed bool) {
+	t.Helper()
+	var src bytes.Buffer
+	tw := tar.NewWriter(&src)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	changes := []container.FilesystemChange{{Path: "/" + name, Kind: kind}}
+	for _, manifest := range []map[string]layerEntry{nil, make(map[string]layerEntry)} {
+		var dst bytes.Buffer
+		err := streamSwitchLayer(t.Context(), bytes.NewReader(src.Bytes()), &dst, changes, 1000007, manifest, count)
+		if (err == nil) != allowed {
+			t.Errorf("entry %s mode=%o body=%q GPUs=%d kind=%v preflight=%t allowed=%t err=%v", name, mode, body, count, kind, manifest == nil, allowed, err)
+		}
+		if err == nil {
+			if _, e := tar.NewReader(&dst).Next(); e != io.EOF || len(manifest) != 0 {
+				t.Errorf("runtime artifact %s body=%q was copied or recorded", name, body)
 			}
 		}
 	}
@@ -350,7 +390,7 @@ func TestSwitchLayerRejectsCorruptCopy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = transferSwitchLayer(context.Background(), cli, "old", "new", 1000001, false)
+		err = transferSwitchLayer(context.Background(), cli, "old", "new", 1000001, 0)
 		cli.Close()
 		daemon.Close()
 		if corrupt != (err != nil) {

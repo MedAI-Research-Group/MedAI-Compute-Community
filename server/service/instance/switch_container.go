@@ -63,7 +63,10 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if host.Privileged || len(host.Devices) > 0 || len(host.DeviceCgroupRules) > 0 || host.Runtime == "nvidia" || host.AutoRemove || len(host.VolumesFrom) > 0 || len(host.Binds) > 0 || len(host.Mounts) != len(old.Mounts) {
 		return errMemberMounts
 	}
-	gpuSource := len(inst.GPUDeviceIDs) > 0 && verifiedSwitchDevices(old.HostConfig.DeviceRequests, inst.GPUDeviceIDs)
+	sourceGPUs := 0
+	if verifiedSwitchDevices(old.HostConfig.DeviceRequests, inst.GPUDeviceIDs) {
+		sourceGPUs = len(inst.GPUDeviceIDs)
+	}
 	uid := runtimeIDBase + int(value(inst.UserId))
 	if run != "" {
 		// Run before creating a candidate or stopping any user process. The
@@ -73,7 +76,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 			deadline = time.Now().Add(time.Minute)
 		}
 		check, cancel := context.WithDeadline(ctx, deadline)
-		err = preflightSwitchLayer(check, cli, oldID, uid, gpuSource)
+		err = preflightSwitchLayer(check, cli, oldID, uid, sourceGPUs)
 		cancel()
 		if err != nil {
 			return err
@@ -190,7 +193,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if err != nil || !computeReleased(before) {
 		return errSwitchChanged
 	}
-	if err = transferSwitchLayer(ctx, cli, oldID, candidate, uid, gpuSource); err != nil {
+	if err = transferSwitchLayer(ctx, cli, oldID, candidate, uid, sourceGPUs); err != nil {
 		return err
 	}
 	if err = checkSwitchUser(ctx, uint(value(inst.UserId)), 0); err != nil {
