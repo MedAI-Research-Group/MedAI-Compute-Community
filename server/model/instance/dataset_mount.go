@@ -61,7 +61,16 @@ func (inst Instance) HasScopedDatasets() bool {
 	return false
 }
 
+func (inst Instance) HasPrivateModels() bool {
+	for _, mount := range inst.ModelMounts {
+		if mount.Visibility != DatasetPublic {
+			return true
+		}
+	}
+	return false
+}
+
 func (inst Instance) CanReadContainer(userID uint, admin bool) bool {
 	return (userID != 0 && inst.UserId != nil && *inst.UserId == int64(userID)) ||
-		(admin && !inst.HasPrivateDatasets())
+		(admin && !inst.HasPrivateDatasets() && !inst.HasPrivateModels())
 }

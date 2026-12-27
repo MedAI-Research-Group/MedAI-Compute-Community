@@ -11,6 +11,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
@@ -108,7 +109,18 @@ func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {
 	switch r.Action {
 	case "inspect":
 		files, folder, err := transfer.Preview(ctx, actor, r)
-		return gin.H{"files": files, "folder": folder}, err
+		if err != nil {
+			return nil, err
+		}
+		result := gin.H{"files": files, "folder": folder}
+		if r.Run != "" {
+			index, hash, err := instance.TransferArtifactIndex(ctx, actor, r.SourceID, r.Run, r.Digest)
+			if err != nil || hash != r.IndexHash || len(files) != 1 || index.Path != files[0].Path || index.SHA256 != files[0].SHA256 {
+				return nil, errors.New("最佳模型索引已变化，请重新选择")
+			}
+			result["training"] = index
+		}
+		return result, nil
 	case "browse":
 		entries, err := transfer.Browse(ctx, actor, r)
 		return gin.H{"entries": entries}, err

@@ -264,6 +264,26 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 		return body
 	}
 	const create = "/instance/createInstance"
+	privateModel := seedMountedWeight(t, f.db, adminID, 12341, 812341, "private-v1")
+	publicModel := seedMountedWeight(t, f.db, 0, 12342, 812342, "public-v1")
+	t.Run("unavailable model rolls back joint creation", func(t *testing.T) {
+		body := presetPayload(qualified)
+		body["modelVersionIds"] = []uint{812342, 812345}
+		msg := expectFileResponse(t, f.json("POST", create, scopedAdmin, body), 7, nil)
+		if !strings.Contains(msg, "模型") {
+			t.Fatalf("model failure not identified: %s", msg)
+		}
+		foreign := presetPayload(nil)
+		foreign["modelVersionIds"] = []uint{812341}
+		if msg := expectFileResponse(t, f.json("POST", create, f.admin, foreign), 7, nil); !strings.Contains(msg, "模型") || strings.Contains(msg, privateModel.Source) {
+			t.Fatalf("cross-account model selection: %q", msg)
+		}
+		var result struct{ Total int64 }
+		expectFileResponse(t, f.call("GET", "/instance/getInstanceList?name="+body["name"].(string), scopedAdmin, "", nil, nil), 0, &result)
+		if result.Total != 0 {
+			t.Fatal("failed model selection reserved an instance")
+		}
+	})
 	for _, bad := range [][]string{
 		{"public:@v/42"}, {"public:.medai-versions"}, {"private:@v/123"}, {"public:."},
 		{"."}, {""}, {"/ECG"}, {"ECG/../Imaging"}, {"ECG\\mimic"}, {"C:/ECG"},
@@ -394,6 +414,24 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 			})
 			return created
 		}
+		t.Run("joint read-only models and pinned restart", func(t *testing.T) {
+			mixed := presetPayload(qualified)
+			mixed["modelVersionIds"] = []uint{812341, 812342}
+			joint := provision(scopedAdmin, mixed)
+			only := presetPayload(nil)
+			only["modelVersionIds"] = []uint{812342}
+			shared := provision(f.admin, only)
+			if got := dockerOutput(t, "exec", shared.ContainerName, "cat", publicModel.Target+"/weight.pt"); got != "public-v1" {
+				t.Fatal(got)
+			}
+			f.checkModelActivation(t, adminID, scopedAdmin, joint.ID, joint.ContainerName, privateModel, publicModel)
+			for _, item := range []struct {
+				token string
+				id    uint
+			}{{scopedAdmin, joint.ID}, {f.admin, shared.ID}} {
+				expectFileResponse(t, f.call("DELETE", fmt.Sprintf("/instance/deleteInstance?ID=%d", item.id), item.token, "", nil, nil), 0, nil)
+			}
+		})
 		t.Run("restart shares the originally selected version", func(t *testing.T) {
 			seed := func(id, number uint, contents string) {
 				dir := filepath.Join(root, collectionDirectory, "private", fmt.Sprint(adminID), ".medai-versions", fmt.Sprint(id))

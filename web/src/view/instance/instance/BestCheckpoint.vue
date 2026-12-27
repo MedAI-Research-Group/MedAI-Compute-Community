@@ -20,7 +20,10 @@
       <template v-else>
         <p>{{ result.verified ? '已校验副本' : '副本不可用，仅保留索引' }} · {{ best.source }} · {{ best.split }} / {{ metrics[best.metric] }} {{ best.direction }} = {{ best.value }} · 第 {{ best.step }} 步 · 轮次 {{ best.epoch ?? '未知' }}</p>
         <p>工作目录 /data/{{ best.path }}<br>SHA-256 {{ best.sha256 }}</p>
-        <el-button v-if="result.verified" :disabled="busy" @click="download">下载最佳模型</el-button>
+        <template v-if="result.verified">
+          <el-button :disabled="busy" @click="download">下载最佳模型</el-button>
+          <el-button :disabled="busy" type="primary" @click="saveToLibrary">保存到模型库</el-button>
+        </template>
         <p v-else>文件已清理、发生变化或无权读取时，下载失效。请复核已存副本。</p>
       </template>
     </template>
@@ -29,6 +32,7 @@
 
 <script setup>
 import { computed, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import service from '@/utils/request'
 import { metrics } from './series.mjs'
 import { downloadBlob } from './trainingDownload.mjs'
@@ -44,6 +48,18 @@ const busy = ref(false)
 const failed = ref(false)
 const controller = new AbortController()
 onUnmounted(() => controller.abort())
+
+const router = useRouter()
+function saveToLibrary() {
+  const { run, directoryId, indexHash } = result.value
+  router.push({
+    name: 'transfers',
+    query: {
+      kind: 'model', visibility: 'private', source: 'workspace', sourceId: directoryId,
+      run, digest: best.value.sha256, indexHash, name: best.value.source, version: 'step-' + best.value.step
+    }
+  })
+}
 
 async function download() {
   busy.value = true

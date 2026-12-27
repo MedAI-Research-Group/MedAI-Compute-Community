@@ -24,7 +24,7 @@ import (
 func TestSwitchLayerPreservesMemberFiles(t *testing.T) {
 	var src, dst bytes.Buffer
 	tw := tar.NewWriter(&src)
-	for _, name := range []string{"home/member/bin/run", "data/checkpoint", "datasets/private/file", "usr/bin/image-file"} {
+	for _, name := range []string{"home/member/bin/run", "data/checkpoint", "datasets/private/file", "models/private/1/2/weight.pt", "usr/bin/image-file"} {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0750, Uid: 1000001, Gid: 1000001, Size: 4}); err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +35,7 @@ func TestSwitchLayerPreservesMemberFiles(t *testing.T) {
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	changes := []container.FilesystemChange{{Path: "/home/member/bin/run", Kind: container.ChangeAdd}}
+	changes := []container.FilesystemChange{{Path: "/home/member/bin/run", Kind: container.ChangeAdd}, {Path: "/models/private/1/2/weight.pt", Kind: container.ChangeAdd}}
 	if err := copySwitchLayer(&src, &dst, changes, 1000001); err != nil {
 		t.Fatal(err)
 	}
@@ -288,6 +288,7 @@ func TestSwitchLayerRejectsUnrecoverableDiff(t *testing.T) {
 	}{
 		{container.ChangeDelete, "/opt/removed", ""},
 		{container.ChangeAdd, "/tmp/link", "../../data/private"},
+		{container.ChangeAdd, "/tmp/link", "/models/private/1/2/weight.pt"},
 		{container.ChangeAdd, "/home/missing", ""},
 	} {
 		var buf bytes.Buffer

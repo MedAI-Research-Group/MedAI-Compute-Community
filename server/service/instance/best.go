@@ -2,6 +2,8 @@ package instance
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,12 +19,14 @@ import (
 )
 
 type BestResult struct {
-	Run        string                `json:"run"`
-	Best       *checkpoint.Index     `json:"best"`
-	Candidate  *checkpoint.Selection `json:"candidate,omitempty"`
-	Verified   bool                  `json:"verified"`
-	Duplicates bool                  `json:"duplicates"`
-	Warning    string                `json:"warning,omitempty"`
+	IndexHash   string                `json:"indexHash,omitempty"`
+	DirectoryID uint                  `json:"directoryId"`
+	Run         string                `json:"run"`
+	Best        *checkpoint.Index     `json:"best"`
+	Candidate   *checkpoint.Selection `json:"candidate,omitempty"`
+	Verified    bool                  `json:"verified"`
+	Duplicates  bool                  `json:"duplicates"`
+	Warning     string                `json:"warning,omitempty"`
 }
 
 type checkpointStore struct {
@@ -118,8 +122,11 @@ func TrainingBest(ctx context.Context, owner uint, run string, rule *checkpoint.
 		return BestResult{}, errTraining
 	}
 	defer scope.Close()
+	out.DirectoryID = r.DirectoryID
 	store := checkpointStore{ctx, owner, scope}
 	if r.BestIndex != "" {
+		hash := sha256.Sum256([]byte(r.BestIndex))
+		out.IndexHash = hex.EncodeToString(hash[:])
 		var old checkpoint.Index
 		if json.Unmarshal([]byte(r.BestIndex), &old) != nil || old.Run != run {
 			return BestResult{}, errTraining
@@ -150,6 +157,8 @@ func TrainingBest(ctx context.Context, owner uint, run string, rule *checkpoint.
 					return BestResult{}, errTraining
 				}
 				out.Best = next
+				hash := sha256.Sum256(data)
+				out.IndexHash = hex.EncodeToString(hash[:])
 				out.Verified = true
 				return out, nil
 			}

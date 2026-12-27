@@ -39,6 +39,8 @@ type InstanceWithUser struct {
 	HasSshPassword       bool          `json:"hasSshPassword"`
 	CanRevealSshPassword bool          `json:"canRevealSshPassword" gorm:"-"`
 	HasWorkspace         bool          `json:"hasWorkspace"`
+	ModelVersionIDs      []uint        `json:"modelVersionIds" gorm:"-"`
+	HasPrivateModels     bool          `json:"hasPrivateModels" gorm:"-"`
 	HasPrivateDatasets   bool          `json:"hasPrivateDatasets" gorm:"-"`
 	Spec                 *instanceSpec `json:"spec" gorm:"-"`
 }
@@ -239,7 +241,20 @@ func provisionInstance(ctx context.Context, inst *instanceModel.Instance, passwo
 	initialStatus := "creating"
 	inst.ContainerStatus = &initialStatus
 	save := func() error {
-		return password.createRecord(global.GVA_DB.WithContext(ctx), inst)
+		db := global.GVA_DB.WithContext(ctx)
+		inst.ModelMounts = nil
+		if len(inst.ModelVersionIDs) == 0 {
+			return password.createRecord(db, inst)
+		}
+		// Hold version locks through the creation of the durable reference.
+		return db.Transaction(func(tx *gorm.DB) error {
+			mounts, err := resolveModelMounts(tx, identity.OwnerID, inst.ModelVersionIDs)
+			if err != nil {
+				return err
+			}
+			inst.ModelMounts = mounts
+			return password.createRecord(tx, inst)
+		})
 	}
 	// Reserve the registered ID before Docker can write. Deletion checks
 	// live associations under the same lock, including creating instances.
@@ -276,6 +291,7 @@ func provisionInstance(ctx context.Context, inst *instanceModel.Instance, passwo
 	containerConfig.restore = restore
 	containerConfig.retainedPath = retained.Path
 	containerConfig.DatasetMounts = inst.DatasetMounts
+	containerConfig.ModelMounts = inst.ModelMounts
 	containerConfig.GPUDeviceIDs = inst.GPUDeviceIDs
 	// Record the runtime identity before Docker can run the workload. A crash
 	// after start can then be reconciled by directory registration.
@@ -474,7 +490,7 @@ func (instanceService *InstanceService) UpdateInstance(ctx context.Context, inst
 	// Provisioned custom resources and mount sources describe the actual container.
 	inst.SpecMode, inst.CustomSpec = "", instanceModel.CustomSpec{}
 	err = global.GVA_DB.WithContext(ctx).Model(&instanceModel.Instance{}).Where("id = ?", inst.ID).
-		Omit("SshAuthVersion", "SshAuthMode", "SshPasswordHash", "SshPasswordCiphertext", "MigratedLegacy", "CreationRequestID", "ContainerStatus", "MountedDatasets", "DatasetMounts", "UserId", "NodeId", "ContainerId", "ContainerName").Updates(&inst).Error
+		Omit("SshAuthVersion", "SshAuthMode", "SshPasswordHash", "SshPasswordCiphertext", "MigratedLegacy", "CreationRequestID", "ContainerStatus", "MountedDatasets", "DatasetMounts", "ModelMounts", "UserId", "NodeId", "ContainerId", "ContainerName").Updates(&inst).Error
 	return err
 }
 
@@ -492,6 +508,16 @@ func (inst *InstanceWithUser) ShowDatasetsTo(userID uint) {
 				inst.MountedDatasets[i] = "./" + reference
 			}
 			inst.DatasetBindings = append(inst.DatasetBindings, DatasetBinding{Reference: inst.MountedDatasets[i], Target: "/datasets/" + reference})
+		}
+	}
+	inst.HasPrivateModels = inst.Instance.HasPrivateModels()
+	inst.ModelVersionIDs = make([]uint, 0, len(inst.ModelMounts))
+	for _, mount := range inst.ModelMounts {
+		if mount.Visibility != instanceModel.DatasetPublic && !inst.Instance.CanReadContainer(userID, false) {
+			continue
+		}
+		if id, err := strconv.ParseUint(mount.Reference, 10, strconv.IntSize); err == nil && id != 0 {
+			inst.ModelVersionIDs = append(inst.ModelVersionIDs, uint(id))
 		}
 	}
 	inst.HasPrivateDatasets = inst.Instance.HasPrivateDatasets()

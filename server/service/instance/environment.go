@@ -319,6 +319,12 @@ func credentialPath(name string) bool {
 	return false
 }
 
+// Mount roots belong to persistent storage and must stay out of exported layers.
+func mountedStoragePath(name string) bool {
+	root, _, _ := strings.Cut(name, "/")
+	return root == "data" || root == "datasets" || root == "models"
+}
+
 // Docker export reads the container filesystem without bind mounts or Docker
 // configuration. Only re-encode changed member files, never extract on the host.
 func readEnvironment(ctx context.Context, inst model.Instance, layer *tar.Writer, packages map[string]bool) (string, error) {
@@ -347,7 +353,7 @@ func readEnvironment(ctx context.Context, inst model.Instance, layer *tar.Writer
 		}
 		for _, d := range diff.Changes {
 			name := strings.TrimPrefix(d.Path, "/")
-			if name == "data" || name == "datasets" || strings.HasPrefix(name, "data/") || strings.HasPrefix(name, "datasets/") || credentialPath(name) {
+			if mountedStoragePath(name) || credentialPath(name) {
 				continue
 			}
 			// Docker archive upload cannot replay whiteouts safely.
@@ -373,7 +379,7 @@ func readEnvironment(ctx context.Context, inst model.Instance, layer *tar.Writer
 			return "", err
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/")
-		if !filepath.IsLocal(name) || path.Clean(name) != name || strings.HasPrefix(name, "data/") || strings.HasPrefix(name, "datasets/") {
+		if !filepath.IsLocal(name) || path.Clean(name) != name || mountedStoragePath(name) {
 			continue
 		}
 		if packages != nil {

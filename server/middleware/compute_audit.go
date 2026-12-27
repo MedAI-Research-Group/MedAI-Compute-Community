@@ -47,6 +47,14 @@ func auditAction(route, method string) string {
 		return "transfer.chunk"
 	case route == "/instance/transfers" && method == "POST":
 		return "transfer.change"
+	case route == "/models" && method == "DELETE":
+		return "model.delete"
+	case route == "/models/reviews" && method == "POST":
+		return "model.apply"
+	case route == "/models/reviews/decision":
+		return "model.review"
+	case route == "/models/reviews/file":
+		return "model.verify"
 	case route == "/hostSystem/networkPolicy" && method == "POST":
 		return "network.allow"
 	case route == "/hostSystem/networkPolicy" && method == "DELETE":
@@ -206,6 +214,7 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 		var ref struct {
 			ID              uint
 			MountedDatasets []string
+			ModelVersionIDs []uint
 			OwnerID         uint
 			IP              string
 			Port            uint16
@@ -217,12 +226,20 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 				c.Set("networkTarget", fmt.Sprintf("%s:%d", ref.IP, ref.Port))
 			} else if e.Action == "instance.create" {
 				c.Set("auditMounts", ref.MountedDatasets)
+				c.Set("auditModelVersions", ref.ModelVersionIDs)
 			} else {
 				id = ref.ID
 			}
 		}
 	}
 	e.Target = route
+	if strings.HasPrefix(e.Action, "model.") {
+		e.OwnerID = c.GetUint("auditOwnerID")
+		if target := c.GetString("modelTarget"); target != "" {
+			e.Target = target
+		}
+		e.Policy = c.GetString("modelDecision")
+	}
 	isFile := strings.Contains(route, "/files/")
 	if isFile {
 		id = auditID(c.Query("id"))
@@ -421,6 +438,19 @@ func recordInstance(c *gin.Context, e system.ComputeEvent, id uint) {
 		}
 		saveAudit(c, child)
 	}
+	versions, _ := c.Get("auditModelVersions")
+	ids, _ := versions.([]uint)
+	seenModels := make(map[uint]bool)
+	for _, id := range ids {
+		if id == 0 || seenModels[id] {
+			continue
+		}
+		seenModels[id] = true
+		child := e
+		child.Action = "model.mount"
+		child.Target = fmt.Sprintf("model/version/%d", id)
+		saveAudit(c, child)
+	}
 	seen := map[string]bool{}
 	for _, mount := range c.GetStringSlice("auditMounts") {
 		if seen[mount] {
@@ -455,7 +485,7 @@ func saveAudit(c *gin.Context, e system.ComputeEvent) {
 			e.Target += "/" + fingerprint(name)
 		}
 	}
-	if event := c.GetString("systemDiskEvent"); event != "" && e.Action != "dataset.mount" && e.Action != "directory.bind" {
+	if event := c.GetString("systemDiskEvent"); event != "" && e.Action != "dataset.mount" && e.Action != "model.mount" && e.Action != "directory.bind" {
 		record.ErrorMessage = "system-disk: " + event
 	}
 	record.ComputeEvent = e

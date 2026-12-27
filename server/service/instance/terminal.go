@@ -81,7 +81,7 @@ func terminalAuthorized(ctx context.Context, token string, target *model.Instanc
 		value(current.NodeId) == value(target.NodeId) && value(current.ContainerId) == value(target.ContainerId) &&
 		value(current.WorkDirectoryID) == value(target.WorkDirectoryID) && current.SshPasswordHash == target.SshPasswordHash &&
 		current.SshAuthVersion == target.SshAuthVersion && model.EffectiveSSHAuthMode(current.SshAuthMode) == model.EffectiveSSHAuthMode(target.SshAuthMode) &&
-		slices.Equal(current.DatasetMounts, target.DatasetMounts)
+		slices.Equal(current.DatasetMounts, target.DatasetMounts) && slices.Equal(current.ModelMounts, target.ModelMounts)
 }
 
 func (s *InstanceService) HandleTerminal(c *gin.Context, inst *model.Instance, shell string) {

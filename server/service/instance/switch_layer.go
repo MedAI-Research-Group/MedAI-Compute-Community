@@ -122,7 +122,7 @@ func switchLayerChanges(changes []container.FilesystemChange) (map[string]contai
 			d.Kind != container.ChangeAdd && d.Kind != container.ChangeModify {
 			return nil, errSwitchLayer
 		}
-		if name == "data" || name == "datasets" || strings.HasPrefix(name, "data/") || strings.HasPrefix(name, "datasets/") {
+		if mountedStoragePath(name) {
 			continue
 		}
 		pending[name] = d.Kind
@@ -175,7 +175,7 @@ func filterSwitchLayer(ctx context.Context, src io.Reader, dst io.Writer, pendin
 				// Python virtual environments normally link to the base interpreter.
 				target = strings.TrimPrefix(path.Clean(h.Linkname), "/")
 			}
-			if target == ".." || strings.HasPrefix(target, "../") || target == "data" || target == "datasets" || strings.HasPrefix(target, "data/") || strings.HasPrefix(target, "datasets/") {
+			if target == ".." || strings.HasPrefix(target, "../") || mountedStoragePath(target) {
 				return errSwitchLayer
 			}
 			entry.Linkname = h.Linkname

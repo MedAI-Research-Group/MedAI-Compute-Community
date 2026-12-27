@@ -13,6 +13,7 @@ const pages = [
   { name: 'usersAccess', title: '用户与权限', component: () => import('@/view/superAdmin/usersAccess.vue') },
   { name: 'transfers', title: '传输中心', component: () => import('@/view/transfers/index.vue') },
   { name: 'datasets', title: '数据集', component: () => import('@/view/datasets/index.vue') },
+  { name: 'models', title: '模型库', component: () => import('@/view/models/index.vue') },
   { name: 'hostFiles', title: '文件', systemPath: 'files', component: () => import('@/view/hostSystem/files.vue') },
   { name: 'hostMonitor', title: '监控', systemPath: 'monitor', component: () => import('@/view/hostSystem/monitor.vue') },
   { name: 'hostProcesses', title: '进程管理', systemPath: 'processes', component: () => import('@/view/hostSystem/processes.vue') },

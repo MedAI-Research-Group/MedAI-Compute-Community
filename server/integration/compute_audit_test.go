@@ -90,10 +90,16 @@ func (f fileFixture) testAuditSensitive(t *testing.T) {
 		}
 	}
 	body := map[string]any{"creationRequestId": "audit-create", "imageId": 99, "nodeId": 99, "name": secret, "mountedDatasets": []string{"private:" + secret}, "sshPassword": "x"}
+	body["modelVersionIds"] = []uint{1571, 1571}
+	body["mountedDatasets"] = []string{"private:" + secret, "private:@v/123", "public:@v/42", "public:@v/42/" + secret}
 	denied := f.json("POST", "/instance/createInstance", member, body)
 	expectFileResponse(t, denied, 7, nil)
+	models := f.call("GET", "/hostSystem/audit?result=denied&action=model.mount&requestId="+denied.Header().Get("X-Request-ID"), f.admin, "", nil, nil)
+	if strings.Count(models.Body.String(), "model/version/1571") != 1 || strings.Contains(models.Body.String(), secret) {
+		t.Fatalf("missing or unsafe model audit: %s", models.Body.String())
+	}
 	mounts := f.call("GET", "/hostSystem/audit?result=denied&action=dataset.mount&requestId="+denied.Header().Get("X-Request-ID"), f.admin, "", nil, nil)
-	if !strings.Contains(mounts.Body.String(), "dataset.mount") || strings.Contains(mounts.Body.String(), secret) {
+	if !strings.Contains(mounts.Body.String(), "dataset/private/version/123") || !strings.Contains(mounts.Body.String(), "dataset/public/version/42") || strings.Contains(mounts.Body.String(), secret) {
 		t.Fatal(mounts.Body.String())
 	}
 	result := f.json("POST", "/instance/createInstance", f.admin, body)

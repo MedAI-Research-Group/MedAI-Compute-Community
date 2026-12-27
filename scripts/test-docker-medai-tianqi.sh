@@ -106,12 +106,12 @@ test "$(timeout 2 bash -c 'cat </dev/tcp/192.0.2.10/8443')" = fixture
 if [[ "$4" != supported-recovery ]]; then
   verbose=-test.v
   if [[ "$4" == supported-clients ]]; then verbose=-test.v=test2json; fi
-  # Separate processes keep routers, sessions and DBs independent. Exercise
-  # both groups even when one fails, then propagate either failure.
+  # Separate processes keep routers, sessions and DBs independent.
   dispatch_status=0
   if [[ "$3" == supported ]]; then
     ./integration.test -test.run '^TestGPUDispatch$' -test.timeout=90s "$verbose" || dispatch_status=$?
     ./integration.test -test.run '^TestDatasetProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
+    ./integration.test -test.run '^TestModelProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
   fi
   MEDAI_TEST_IDLE_IMAGE="$2" ./integration.test -test.run '^TestWorkspaceFiles$/(dataset_container_provisioning|isolated_Docker_system_disk|idle_Docker)$' -test.timeout=360s "$verbose"
   test -z "$(docker ps -aq)"

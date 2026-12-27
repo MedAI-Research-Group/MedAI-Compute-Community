@@ -122,6 +122,7 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 		SpecMode string  `json:"specMode"`
 		instanceModel.CustomSpec
 		Remark            *string  `json:"remark"`
+		ModelVersionIDs   []uint   `json:"modelVersionIds"`
 		MountedDatasets   []string `json:"mountedDatasets"`
 		BorrowToken       string   `json:"borrowToken"`
 		AllowBorrow       bool     `json:"allowBorrow"`
@@ -140,6 +141,7 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 		c.Set("snapshotRestore", true)
 	}
 	c.Set("auditMounts", request.MountedDatasets)
+	c.Set("auditModelVersions", request.ModelVersionIDs)
 	if request.WorkDirectoryID != nil {
 		c.Set("auditDirectory", *request.WorkDirectoryID)
 	}
@@ -178,7 +180,7 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 		SshAuthMode:       request.SSHAuthMode,
 		CreationRequestID: request.CreationRequestID, Name: request.Name, ImageId: request.ImageId, SpecId: request.SpecId,
 		NodeId: request.NodeId, Remark: request.Remark, UserId: &userID,
-		SpecMode: request.SpecMode, CustomSpec: request.CustomSpec, MountedDatasets: request.MountedDatasets,
+		SpecMode: request.SpecMode, CustomSpec: request.CustomSpec, MountedDatasets: request.MountedDatasets, ModelVersionIDs: request.ModelVersionIDs,
 	}
 
 	err = instanceService.CreateInstance(instanceServicePkg.WithBorrowConfirmation(ctx, request.AllowBorrow, claims.BaseClaims.ID, request.BorrowToken), &inst, password, request.SnapshotID)

@@ -78,6 +78,7 @@ type ContainerConfig struct {
 	MemoryCapacity     int64 // 显存容量(GB)
 	PerCardCapacity    int64 // 节点单卡显存容量(GB)
 	DatasetMounts      []instanceModel.DatasetMount
+	ModelMounts        []instanceModel.DatasetMount
 	runtimeID          int
 	workspacePath      string // only directories created by this attempt may be removed
 	retainedPath       string
@@ -263,7 +264,8 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 	containerConfig.User = fmt.Sprintf("%d:%d", config.runtimeID, config.runtimeID)
 	hostConfig.SecurityOpt = []string{"no-new-privileges=true"}
 	hostConfig.CapDrop = []string{"ALL"}
-	if len(config.DatasetMounts) > 0 {
+	resources := slices.Concat(config.DatasetMounts, config.ModelMounts)
+	if len(resources) > 0 {
 		// Dedicated ACL reader group, never the service or Docker group.
 		groups, groupErr := os.Getgroups()
 		if groupErr != nil || os.Getegid() == datasetReaderGID || slices.Contains(groups, datasetReaderGID) {
@@ -317,7 +319,7 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 		hostConfig.SecurityOpt = []string{"no-new-privileges=true"}
 		hostConfig.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyDisabled}
 	}
-	for _, dataset := range config.DatasetMounts {
+	for _, dataset := range resources {
 		hostConfig.Mounts = append(hostConfig.Mounts, mount.Mount{
 			Type:        mount.TypeBind,
 			Source:      dataset.Source,
@@ -387,6 +389,14 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 	if err == nil && config.restore != nil {
 		if _, err := cli.CopyToContainer(ctx, resp.ID, client.CopyToContainerOptions{DestinationPath: "/", Content: config.restore.layer, CopyUIDGID: true}); err != nil {
 			err = errors.New("恢复环境失败，请检查系统盘额度和快照")
+		}
+	}
+	if err == nil && len(resources) > 0 {
+		info, inspectErr := cli.Inspect(ctx, resp.ID)
+		if inspectErr != nil || info.ID != resp.ID || info.HostConfig == nil || !slices.Equal(info.HostConfig.GroupAdd, hostConfig.GroupAdd) {
+			err = errMemberMounts
+		} else {
+			err = verifyContainerMounts(info.Mounts, dataPath, resources)
 		}
 	}
 	if err == nil && dns != "" {

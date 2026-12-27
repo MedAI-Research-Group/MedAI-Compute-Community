@@ -18,6 +18,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	instanceService "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
@@ -180,8 +181,10 @@ func TestComputeBackupAndUpgrade(t *testing.T) {
 			Target: "/datasets/public/ECG/demo",
 		},
 	}
+	weight := seedMountedWeight(t, db, assignedOwner.ID, 12341, 812341, "backup-weight")
 	scoped := instance.Instance{
-		Name: ptr("scoped workspace"), NodeId: active.NodeId, UserId: ptr(int64(assignedOwner.ID)),
+		ModelMounts: []instance.DatasetMount{weight},
+		Name:        ptr("scoped workspace"), NodeId: active.NodeId, UserId: ptr(int64(assignedOwner.ID)),
 		ContainerName: ptr(scopedName), ContainerId: ptr("synthetic-scoped-container-id"), ContainerStatus: ptr("running"),
 	}
 	for _, mount := range scopedDatasets {
@@ -203,7 +206,7 @@ func TestComputeBackupAndUpgrade(t *testing.T) {
 	currentArchive := deploy()
 	listing := runRehearsalCommand(t, "", "tar", "-tzf", currentArchive)
 	if !slices.Contains(strings.Fields(listing), "data/platform.db") ||
-		strings.Contains(listing, "output.txt") || strings.Contains(listing, "sample.txt") {
+		strings.Contains(listing, "output.txt") || strings.Contains(listing, "sample.txt") || strings.Contains(listing, "weight.pt") {
 		t.Fatalf("unexpected release backup contents:\n%s", listing)
 	}
 	// Restore external storage independently at its original paths.
@@ -237,6 +240,12 @@ func TestComputeBackupAndUpgrade(t *testing.T) {
 			t.Fatalf("container identity or workspace association changed: %+v", row)
 		}
 		checkRehearsalDatasets(t, row, fixture.mounts, fixture.allowLegacy)
+		if row.ID == scoped.ID {
+			resolved, err := modellibrary.ResolveMounts(db, assignedOwner.ID, []uint{812341})
+			if err != nil || !slices.Equal(row.ModelMounts, resolved) || len(resolved) != 1 || resolved[0].Source != weight.Source {
+				t.Fatalf("model binding lost after restore: %+v %v", row.ModelMounts, err)
+			}
+		}
 	}
 
 	expected := map[uint]struct {

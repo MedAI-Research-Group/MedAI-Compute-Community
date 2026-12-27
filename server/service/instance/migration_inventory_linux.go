@@ -29,6 +29,7 @@ type MigrationItem struct {
 	Username, Account, Path, State, Container, ContainerName, User string
 	References                                                     []string
 	Mounts                                                         []model.DatasetMount
+	ModelMounts                                                    []model.DatasetMount `json:",omitempty"`
 	Spec                                                           *model.ResourceSpec
 	UID, GID, Target                                               int
 	Project                                                        uint32
@@ -169,7 +170,7 @@ func PreviewWorkspaceMigration(ctx context.Context) ([]MigrationItem, error) {
 			rows = []model.Instance{{}}
 		}
 		for _, i := range rows {
-			r := MigrationItem{Directory: d.ID, Owner: value(d.OwnerID), Node: d.NodeID, Path: d.Path, RecordedBytes: value(d.DiskBytes), Instance: i.ID, RecordedState: value(i.ContainerStatus), State: value(i.ContainerStatus), Container: value(i.ContainerId), ContainerName: value(i.ContainerName), References: i.MountedDatasets, Mounts: i.DatasetMounts, Spec: i.ProvisionedSpec, Personal: d.RuntimeID != nil}
+			r := MigrationItem{Directory: d.ID, Owner: value(d.OwnerID), Node: d.NodeID, Path: d.Path, RecordedBytes: value(d.DiskBytes), Instance: i.ID, RecordedState: value(i.ContainerStatus), State: value(i.ContainerStatus), Container: value(i.ContainerId), ContainerName: value(i.ContainerName), References: i.MountedDatasets, Mounts: i.DatasetMounts, ModelMounts: i.ModelMounts, Spec: i.ProvisionedSpec, Personal: d.RuntimeID != nil}
 			if i.ID == 0 {
 				r.State = "idle"
 			}
@@ -287,19 +288,13 @@ func (r *MigrationItem) inspectLegacy(ctx context.Context) string {
 		if len(r.Mounts) > 0 && !slices.Equal(r.Mounts, m) {
 			return errMemberMounts
 		}
-		expected := map[string]string{"/data": r.Path}
-		for _, v := range m {
-			expected[v.Target] = v.Source
+		if err := verifyModelBindings(global.GVA_DB.WithContext(ctx), r.Owner, r.ModelMounts); err != nil {
+			return err
 		}
-		for _, v := range c.Mounts {
-			if expected[v.Destination] == "" || expected[v.Destination] != v.Source || v.Type != "bind" || v.RW != (v.Destination == "/data") {
-				return errMemberMounts
-			}
-			delete(expected, v.Destination)
+		if err := verifyContainerMounts(c.Mounts, r.Path, slices.Concat(m, r.ModelMounts)); err != nil {
+			return err
 		}
-		if len(expected) != 0 {
-			return errMemberMounts
-		}
+
 		r.Resolved = m
 		return nil
 	})

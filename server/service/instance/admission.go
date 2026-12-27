@@ -77,7 +77,7 @@ func (s *InstanceService) changeContainerState(ctx context.Context, id, action s
 	}
 	// Remote compute-only containers have no local storage to migrate. Verify
 	// that neither the registry nor Docker exposes a workspace or dataset.
-	if admin && value(node.DockerAddress) != localDockerAddress && inst.WorkDirectoryID == nil && len(inst.MountedDatasets) == 0 && len(inst.DatasetMounts) == 0 && inst.ProvisionedSpec != nil && inst.ProvisionedSpec.SystemDiskGb == 0 {
+	if admin && value(node.DockerAddress) != localDockerAddress && inst.WorkDirectoryID == nil && len(inst.MountedDatasets) == 0 && len(inst.DatasetMounts) == 0 && len(inst.ModelMounts) == 0 && inst.ProvisionedSpec != nil && inst.ProvisionedSpec.SystemDiskGb == 0 {
 		if _, err := runtimeIdentity(global.GVA_DB, uint(value(inst.UserId))); err != nil {
 			return err
 		}

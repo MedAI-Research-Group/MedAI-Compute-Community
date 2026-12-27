@@ -7,6 +7,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/product"
 	port "github.com/flipped-aurora/gin-vue-admin/server/plugin/portforward/model"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 )
 
@@ -44,6 +45,9 @@ func bizModel() error {
 		instance.GPUGrantEvent{},
 		instance.ShutdownPlan{},
 		instance.TrainingRun{},
+		modellibrary.Model{},
+		modellibrary.Version{},
+		modellibrary.Review{},
 		instance.ResearchBinding{},
 		instance.Notice{},
 		instance.NoticeBinding{},

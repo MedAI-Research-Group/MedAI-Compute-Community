@@ -59,7 +59,8 @@ func CheckNetworkIsolation(ctx context.Context, cli *engine.Client, id string) (
 				continue
 			}
 			src := filepath.Clean(m.Source)
-			if (m.Destination != "/data" && (m.RW || !strings.HasPrefix(m.Destination, "/datasets/"))) ||
+			library := strings.HasPrefix(m.Destination, "/datasets/") || strings.HasPrefix(m.Destination, "/models/")
+			if (m.Destination != "/data" && (m.RW || !library)) ||
 				src == "/" || src == "/var" || src == "/run" || src == "/var/run" || strings.HasPrefix(src, "/run/") || strings.HasPrefix(src, "/var/run/") || strings.HasSuffix(src, ".sock") {
 				return "", errors.New("隔离实例不允许挂载管理接口或未授权路径")
 			}

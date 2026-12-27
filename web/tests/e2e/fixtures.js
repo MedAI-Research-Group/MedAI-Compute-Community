@@ -44,7 +44,8 @@ const memberMenu = [
   menuItem('instance', '实例管理', 'Box'),
   menuItem('workDirectories', '工作目录', 'FolderOpened'),
   menuItem('transfers', '传输中心', 'Sort'),
-  menuItem('datasets', '数据集', 'Folder')
+  menuItem('datasets', '数据集', 'Folder'),
+  menuItem('models', '模型库', 'Box')
 ]
 const adminMenu = [
   ...memberMenu,
@@ -104,6 +105,9 @@ function apiResponse(url, role) {
     case '/api/instance/idle': return { instances: [] }
     case '/api/instance/computeQuota': return { accounts: [{ used: {}, reserved: {} }] }
     case '/api/instance/getAvailableNodes': return []
+    case '/api/models': return []
+    case '/api/models/quota': return { private: {}, public: {} }
+    case '/api/models/reviews': return []
     case '/api/instance/datasetLibrary': return {
       datasets: [], tasks: [], reviews: [], quota: { total: GiB, used: 0, reserved: 0, remaining: GiB }
     }

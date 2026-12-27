@@ -548,6 +548,16 @@
           </div>
         </div>
 
+        <div class="step-section">
+          <div class="step-header">
+            <el-icon class="step-icon" :class="{ completed: createForm.modelVersionIds.length }"><CircleCheck /></el-icon>
+            <span class="step-title">挂载模型（可选）</span>
+          </div>
+          <div class="step-content">
+            <ModelMountPicker v-if="createDialogVisible" ref="modelPicker" v-model="createForm.modelVersionIds" />
+          </div>
+        </div>
+
         <!-- 实例信息 -->
         <div class="step-section">
           <div class="step-header">
@@ -998,6 +1008,7 @@ import EnvironmentTools from './EnvironmentTools.vue'
 import { localDateTime } from '@/utils/hostFormat'
 import { getQuota } from '@/api/instance/computeQuota'
 import DatasetMountPicker from './datasetMountPicker.vue'
+import ModelMountPicker from '@/view/models/ModelMountPicker.vue'
 import { datasetMountPath } from '@/utils/datasetMount'
 
 // 全量引入格式化工具 请按需保留
@@ -1416,6 +1427,7 @@ const closeDetailShow = () => {
 
 // ============== 新建容器弹窗相关 ==============
 const createDialogVisible = ref(false)
+const modelPicker = ref()
 const datasetPicker = ref()
 const FileManager = defineAsyncComponent(() => import('@/components/fileManager/index.vue'))
 const workspaceInstance = ref(null)
@@ -1436,7 +1448,8 @@ const emptyCreateForm = () => ({
   remark: '',
   sshAuthMode: 'password',
   sshPassword: '',
-  mountedDatasets: []
+  mountedDatasets: [],
+  modelVersionIds: []
 })
 const createForm = ref(emptyCreateForm())
 const specMode = ref('preset')
@@ -1690,6 +1703,7 @@ const getRowClassName = ({ row }) => {
 // 是否可以提交
 const canSubmit = computed(() => {
   return userStore.canCreateInstances && !btnLoading.value && !nodesLoading.value && nodeQuery.value &&
+         (!createForm.value.modelVersionIds.length || modelPicker.value?.valid) &&
          (!createForm.value.mountedDatasets.length || datasetPicker.value?.valid) &&
          (!userStore.isSelfServiceMember || (systemDiskQuota.value && diskPolicy.value.configured && personalQuota.value?.available)) &&
          availableNodes.value.some((node) => node.id === createForm.value.nodeId) &&
@@ -1971,7 +1985,7 @@ const openTerminalDialog = async (row) => {
 
 function canInspectContainer(row) {
   if (userStore.isSelfServiceMember) return row.userId === userStore.userInfo.ID
-  return userStore.isAdmin && (!row.hasPrivateDatasets || row.userId === userStore.userInfo.ID)
+  return userStore.isAdmin && ((!row.hasPrivateDatasets && !row.hasPrivateModels) || row.userId === userStore.userInfo.ID)
 }
 
 function canShowSshConnection(row) {
@@ -2289,9 +2303,16 @@ const closeTerminal = () => {
 onMounted(() => {
   if (route.query.create === '1') {
     openCreateDialog()
-    const { create, datasetReference, ...query } = route.query
+    const { create, modelVersionId, datasetReference, ...query } = route.query
     if (datasetReference !== undefined) {
       createForm.value.mountedDatasets = [typeof datasetReference === 'string' ? datasetReference : '']
+    }
+    if (modelVersionId !== undefined) {
+      const ids = Array.isArray(modelVersionId) ? modelVersionId : [modelVersionId]
+      // Keep a removable invalid selection instead of silently creating without a requested mount.
+      createForm.value.modelVersionIds = [...new Set(ids.map(id =>
+        /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : 0
+      ))]
     }
     router.replace({ name: 'instance', query })
   }

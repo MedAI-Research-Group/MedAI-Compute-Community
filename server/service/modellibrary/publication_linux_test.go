@@ -1,0 +1,131 @@
+package modellibrary_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/checkpoint"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	lib "github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
+	"gorm.io/gorm"
+)
+
+func collection(t *testing.T, scope instance.DatasetVisibility, owner uint) string {
+	t.Helper()
+	s, err := filemanager.OpenDatasets(scope, owner, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	return s.LibraryRoot()
+}
+
+func TestModelPublicationIsolation(t *testing.T) {
+	db, root := library(t)
+	if err := db.AutoMigrate(&instance.Instance{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EVAL_DATASETS_ROOT", root)
+	private := collection(t, instance.DatasetPrivate, 7)
+	public := collection(t, instance.DatasetPublic, 0)
+	task := example()
+	task.Source = "workspace"
+	task.Files[0].Path = "weight.safetensors"
+	task.Training = &checkpoint.Index{Run: "private-experiment", Size: 3, Path: task.Files[0].Path, SHA256: task.Files[0].SHA256}
+	task.ApprovedBy = 99
+	task.Verified = true
+	task.Destination, _ = lib.Plan(db, task)
+	dir := filepath.Join(private, task.Destination)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, task.Files[0].Path), []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := lib.Register(t.Context(), db, task, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.ResolveMounts(db, 8, []uint{id}); err == nil {
+		t.Fatal("other member mounted private version")
+	}
+	mounts, err := lib.ResolveMounts(db, 7, []uint{id})
+	if err != nil || len(mounts) != 1 || !strings.HasPrefix(mounts[0].Target, "/models/private/") {
+		t.Fatal(mounts, err)
+	}
+	in := lib.Application{VersionID: id, Source: "synthetic", License: "CC0", Purpose: "training", Restrictions: "none"}
+	if _, err := lib.Apply(db, 8, in); err == nil {
+		t.Fatal("other member submitted a review")
+	}
+	r, err := lib.Apply(db, 7, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lib.ReviewFile(db, r.ID, "../weight.safetensors"); err == nil {
+		t.Fatal("opened outside manifest")
+	}
+	f, _, err := lib.ReviewFile(db, r.ID, "weight.safetensors")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	unavailable := func(context.Context, int64, func(string) error) error { return errors.New("no space") }
+	if err = lib.Decide(t.Context(), db, 99, r.ID, "approve", "", unavailable); err == nil {
+		t.Fatal("approved without public space")
+	}
+	if _, _, err = lib.ReviewFile(db, r.ID, "weight.safetensors"); err == nil {
+		t.Fatal("verification grant outlived review")
+	}
+	if got, err := lib.List(db, 8, false); err != nil || len(got) != 0 {
+		t.Fatalf("leaked draft: %v %v", got, err)
+	}
+	noUpload := func(*gorm.DB, uint) (bool, error) { return false, nil }
+	if err := lib.Remove(db, 7, false, 1, id, noUpload); err == nil {
+		t.Fatal("deleted retryable source")
+	}
+	space := func(_ context.Context, n int64, fn func(string) error) error {
+		if n != 3 {
+			t.Fatal(n)
+		}
+		return fn(public)
+	}
+	for range 2 {
+		if err = lib.Decide(t.Context(), db, 99, r.ID, "retry", "", space); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = lib.Remove(db, 7, false, 1, id, noUpload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("private version retained")
+	}
+	got, err := lib.List(db, 8, false)
+	if err != nil || len(got) != 1 || len(got[0].Versions) != 1 {
+		t.Fatal(got, err)
+	}
+	published := got[0].Versions[0]
+	if published.Training != nil || published.Source != "synthetic" || published.ID == id {
+		t.Fatal(published)
+	}
+	refs, err := lib.ResolveMounts(db, 8, []uint{published.ID})
+	if err != nil || len(refs) != 1 {
+		t.Fatal(refs, err)
+	}
+	b, err := os.ReadFile(filepath.Join(refs[0].Source, "weight.safetensors"))
+	if err != nil || string(b) != "abc" {
+		t.Fatal(string(b), err)
+	}
+	i := instance.Instance{ModelMounts: refs}
+	if err = db.Create(&i).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = lib.Remove(db, 99, true, got[0].ID, 0, noUpload); err == nil {
+		t.Fatal("deleted referenced version")
+	}
+}

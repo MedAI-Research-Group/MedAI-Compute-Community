@@ -254,34 +254,31 @@ func checkSubmission(ctx context.Context, r *model.TrainingRun, p *TrainingPrevi
 	if err != nil || user == "" || strings.HasPrefix(user, "0:") {
 		return errors.New("无法核实本人运行身份和 /data 挂载")
 	}
+	var directory model.WorkDirectory
+	if db.First(&directory, r.DirectoryID).Error != nil || directory.IdleSince != nil || directory.NodeID != node.ID {
+		return errors.New("工作目录已变化，请刷新")
+	}
+	if err := verifyModelBindings(db, r.OwnerID, inst.ModelMounts); err != nil {
+		return err
+	}
 	p.Mounts = []string{}
 	err = filemanager.WithStoredDatasetDirectories(r.OwnerID, inst.MigratedLegacy, inst.MountedDatasets, inst.DatasetMounts, func(mounts []model.DatasetMount) error {
-		if !slices.Equal(mounts, inst.DatasetMounts) || len(info.Mounts) != len(mounts)+1 {
+		if !slices.Equal(mounts, inst.DatasetMounts) {
 			return errTraining
 		}
+		mounts = slices.Concat(mounts, inst.ModelMounts)
+		if err := verifyContainerMounts(info.Mounts, directory.Path, mounts); err != nil {
+			return err
+		}
 		for _, m := range mounts {
-			found := false
-			for _, actual := range info.Mounts {
-				if actual.Type == "bind" && actual.Source == m.Source && actual.Destination == m.Target && !actual.RW {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return errTraining
-			}
 			p.Mounts = append(p.Mounts, m.Target)
 		}
 		return nil
 	})
 	if err != nil {
-		return errors.New("数据集权限或只读挂载已变化，请重新确认")
+		return errors.New("数据集或模型权限、只读挂载已变化，请重新确认")
 	}
 	// A preview must not count as activity or postpone idle reclamation.
-	var directory model.WorkDirectory
-	if db.First(&directory, r.DirectoryID).Error != nil || directory.IdleSince != nil || directory.NodeID != node.ID {
-		return errors.New("工作目录已变化，请刷新")
-	}
 	scope, err := openAuthorizedWorkDirectory(directory, r.OwnerID, false)
 	if err != nil {
 		return errors.New("无法打开本人工作目录")

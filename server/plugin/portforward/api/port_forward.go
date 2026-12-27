@@ -56,7 +56,7 @@ func validateRule(c *gin.Context, rule *model.PortForward) bool {
 func authorizeForwardTarget(c *gin.Context, rule *model.PortForward) bool {
 	var target instance.Instance
 	db := global.GVA_DB.WithContext(c.Request.Context())
-	if err := db.Select("id", "user_id", "dataset_mounts").Where("id = ?", rule.InstanceID).First(&target).Error; err != nil {
+	if err := db.Select("id", "user_id", "dataset_mounts", "model_mounts").Where("id = ?", rule.InstanceID).First(&target).Error; err != nil {
 		response.FailWithMessage("实例不可用", c)
 		return false
 	}
@@ -66,7 +66,7 @@ func authorizeForwardTarget(c *gin.Context, rule *model.PortForward) bool {
 		response.NoPermission(c)
 		return false
 	}
-	if target.HasPrivateDatasets() {
+	if target.HasPrivateDatasets() || target.HasPrivateModels() {
 		rule.OwnerID = userID
 	}
 	return true

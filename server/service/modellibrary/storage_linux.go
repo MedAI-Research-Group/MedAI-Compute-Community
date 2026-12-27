@@ -1,0 +1,267 @@
+package modellibrary
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+func Collection(visibility string, owner uint) (string, error) {
+	if visibility != "private" && visibility != "public" || (visibility == "public") != (owner == 0) {
+		return "", ErrDenied
+	}
+	scope, err := filemanager.OpenDatasets(instance.DatasetVisibility(visibility), owner, false)
+	if err != nil {
+		return "", ErrStorage
+	}
+	defer scope.Close()
+	return scope.LibraryRoot(), nil
+}
+
+func versionPath(m Model, v Version) (string, error) {
+	if v.ModelID != m.ID || v.Directory != v.TaskKey || !validDirectory(v.Directory) {
+		return "", ErrContent
+	}
+	collection, err := Collection(m.Visibility, m.OwnerID)
+	if err != nil {
+		return "", err
+	}
+	directory := filepath.Join(collection, ".models", v.Directory)
+	return directory, verifyRoot(directory)
+}
+
+func validDirectory(name string) bool {
+	prefix, n, ok := strings.Cut(name, "-")
+	if !ok || prefix != "task" && prefix != "review" {
+		return false
+	}
+	id, err := strconv.ParseUint(n, 10, 64)
+	return err == nil && id > 0 && strconv.FormatUint(id, 10) == n
+}
+
+func loadVersion(db *gorm.DB, id uint) (Model, Version, error) {
+	var m Model
+	var v Version
+	if id == 0 || db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&v, id).Error != nil || db.First(&m, v.ModelID).Error != nil {
+		return m, v, ErrDenied
+	}
+	return m, v, nil
+}
+
+// ResolveMounts runs inside instance admission's transaction. A version row
+// remains locked until the instance's binding is visible to deletion checks.
+func ResolveMounts(db *gorm.DB, owner uint, ids []uint) ([]instance.DatasetMount, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if owner == 0 {
+		return nil, ErrDenied
+	}
+	mounts := make([]instance.DatasetMount, 0, len(ids))
+	seen := map[uint]bool{}
+	for _, id := range ids {
+		m, v, err := loadVersion(db, id)
+		if err != nil || seen[id] || m.Visibility == "private" && m.OwnerID != owner {
+			return nil, fmt.Errorf("模型版本 #%d 不可用或重复，请核对归属和权限", id)
+		}
+		seen[id] = true
+		dir, err := versionPath(m, v)
+		if err != nil || verifyMount(db.Statement.Context, dir, v) != nil {
+			return nil, fmt.Errorf("模型版本 #%d 文件或读取权限已变化，请修复原版本", id)
+		}
+		mounts = append(mounts, instance.DatasetMount{Visibility: instance.DatasetVisibility(m.Visibility), Reference: fmt.Sprint(id), Source: dir, Target: v.target(m)})
+	}
+	return mounts, nil
+}
+
+func grantRead(dir string) error {
+	return filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && !entry.Type().IsRegular() {
+			return ErrContent
+		}
+		return filemanager.GrantModelRead(name, entry.IsDir())
+	})
+}
+
+func verifyMount(ctx context.Context, dir string, v Version) error {
+	total, err := ValidateManifest(v.Files)
+	if err != nil || total != v.Size {
+		return ErrContent
+	}
+	for _, f := range v.Files {
+		if f.SHA256 == "" {
+			return ErrContent
+		}
+	}
+	if _, err = VerifyDirectory(ctx, dir, v.Files); err != nil {
+		return err
+	}
+	return filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !filemanager.ModelReadable(name, info) {
+			return ErrDenied
+		}
+		return nil
+	})
+}
+
+func references(db *gorm.DB, viewer uint, all bool) (map[string][]Reference, error) {
+	var rows []instance.Instance
+	q := db.Select("id", "name", "user_id", "model_mounts").Where("model_mounts IS NOT NULL")
+	if !all {
+		q = q.Where("user_id = ?", viewer)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	refs := map[string][]Reference{}
+	for _, i := range rows {
+		ref := Reference{ID: i.ID}
+		if i.Name != nil {
+			ref.Name = *i.Name
+		}
+		for _, mount := range i.ModelMounts {
+			refs[mount.Reference] = append(refs[mount.Reference], ref)
+		}
+	}
+	return refs, nil
+}
+
+func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
+	models := []Model{}
+	if owner == 0 {
+		return nil, ErrDenied
+	}
+	if err := db.Where("(visibility = 'public' AND owner_id = 0) OR (visibility = 'private' AND owner_id = ?)", owner).Order("id DESC").Find(&models).Error; err != nil || len(models) == 0 {
+		return models, err
+	}
+	byID := map[uint]*Model{}
+	ids := make([]uint, 0, len(models))
+	for i := range models {
+		byID[models[i].ID] = &models[i]
+		ids = append(ids, models[i].ID)
+	}
+	var versions []Version
+	if err := db.Where("model_id IN ?", ids).Order("ready_at DESC, id DESC").Find(&versions).Error; err != nil {
+		return nil, err
+	}
+	refs, err := references(db, owner, admin)
+	if err != nil {
+		return nil, err
+	}
+	var reviews []Review
+	if err = db.Select("version_id", "status", "reason").Where("owner_id = ?", owner).Order("id").Find(&reviews).Error; err != nil {
+		return nil, err
+	}
+	latest := map[uint]Review{}
+	for _, r := range reviews {
+		latest[r.VersionID] = r
+	}
+	for _, v := range versions {
+		m := byID[v.ModelID]
+		v.MountPath = v.target(*m)
+		v.Instances = refs[fmt.Sprint(v.ID)]
+		if v.Instances == nil {
+			v.Instances = []Reference{}
+		}
+		if m.Visibility == "public" {
+			v.Training = nil
+		} else if r, ok := latest[v.ID]; ok {
+			v.ReviewStatus = r.Status
+			v.ReviewReason = r.Reason
+		}
+		m.Versions = append(m.Versions, v)
+	}
+	return models, nil
+}
+
+// Remove holds the same row locks as admission and review submission. Hide
+// content in the database before unlinking so a rollback never loses files.
+func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading func(*gorm.DB, uint) (bool, error)) error {
+	var paths []string
+	remove := func(tx *gorm.DB) error {
+		var m Model
+		if modelID == 0 || tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, modelID).Error != nil ||
+			m.Visibility == "public" && !admin || m.Visibility == "private" && m.OwnerID != owner {
+			return ErrDenied
+		}
+		var versions []Version
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("model_id = ?", modelID).Find(&versions).Error; err != nil {
+			return err
+		}
+		whole := versionID == 0 || len(versions) == 1
+		if whole {
+			busy, err := uploading(tx, modelID)
+			if err != nil {
+				return err
+			}
+			if busy {
+				return Message("尚有新版本传输未结束，请先处理传输任务")
+			}
+		}
+		refs, err := references(tx, owner, true)
+		if err != nil {
+			return err
+		}
+		for _, v := range versions {
+			if versionID != 0 && v.ID != versionID {
+				continue
+			}
+			if len(refs[fmt.Sprint(v.ID)]) > 0 {
+				return Message("运行中或已停止的实例仍在引用该模型版本")
+			}
+			var n int64
+			if err = tx.Model(&Review{}).Where("version_id = ? AND status IN ?", v.ID, []string{"pending", "publishing", "failed"}).Count(&n).Error; err != nil {
+				return err
+			}
+			if n != 0 {
+				return Message("请先完成公开审核、重试或终止发布")
+			}
+			p, err := versionPath(m, v)
+			if err != nil {
+				return err
+			}
+			paths = append(paths, p)
+			if err = tx.Delete(&v).Error; err != nil {
+				return err
+			}
+		}
+		if len(paths) == 0 {
+			return ErrDenied
+		}
+		if whole {
+			return tx.Delete(&m).Error
+		}
+		return nil
+	}
+	// Serialize with transfer submission so a new version cannot enter
+	// approval between the outstanding-task check and deleting the model.
+	err := filemanager.WithDatasetMutation(func() error { return db.Transaction(remove) })
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		if err = os.RemoveAll(p); err != nil {
+			return Message("版本已下架，部分文件清理失败，请联系管理员")
+		}
+	}
+	return nil
+}

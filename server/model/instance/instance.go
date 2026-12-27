@@ -27,6 +27,8 @@ type Instance struct {
 	SpecMode              string  `json:"specMode" form:"mode" gorm:"size:16;default:preset"`
 	CustomSpec
 	MountedDatasets []string       `json:"mountedDatasets" gorm:"type:text;serializer:json"`
+	ModelVersionIDs []uint         `json:"-" gorm:"-"`
+	ModelMounts     []DatasetMount `json:"-" gorm:"type:text;serializer:json"`
 	DatasetMounts   []DatasetMount `json:"-" gorm:"type:text;serializer:json"`
 	WorkDirectoryID *uint          `json:"-" gorm:"index"`
 	ProvisionedSpec *ResourceSpec  `json:"-" gorm:"type:text;serializer:json"`

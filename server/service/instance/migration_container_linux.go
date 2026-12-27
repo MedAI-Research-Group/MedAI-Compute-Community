@@ -79,6 +79,7 @@ func (j *workspaceMigration) checkContainers(ctx context.Context, db *gorm.DB, a
 		config.migrationPath = r.Path
 		config.runtimeID = r.Target
 		config.DatasetMounts = r.Resolved
+		config.ModelMounts = r.ModelMounts
 		config.GPUDeviceIDs = inst.GPUDeviceIDs
 		id, err = dockerService.CreateContainer(ctx, &node, config)
 		if err != nil {
@@ -93,22 +94,13 @@ func (j *workspaceMigration) checkContainers(ctx context.Context, db *gorm.DB, a
 		return errors.New("replacement_changed")
 	}
 	var groups []string
-	if len(r.Resolved) > 0 {
+	if len(r.Resolved)+len(r.ModelMounts) > 0 {
 		groups = []string{strconv.Itoa(datasetReaderGID)}
 	}
-	if !slices.Equal(groups, c.HostConfig.GroupAdd) || len(c.Mounts) != len(r.Resolved)+1 {
+	if !slices.Equal(groups, c.HostConfig.GroupAdd) || verifyContainerMounts(c.Mounts, r.Path, slices.Concat(r.Resolved, r.ModelMounts)) != nil {
 		return errors.New("replacement_mounts")
 	}
-	expected := map[string]string{"/data": r.Path}
-	for _, m := range r.Resolved {
-		expected[m.Target] = m.Source
-	}
-	for _, m := range c.Mounts {
-		if expected[m.Destination] == "" || m.Type != "bind" || m.Source != expected[m.Destination] || m.RW != (m.Destination == "/data") {
-			return errors.New("replacement_mounts")
-		}
-		delete(expected, m.Destination)
-	}
+
 	if apply {
 		if _, err := CheckNetworkIsolation(ctx, cli, c.ID); err != nil {
 			return errors.New("network_unverified")

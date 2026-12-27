@@ -14,7 +14,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 )
 
-var errMemberMounts = errors.New("无法核实实例挂载，请联系管理员核对工作目录和数据集")
+var errMemberMounts = errors.New("无法核实实例挂载，请联系管理员核对工作目录、数据集和模型")
 
 // Keep the dataset paths pinned until Docker has opened them. A new member
 // grant alone does not make a legacy container safe to run.
@@ -63,32 +63,25 @@ func withVerifiedActivation(ctx context.Context, inst *model.Instance, node *com
 		return errRuntimeIdentity
 	}
 	var groups []string
-	if len(inst.DatasetMounts) > 0 {
+	if len(inst.DatasetMounts)+len(inst.ModelMounts) > 0 {
 		groups = []string{strconv.Itoa(datasetReaderGID)}
 	}
 	if !slices.Equal(c.HostConfig.GroupAdd, groups) {
 		return errRuntimeIdentity
+	}
+	if err := verifyModelBindings(db, owner, inst.ModelMounts); err != nil {
+		return err
 	}
 	verified := false
 	err = filemanager.WithStoredDatasetDirectories(owner, inst.MigratedLegacy || unmeteredAdmin, inst.MountedDatasets, inst.DatasetMounts, func(mounts []model.DatasetMount) error {
 		if !slices.Equal(mounts, inst.DatasetMounts) {
 			return errMemberMounts
 		}
-		expected := map[string]string{"/data": dir.Path}
-		for _, m := range mounts {
-			expected[m.Target] = m.Source
-		}
-		for _, m := range c.Mounts {
-			source, ok := expected[m.Destination]
-			if !ok || m.Type != "bind" || m.Source != source || m.RW != (m.Destination == "/data") {
-				return errMemberMounts
-			}
-			delete(expected, m.Destination)
-		}
-		if len(expected) != 0 {
-			return errMemberMounts
-		}
 		verified = true
+		if err := verifyContainerMounts(c.Mounts, dir.Path, slices.Concat(mounts, inst.ModelMounts)); err != nil {
+			return err
+		}
+
 		return activate()
 	})
 	if !verified {

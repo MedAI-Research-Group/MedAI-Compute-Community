@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -110,6 +111,14 @@ func recoverProvision(ctx context.Context, inst *model.Instance) error {
 	}
 	state := details.State
 	if state.Running && state.Status == "running" && !state.Restarting && !state.Paused {
+		if len(inst.ModelMounts) > 0 {
+			if err := verifyModelBindings(db, identity.OwnerID, inst.ModelMounts); err != nil {
+				return err
+			}
+			if err := verifyContainerMounts(details.Mounts, path, slices.Concat(inst.DatasetMounts, inst.ModelMounts)); err != nil {
+				return err
+			}
+		}
 		scope, err := openWorkDirectory(path)
 		if err != nil {
 			return ErrWorkDirectoryUnavailable

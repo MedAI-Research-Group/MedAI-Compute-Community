@@ -34,6 +34,9 @@ func trainingCipher() (cipher.AEAD, error) {
 // command to immutable submission data and the exact approved source session.
 func trainingAAD(r *model.TrainingRun, inst model.Instance, q *model.GPURequest) []byte {
 	b, _ := json.Marshal([]any{"training-v1", r.Run, r.RequestHash, r.OwnerID, r.OwnerUUID, r.SessionVersion, r.NodeID, r.InstanceID, r.DirectoryID, r.Container, r.Boot, r.Image, r.Project, r.Cards, r.Notification, inst.MountedDatasets, inst.DatasetMounts})
+	if len(inst.ModelMounts) > 0 {
+		b, _ = json.Marshal([]any{"training-models-v1", json.RawMessage(b), inst.ModelMounts})
+	}
 	// Keep legacy immediate single-card ciphertext readable. Schedule changes
 	// require authenticating the old envelope and sealing a new one.
 	if r.Cards == 2 || q.StartsAt != nil || q.EndsAt != nil || q.ShortJob {

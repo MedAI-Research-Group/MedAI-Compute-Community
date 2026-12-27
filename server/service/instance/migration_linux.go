@@ -112,7 +112,7 @@ func switchWorkspace(ctx context.Context, root *os.File, req MigrationRequest, c
 	r := j.Before
 	if req.Approve != r.Approval || r.approval() != r.Approval || r.Directory != current.Directory || r.Node != current.Node || r.Instance != current.Instance ||
 		r.Owner != current.Owner || r.Role != current.Role || r.Account != current.Account || r.Target != current.Target || r.Path != current.Path || r.Stage != current.Stage ||
-		r.LimitGiB != current.LimitGiB || !current.Enforced || current.Digest != r.Digest || !slices.Equal(current.Resolved, r.Resolved) {
+		r.LimitGiB != current.LimitGiB || !current.Enforced || current.Digest != r.Digest || !slices.Equal(current.Resolved, r.Resolved) || !slices.Equal(current.ModelMounts, r.ModelMounts) {
 		return "", errors.New("approval_changed")
 	}
 	switch current.Reason {
