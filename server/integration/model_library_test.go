@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modeldelivery"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
@@ -42,13 +43,26 @@ func TestModelLibrary(t *testing.T) {
 	if _, err := modeldelivery.Plan(t.Context(), &j); err == nil {
 		t.Fatal("forged public target")
 	}
+	adminID, _ := f.tokenFor(t, system.MedAIAdminAuthority)
+	direct := j.Request
+	direct.Files = append([]transfer.File(nil), j.Files...)
+	direct.Action, direct.Reason = "submit", "公共基线"
+	if _, err := transfer.Action(t.Context(), owner, true, direct); err == nil {
+		t.Fatal("forged administrator flag opened the public target")
+	}
+	publicJob, err := transfer.Action(t.Context(), adminID, true, direct)
+	if err != nil || publicJob.State != "pending" || publicJob.Visibility != "public" || len(get(other)) != 0 {
+		t.Fatal("administrator public transfer admission", publicJob, err)
+	}
+	if _, err = transfer.Action(t.Context(), adminID, true, transfer.Request{Action: "withdraw", ID: publicJob.ID}); err != nil {
+		t.Fatal(err)
+	}
 	j.Visibility = "private"
 	rec := transfer.Record{OwnerID: owner, Key: uuid.NewString(), State: j.State, Job: j}
 	if err := f.db.Create(&rec).Error; err != nil {
 		t.Fatal(err)
 	}
 	j.ID = rec.ID
-	var err error
 	j.Destination, err = modeldelivery.Plan(t.Context(), &j)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +98,14 @@ func TestModelLibrary(t *testing.T) {
 	if len(own) != 1 || len(own[0].Versions) != 1 || own[0].Versions[0].ID != id || len(get(other)) != 0 || len(get(f.admin)) != 0 {
 		t.Fatalf("incorrect scope %+v", own)
 	}
+	removal := map[string]any{"modelId": own[0].ID, "versionId": id, "confirm": true}
+	// A lost response must not let deletion race receipt recovery, even for
+	// the first upload whose request has no model ID yet.
+	expectFileResponse(t, f.json("DELETE", "/models", member, removal), 7, nil)
+	rec.Job.State, rec.State = "done", "done"
+	if err := f.db.Save(&rec).Error; err != nil {
+		t.Fatal(err)
+	}
 	review := map[string]any{"versionId": id, "source": "synthetic", "license": "CC0", "purpose": "training", "restrictions": "none"}
 	post := func(path, token string, body any, code int, dst any) {
 		t.Helper()
@@ -92,7 +114,9 @@ func TestModelLibrary(t *testing.T) {
 	var r modellibrary.Review
 	post("", other, review, 7, nil)
 	post("", member, review, 0, &r)
-	removal := map[string]any{"modelId": own[0].ID, "versionId": id, "confirm": true}
+	if !get(member)[0].Versions[0].ReviewActive {
+		t.Fatal("pending review did not protect the selected version")
+	}
 	expectFileResponse(t, f.json("DELETE", "/models", member, removal), 7, nil)
 	url := fmt.Sprintf("/models/reviews/file?id=%d&path=%s", r.ID, file.Path)
 	expectFileResponse(t, f.call("GET", url, other, "", nil, nil), 7, nil)

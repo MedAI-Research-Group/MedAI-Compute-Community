@@ -265,13 +265,13 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 	hostConfig.SecurityOpt = []string{"no-new-privileges=true"}
 	hostConfig.CapDrop = []string{"ALL"}
 	resources := slices.Concat(config.DatasetMounts, config.ModelMounts)
-	if len(resources) > 0 {
+	hostConfig.GroupAdd = resourceReaderGroups(resources)
+	if len(hostConfig.GroupAdd) > 0 {
 		// Dedicated ACL reader group, never the service or Docker group.
 		groups, groupErr := os.Getgroups()
 		if groupErr != nil || os.Getegid() == datasetReaderGID || slices.Contains(groups, datasetReaderGID) {
 			return "", errRuntimeIdentity
 		}
-		hostConfig.GroupAdd = []string{strconv.Itoa(datasetReaderGID)}
 	}
 	if config.migrationPath == "" && config.retainedPath == "" {
 		storage, name, storageErr := openWorkDirectoryStorage(dataPath)

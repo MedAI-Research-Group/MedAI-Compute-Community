@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -186,6 +187,7 @@ func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
 			v.Training = nil
 		} else if r, ok := latest[v.ID]; ok {
 			v.ReviewStatus = r.Status
+			v.ReviewActive = slices.Contains(activeReviewStates, r.Status)
 			v.ReviewReason = r.Reason
 		}
 		m.Versions = append(m.Versions, v)
@@ -195,7 +197,7 @@ func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
 
 // Remove holds the same row locks as admission and review submission. Hide
 // content in the database before unlinking so a rollback never loses files.
-func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading func(*gorm.DB, uint) (bool, error)) error {
+func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading func(*gorm.DB, uint, map[string]bool) (bool, error)) error {
 	var paths []string
 	remove := func(tx *gorm.DB) error {
 		var m Model
@@ -208,14 +210,22 @@ func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, upload
 			return err
 		}
 		whole := versionID == 0 || len(versions) == 1
+		keys := make(map[string]bool)
+		for _, v := range versions {
+			if versionID == 0 || v.ID == versionID {
+				keys[v.TaskKey] = true
+			}
+		}
+		var deletingModel uint
 		if whole {
-			busy, err := uploading(tx, modelID)
-			if err != nil {
-				return err
-			}
-			if busy {
-				return Message("尚有新版本传输未结束，请先处理传输任务")
-			}
+			deletingModel = modelID
+		}
+		busy, err := uploading(tx, deletingModel, keys)
+		if err != nil {
+			return err
+		}
+		if busy {
+			return Message("尚有新版本传输未结束，请先处理传输任务")
 		}
 		refs, err := references(tx, owner, true)
 		if err != nil {
@@ -229,7 +239,7 @@ func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, upload
 				return Message("运行中或已停止的实例仍在引用该模型版本")
 			}
 			var n int64
-			if err = tx.Model(&Review{}).Where("version_id = ? AND status IN ?", v.ID, []string{"pending", "publishing", "failed"}).Count(&n).Error; err != nil {
+			if err = tx.Model(&Review{}).Where("version_id = ? AND status IN ?", v.ID, activeReviewStates).Count(&n).Error; err != nil {
 				return err
 			}
 			if n != 0 {

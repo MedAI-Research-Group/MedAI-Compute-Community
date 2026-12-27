@@ -92,12 +92,18 @@ func (*InstanceApi) DeleteModel(c *gin.Context) {
 	if !modelInput(c, &in) {
 		return
 	}
+	c.Set("auditID", in.ModelID)
+	c.Set("modelTarget", fmt.Sprintf("model/%d/version/%d", in.ModelID, in.VersionID))
+	db := modelDB(c)
+	var m lib.Model
+	if in.ModelID != 0 && db.Select("owner_id").First(&m, in.ModelID).Error == nil {
+		c.Set("auditOwnerID", m.OwnerID)
+	}
 	if in.ModelID == 0 || !in.Confirm {
 		response.FailWithMessage("请先确认删除范围", c)
 		return
 	}
-	c.Set("modelTarget", fmt.Sprintf("model/%d/version/%d", in.ModelID, in.VersionID))
-	err := lib.Remove(modelDB(c), utils.GetUserID(c), modelAdmin(c), in.ModelID, in.VersionID, modeldelivery.Uploading)
+	err := lib.Remove(db, utils.GetUserID(c), modelAdmin(c), in.ModelID, in.VersionID, modeldelivery.Uploading)
 	modelResult(c, gin.H{}, err)
 }
 
@@ -106,9 +112,21 @@ func (*InstanceApi) ApplyForPublication(c *gin.Context) {
 	if !modelInput(c, &in) {
 		return
 	}
-	c.Set("modelTarget", fmt.Sprintf("model/version/%d", in.VersionID))
-	c.Set("auditOwnerID", utils.GetUserID(c))
-	r, err := lib.Apply(modelDB(c), utils.GetUserID(c), in)
+	c.Set("auditID", in.VersionID)
+	db := modelDB(c)
+	r, err := lib.Apply(db, utils.GetUserID(c), in)
+	if err == nil {
+		setReviewTarget(c, r)
+	} else {
+		// A denied application may refer to another member's version.
+		c.Set("modelTarget", fmt.Sprintf("model/version/%d", in.VersionID))
+		var m lib.Model
+		version := db.Model(&lib.Version{}).Select("model_id").Where("id = ?", in.VersionID)
+		if in.VersionID != 0 && db.Select("id", "owner_id").Where("id = (?)", version).First(&m).Error == nil {
+			c.Set("auditOwnerID", m.OwnerID)
+			c.Set("modelTarget", fmt.Sprintf("model/%d/version/%d", m.ID, in.VersionID))
+		}
+	}
 	modelResult(c, r, err)
 }
 
@@ -125,11 +143,16 @@ func (*InstanceApi) ModelReviews(c *gin.Context) {
 	response.OkWithData(rows, c)
 }
 
+func setReviewTarget(c *gin.Context, review lib.Review) {
+	c.Set("auditOwnerID", review.OwnerID)
+	c.Set("modelTarget", fmt.Sprintf("model/%d/version/%d/review/%d", review.ModelID, review.VersionID, review.ID))
+}
+
 func reviewAudit(c *gin.Context, db *gorm.DB, id uint) {
+	c.Set("auditID", id)
 	var review lib.Review
-	if id != 0 && db.Select("version_id", "owner_id", "model_id").First(&review, id).Error == nil {
-		c.Set("auditOwnerID", review.OwnerID)
-		c.Set("modelTarget", fmt.Sprintf("model/%d/version/%d/review/%d", review.ModelID, review.VersionID, id))
+	if id != 0 && db.Select("id", "version_id", "owner_id", "model_id").First(&review, id).Error == nil {
+		setReviewTarget(c, review)
 	}
 }
 
@@ -180,15 +203,13 @@ func (*InstanceApi) DecideModelReview(c *gin.Context) {
 	if !modelInput(c, &in) {
 		return
 	}
-	switch in.Action {
-	case "approve", "reject", "retry", "terminate":
-		c.Set("modelDecision", in.Action)
-	default:
+	db := modelDB(c)
+	reviewAudit(c, db, in.ID)
+	if !lib.ValidDecision(in.Action) {
 		response.FailWithMessage("未知的审核操作", c)
 		return
 	}
-	db := modelDB(c)
-	reviewAudit(c, db, in.ID)
+	c.Set("modelDecision", in.Action)
 	err := lib.Decide(c.Request.Context(), db, utils.GetUserID(c), in.ID, in.Action, in.Reason, withModelSpace)
 	modelResult(c, gin.H{}, err)
 }

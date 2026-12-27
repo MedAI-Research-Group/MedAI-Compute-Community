@@ -237,6 +237,8 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 		e.OwnerID = c.GetUint("auditOwnerID")
 		if target := c.GetString("modelTarget"); target != "" {
 			e.Target = target
+		} else if id != 0 && (e.Action == "model.review" || e.Action == "model.verify") {
+			e.Target = fmt.Sprintf("model/review/%d", id)
 		}
 		e.Policy = c.GetString("modelDecision")
 	}
@@ -475,7 +477,7 @@ func recordInstance(c *gin.Context, e system.ComputeEvent, id uint) {
 
 func saveAudit(c *gin.Context, e system.ComputeEvent) {
 	record := system.SysOperationRecord{Path: c.FullPath(), Method: c.Request.Method, Status: c.Writer.Status(), UserID: int(e.ActorID)}
-	if strings.Contains(c.FullPath(), "/files/") || e.Action == "dataset.access" {
+	if strings.Contains(c.FullPath(), "/files/") || e.Action == "dataset.access" || e.Action == "model.verify" {
 		record.Body, record.Resp = "[文件内容已省略]", "[文件内容已省略]"
 		name := c.GetString("auditFile")
 		if name == "" {

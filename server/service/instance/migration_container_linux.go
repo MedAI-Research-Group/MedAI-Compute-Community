@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -93,11 +92,8 @@ func (j *workspaceMigration) checkContainers(ctx context.Context, db *gorm.DB, a
 		c.HostConfig.NanoCPUs != j.Spec.CpuCores*1e9 || c.HostConfig.Memory != j.Spec.MemoryGb<<30 {
 		return errors.New("replacement_changed")
 	}
-	var groups []string
-	if len(r.Resolved)+len(r.ModelMounts) > 0 {
-		groups = []string{strconv.Itoa(datasetReaderGID)}
-	}
-	if !slices.Equal(groups, c.HostConfig.GroupAdd) || verifyContainerMounts(c.Mounts, r.Path, slices.Concat(r.Resolved, r.ModelMounts)) != nil {
+	resources := slices.Concat(r.Resolved, r.ModelMounts)
+	if !slices.Equal(resourceReaderGroups(resources), c.HostConfig.GroupAdd) || verifyContainerMounts(c.Mounts, r.Path, resources) != nil {
 		return errors.New("replacement_mounts")
 	}
 

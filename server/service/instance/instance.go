@@ -18,6 +18,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	portService "github.com/flipped-aurora/gin-vue-admin/server/plugin/portforward/service"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -248,7 +249,7 @@ func provisionInstance(ctx context.Context, inst *instanceModel.Instance, passwo
 		}
 		// Hold version locks through the creation of the durable reference.
 		return db.Transaction(func(tx *gorm.DB) error {
-			mounts, err := resolveModelMounts(tx, identity.OwnerID, inst.ModelVersionIDs)
+			mounts, err := modellibrary.ResolveMounts(tx, identity.OwnerID, inst.ModelVersionIDs)
 			if err != nil {
 				return err
 			}
@@ -309,6 +310,9 @@ func provisionInstance(ctx context.Context, inst *instanceModel.Instance, passwo
 	// 7. 创建Docker容器
 	containerID, err := dockerService.CreateContainer(ctx, node, containerConfig)
 	if err != nil {
+		if len(inst.ModelMounts) != 0 && strings.Contains(err.Error(), filemanager.DatasetRoot()) {
+			err = errors.New("模型挂载失败，请核对版本文件和读取权限")
+		}
 		return errors.Join(fmt.Errorf("创建Docker容器失败: %w", err),
 			finishFailedProvision(inst, containerID, containerName, containerConfig.workspacePath))
 	}
@@ -516,8 +520,8 @@ func (inst *InstanceWithUser) ShowDatasetsTo(userID uint) {
 		if mount.Visibility != instanceModel.DatasetPublic && !inst.Instance.CanReadContainer(userID, false) {
 			continue
 		}
-		if id, err := strconv.ParseUint(mount.Reference, 10, strconv.IntSize); err == nil && id != 0 {
-			inst.ModelVersionIDs = append(inst.ModelVersionIDs, uint(id))
+		if id, ok := instanceModel.ModelVersionID(mount.Reference); ok {
+			inst.ModelVersionIDs = append(inst.ModelVersionIDs, id)
 		}
 	}
 	inst.HasPrivateDatasets = inst.Instance.HasPrivateDatasets()

@@ -73,10 +73,17 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	defer f.Close()
+	first := make([]byte, 1)
+	if n, err := f.Read(first); err != nil || n != 1 || first[0] != 'a' {
+		t.Fatal("cannot begin review download", err)
+	}
 	unavailable := func(context.Context, int64, func(string) error) error { return errors.New("no space") }
 	if err = lib.Decide(t.Context(), db, 99, r.ID, "approve", "", unavailable); err == nil {
 		t.Fatal("approved without public space")
+	}
+	if n, err := f.Read(first); n != 0 || err == nil {
+		t.Fatal("active download continued after review ended")
 	}
 	if _, _, err = lib.ReviewFile(db, r.ID, "weight.safetensors"); err == nil {
 		t.Fatal("verification grant outlived review")
@@ -84,7 +91,7 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if got, err := lib.List(db, 8, false); err != nil || len(got) != 0 {
 		t.Fatalf("leaked draft: %v %v", got, err)
 	}
-	noUpload := func(*gorm.DB, uint) (bool, error) { return false, nil }
+	noUpload := func(*gorm.DB, uint, map[string]bool) (bool, error) { return false, nil }
 	if err := lib.Remove(db, 7, false, 1, id, noUpload); err == nil {
 		t.Fatal("deleted retryable source")
 	}

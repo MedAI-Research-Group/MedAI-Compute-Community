@@ -7,4 +7,5 @@ import (
 
 func init() {
 	transfer.Register("model", modeldelivery.Plan, modeldelivery.Commit)
+	transfer.RegisterVerifier("model", modeldelivery.Verify)
 }

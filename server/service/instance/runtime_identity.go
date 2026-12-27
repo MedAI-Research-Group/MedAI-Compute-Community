@@ -22,6 +22,13 @@ const (
 
 var errRuntimeIdentity = errors.New("账号运行身份缺失或冲突，请联系管理员核对账号和宿主机 UID/GID 保留范围")
 
+func resourceReaderGroups(resources []model.DatasetMount) []string {
+	if len(resources) == 0 {
+		return nil
+	}
+	return []string{strconv.Itoa(datasetReaderGID)}
+}
+
 func isRuntimeID(id int) bool { return id > runtimeIDBase && id <= runtimeIDBase+maxRuntimeOwner }
 
 // The reserved interval is part of the storage format. Never wrap, probe

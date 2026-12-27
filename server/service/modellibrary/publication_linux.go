@@ -25,8 +25,9 @@ type Application struct {
 }
 
 var (
-	errDecision    = Message("审核状态已变化，请刷新后重试")
-	errPublication = Message("公开发布失败，请核对公开配额、文件、模型名称和版本后重试或终止")
+	activeReviewStates = []string{"pending", "publishing", "failed"}
+	errDecision        = Message("审核状态已变化，请刷新后重试")
+	errPublication     = Message("公开发布失败，请核对公开配额、文件、模型名称和版本后重试或终止")
 )
 
 func Apply(db *gorm.DB, owner uint, in Application) (Review, error) {
@@ -83,9 +84,32 @@ func reviewed(db *gorm.DB, r Review) (Version, string, error) {
 	return v, dir, err
 }
 
+// The storage controller owns all open review streams. Register a stream
+// before the last database check, so a concurrent decision either closes it
+// here or is observed by that check. Do not expose os.File.WriteTo.
+var reviewStreams sync.Map // *reviewStream -> review ID
+
+type reviewStream struct{ file *os.File }
+
+func (s *reviewStream) Read(p []byte) (int, error) { return s.file.Read(p) }
+
+func (s *reviewStream) Close() error {
+	reviewStreams.Delete(s)
+	return s.file.Close()
+}
+
+func revokeStreams(id uint) {
+	reviewStreams.Range(func(key, value any) bool {
+		if value == id {
+			_ = key.(*reviewStream).Close()
+		}
+		return true
+	})
+}
+
 // The reviewer can open a file from the exact approved manifest only while
 // a decision is outstanding. The owner directory is never a download root.
-func ReviewFile(db *gorm.DB, id uint, name string) (*os.File, int64, error) {
+func ReviewFile(db *gorm.DB, id uint, name string) (io.ReadCloser, int64, error) {
 	var r Review
 	if id == 0 || !validRelativePath(name) || db.Where("status = ?", "pending").First(&r, id).Error != nil {
 		return nil, 0, ErrDenied
@@ -112,11 +136,13 @@ func ReviewFile(db *gorm.DB, id uint, name string) (*os.File, int64, error) {
 			return nil, 0, ErrContent
 		}
 		info, err := f.Stat()
+		stream := &reviewStream{file: f}
+		reviewStreams.Store(stream, id)
 		if err != nil || !os.SameFile(info, before) || db.Where("status = ?", "pending").First(&r, id).Error != nil {
-			f.Close()
+			stream.Close()
 			return nil, 0, ErrDenied
 		}
-		return f, info.Size(), nil
+		return stream, info.Size(), nil
 	}
 	return nil, 0, ErrDenied
 }
@@ -124,8 +150,19 @@ func ReviewFile(db *gorm.DB, id uint, name string) (*os.File, int64, error) {
 type PublicSpace func(context.Context, int64, func(string) error) error
 
 // A single storage controller owns this filesystem. After process recovery a
-// retry of a 'publishing' review can finish its already copied directory.
+// retry of a 'publishing' review can safely replace an interrupted copy.
 var publishers [64]sync.Mutex
+
+// Map each allowed decision and current state to its destination. Repeating
+// approval after the response was lost must not publish a second copy.
+var reviewTransitions = map[string]map[string]string{
+	"approve":   {"pending": "publishing", "published": "published"},
+	"reject":    {"pending": "rejected"},
+	"retry":     {"failed": "publishing", "publishing": "publishing", "published": "published"},
+	"terminate": {"failed": "terminated", "publishing": "terminated"},
+}
+
+func ValidDecision(action string) bool { return reviewTransitions[action] != nil }
 
 func Decide(ctx context.Context, db *gorm.DB, actor, id uint, action, reason string, space PublicSpace) error {
 	if id == 0 || actor == 0 {
@@ -138,35 +175,25 @@ func Decide(ctx context.Context, db *gorm.DB, actor, id uint, action, reason str
 	if db.First(&r, id).Error != nil {
 		return ErrDenied
 	}
-	next := ""
-	reason = strings.TrimSpace(reason)
-	switch action {
-	case "reject", "terminate":
+	next := reviewTransitions[action][r.Status]
+	switch next {
+	case "":
+		return errDecision
+	case "published":
+		return nil
+	case "rejected", "terminated":
+		reason = strings.TrimSpace(reason)
 		if reason == "" || utf8.RuneCountInString(reason) > 2000 {
 			return Message("请填写原因，最多 2000 字")
 		}
-		if action == "reject" && r.Status == "pending" {
-			next = "rejected"
-		}
-		if action == "terminate" && (r.Status == "failed" || r.Status == "publishing") {
-			next = "terminated"
-		}
-	case "approve", "retry":
-		if r.Status == "published" {
-			return nil
-		}
-		if action == "approve" && r.Status == "pending" || action == "retry" && (r.Status == "failed" || r.Status == "publishing") {
-			next = "publishing"
-		}
+	case "publishing":
 		reason = ""
-	}
-	if next == "" {
-		return errDecision
 	}
 	change := db.Model(&Review{}).Where("id = ? AND status = ?", r.ID, r.Status).Updates(map[string]any{"status": next, "reason": reason, "reviewer_id": actor})
 	if change.Error != nil || change.RowsAffected != 1 {
 		return errDecision
 	}
+	revokeStreams(id)
 	if next != "publishing" {
 		if next == "terminated" {
 			cleanUnpublished(r.ID)

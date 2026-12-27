@@ -81,6 +81,26 @@ func TestVerifyDirectory(t *testing.T) {
 	}
 }
 
+func TestStagedShardIndices(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files := []File{
+		writeModelFile(t, dir, "net/model.safetensors.index.json", `{"weight_map":{"a":"shard.safetensors"}}`),
+		writeModelFile(t, dir, "other/shard.safetensors", "abc"),
+	}
+	if err := VerifyIndices(t.Context(), root, files); err == nil {
+		t.Fatal("accepted missing shard before publishing a transfer")
+	}
+	files = append(files, writeModelFile(t, dir, "net/shard.safetensors", "xyz"))
+	if err := VerifyIndices(t.Context(), root, files); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestVerifyDirectoryRejectsLinks(t *testing.T) {
 	for kind, link := range map[string]func(string, string) error{"symlink": os.Symlink, "hardlink": os.Link} {
 		t.Run(kind, func(t *testing.T) {

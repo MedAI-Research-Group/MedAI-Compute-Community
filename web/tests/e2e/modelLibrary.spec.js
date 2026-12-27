@@ -113,6 +113,7 @@ for (const width of [1440, 390]) {
       const item = structuredClone(personal)
       await page.route('**/api/models/reviews', route => {
         item.versions[1].reviewStatus = 'pending'
+        item.versions[1].reviewActive = true
         return reply(route, { id: 51 })
       })
       await openLibrary(page, [item])

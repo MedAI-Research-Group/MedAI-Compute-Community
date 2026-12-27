@@ -39,6 +39,15 @@ func DatasetVersionID(reference string) (uint, bool) {
 	if !found || (scope != string(DatasetPublic) && scope != string(DatasetPrivate)) {
 		return 0, false
 	}
+	return decimalVersionID(number)
+}
+
+// ModelVersionID parses the bare decimal reference stored for a model mount.
+func ModelVersionID(reference string) (uint, bool) {
+	return decimalVersionID(reference)
+}
+
+func decimalVersionID(number string) (uint, bool) {
 	id, err := strconv.ParseUint(number, 10, strconv.IntSize)
 	return uint(id), err == nil && id != 0 && number == strconv.FormatUint(id, 10)
 }

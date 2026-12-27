@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
@@ -62,30 +61,33 @@ func withVerifiedActivation(ctx context.Context, inst *model.Instance, node *com
 		c.Config.User != fmt.Sprintf("%d:%d", *dir.RuntimeID, *dir.RuntimeID) {
 		return errRuntimeIdentity
 	}
-	var groups []string
-	if len(inst.DatasetMounts)+len(inst.ModelMounts) > 0 {
-		groups = []string{strconv.Itoa(datasetReaderGID)}
-	}
-	if !slices.Equal(c.HostConfig.GroupAdd, groups) {
+	resources := slices.Concat(inst.DatasetMounts, inst.ModelMounts)
+	if !slices.Equal(c.HostConfig.GroupAdd, resourceReaderGroups(resources)) {
 		return errRuntimeIdentity
 	}
 	if err := verifyModelBindings(db, owner, inst.ModelMounts); err != nil {
 		return err
 	}
-	verified := false
+	resolved := false
 	err = filemanager.WithStoredDatasetDirectories(owner, inst.MigratedLegacy || unmeteredAdmin, inst.MountedDatasets, inst.DatasetMounts, func(mounts []model.DatasetMount) error {
-		if !slices.Equal(mounts, inst.DatasetMounts) {
-			return errMemberMounts
+		resolved = true
+		for i, mount := range mounts {
+			if i >= len(inst.DatasetMounts) || mount != inst.DatasetMounts[i] {
+				return fmt.Errorf("%w，请修复第 %d 个数据集绑定", errMemberMounts, i+1)
+			}
 		}
-		verified = true
-		if err := verifyContainerMounts(c.Mounts, dir.Path, slices.Concat(mounts, inst.ModelMounts)); err != nil {
+		if len(mounts) != len(inst.DatasetMounts) {
+			return fmt.Errorf("%w，请修复缺失的第 %d 个数据集绑定", errMemberMounts, len(mounts)+1)
+		}
+		if err := verifyContainerMounts(c.Mounts, dir.Path, resources); err != nil {
 			return err
 		}
 
 		return activate()
 	})
-	if !verified {
-		return errMemberMounts
+	if !resolved {
+		// The resolver reports only selection errors and container targets.
+		return fmt.Errorf("%w：%w", errMemberMounts, err)
 	}
 	return err
 }

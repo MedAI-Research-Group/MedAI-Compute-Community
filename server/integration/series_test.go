@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/checkpoint"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"github.com/google/uuid"
 )
 
@@ -89,13 +92,67 @@ func TestExperimentSeries(t *testing.T) {
 	copyPath := filepath.Join(f.dir, "saved.safetensors")
 	must(os.WriteFile(copyPath, data, 0600))
 	index := fmt.Sprintf(`{"run":"%s","step":7,"value":0.25,"metric":"loss","split":"train","direction":"min","source":"net","path":"saved.safetensors","size":%d,"sha256":"%x"}`, run.Run, len(data), sha256.Sum256(data))
-	must(f.db.Table("training_runs").Where("id = ?", run.ID).UpdateColumn("best_index", index).Error)
+	updateIndex := func(value string) {
+		t.Helper()
+		must(f.db.Table("training_runs").Where("id = ?", run.ID).UpdateColumn("best_index", value).Error)
+	}
+	updateIndex(index)
 	must(new(service.InstanceService).DeleteInstance(t.Context(), "9", owner, false))
 	var restored service.BestResult
 	expectFileResponse(t, f.json("GET", bestURL, token, nil), 0, &restored)
 	if !restored.Verified || restored.Best == nil || restored.Best.Step != 7 {
 		t.Fatal(restored)
 	}
+	if restored.DirectoryID != dir.ID || restored.Run != run.Run || restored.IndexHash == "" || restored.Best.SHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		t.Fatalf("missing retained model selection: %+v", restored)
+	}
+	const transfers = "/instance/transfers"
+	importModel := transfer.Request{
+		Action: "inspect", Source: "workspace", SourceID: restored.DirectoryID,
+		Run: restored.Run, Digest: restored.Best.SHA256, IndexHash: restored.IndexHash,
+	}
+	var preview struct {
+		Files    []transfer.File
+		Folder   bool
+		Training checkpoint.Index
+	}
+	expectFileResponse(t, f.json("POST", transfers, token, importModel), 0, &preview)
+	if preview.Folder || len(preview.Files) != 1 || preview.Files[0].Path != filepath.Base(copyPath) ||
+		preview.Files[0].Size != int64(len(data)) || preview.Files[0].SHA256 != importModel.Digest ||
+		preview.Training.Run != run.Run || preview.Training.Metric != "loss" || preview.Training.Step != 7 {
+		t.Fatalf("unexpected model preview: %+v", preview)
+	}
+	importModel.Kind, importModel.Visibility, importModel.Files = "model", "private", preview.Files
+	importModel.Name, importModel.Version = restored.Best.Source, "step-7"
+	importModel.Reason, importModel.Confirmed = "reuse trained weights", true
+	denyImport := func(session string, request transfer.Request) {
+		t.Helper()
+		for _, action := range []string{"inspect", "submit"} {
+			request.Action = action
+			expectFileResponse(t, f.json("POST", transfers, session, request), 7, nil)
+		}
+	}
+	denyImport(other, importModel)
+	missingIndex := importModel
+	missingIndex.IndexHash = ""
+	denyImport(token, missingIndex)
+	wrongDigest := importModel
+	wrongDigest.Digest = strings.Repeat("0", 64)
+	denyImport(token, wrongDigest)
+	// A new selection can refer to identical bytes. The preview must still expire.
+	updateIndex(strings.Replace(index, "0.25", "0.2", 1))
+	denyImport(token, importModel)
+	updateIndex(index)
+	importModel.Action = "submit"
+	var job transfer.Job
+	expectFileResponse(t, f.json("POST", transfers, token, importModel), 0, &job)
+	if job.ID == 0 || job.OwnerID != owner || job.State != "pending" || job.Run != run.Run ||
+		job.SourceID != dir.ID || job.Digest != importModel.Digest || job.IndexHash != importModel.IndexHash || job.Size != int64(len(data)) {
+		t.Fatalf("unexpected model application: %+v", job)
+	}
+	// Withdraw the pending request so its name reservation cannot mask a
+	// stale file or permission failure on subsequent submissions.
+	expectFileResponse(t, f.json("POST", transfers, token, transfer.Request{Action: "withdraw", ID: job.ID}), 0, nil)
 	must(f.db.Model(&run).Updates(map[string]any{"experiment": "=1+1", "project": "/data/private", "result": "token=private", "status": "success", "command_digest": "private"}).Error)
 	selection := []string{run.Run}
 	export := func(format string) []byte {
@@ -147,8 +204,10 @@ func TestExperimentSeries(t *testing.T) {
 	must(f.db.Create(&reused).Error)
 	readModel()
 	must(os.WriteFile(copyPath, append(bytes.Clone(data[:len(data)-1]), 43), 0600))
+	denyImport(token, importModel)
 	expectFileResponse(t, f.json("GET", download, token, nil), 7, nil)
 	must(os.Remove(copyPath))
+	denyImport(token, importModel)
 	expectFileResponse(t, f.json("GET", download, token, nil), 7, nil)
 	checkIndex(false)
 	var removed service.BestResult
@@ -171,6 +230,7 @@ func TestExperimentSeries(t *testing.T) {
 	must(f.db.Model(&system.SysUser{}).Where("id = ?", owner).Update("enable", 1).Error)
 	readModel()
 	must(f.db.Model(&dir).Update("owner_id", nil).Error)
+	denyImport(token, importModel)
 	expectFileResponse(t, f.json("GET", download, token, nil), 7, nil)
 	if _, err := service.TrainingExport(t.Context(), owner, selection, "csv"); err == nil {
 		t.Fatal("export after directory revocation")

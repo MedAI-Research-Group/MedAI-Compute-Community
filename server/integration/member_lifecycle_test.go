@@ -132,14 +132,16 @@ func (f fileFixture) testMemberCreation(t *testing.T) {
 		}
 	}
 	body["creationRequestId"] = "member-create"
-	for _, key := range []string{"userId", "privileged", "devices", "dockerAddress", "mounts", "containerId"} {
+	for _, key := range []string{"userId", "privileged", "devices", "dockerAddress", "mounts", "modelMounts", "containerId"} {
 		body[key] = 42
 		if msg := expectFileResponse(t, f.json("POST", create, token, body), 7, nil); !strings.Contains(msg, "参数") {
 			t.Fatalf("%s: %s", key, msg)
 		}
 		delete(body, key)
 	}
+	body["modelVersionIds"] = []uint{812342}
 	failed := f.json("POST", create, token, body)
+	delete(body, "modelVersionIds")
 	if msg := expectFileResponse(t, failed, 7, nil); !strings.Contains(msg, "镜像") {
 		t.Fatal(msg)
 	}

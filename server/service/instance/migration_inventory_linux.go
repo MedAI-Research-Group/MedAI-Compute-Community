@@ -159,7 +159,7 @@ func PreviewWorkspaceMigration(ctx context.Context) ([]MigrationItem, error) {
 	for _, i := range instances {
 		id := value(i.WorkDirectoryID)
 		if !known[id] {
-			out = append(out, MigrationItem{Instance: i.ID, Owner: uint(value(i.UserId)), State: value(i.ContainerStatus), Container: value(i.ContainerId), References: i.MountedDatasets, Mounts: i.DatasetMounts, Reason: "missing_directory"})
+			out = append(out, MigrationItem{Instance: i.ID, Owner: uint(value(i.UserId)), State: value(i.ContainerStatus), Container: value(i.ContainerId), References: i.MountedDatasets, Mounts: i.DatasetMounts, ModelMounts: i.ModelMounts, Reason: "missing_directory"})
 			continue
 		}
 		byDir[id] = append(byDir[id], i)

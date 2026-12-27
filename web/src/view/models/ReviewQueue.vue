@@ -5,11 +5,11 @@
     <el-empty v-else-if="!loading && !reviews.length" description="暂无公开申请" />
     <article v-for="item in reviews" :key="item.id">
       <h3>{{ item.name }} · {{ item.version }} <ReviewStatus :status="item.status" /></h3>
-      <p>来源　{{ item.source }}</p>
-      <p>许可证或授权依据　{{ item.license }}</p>
-      <p>用途　{{ item.purpose }}</p>
-      <p>限制　{{ item.restrictions || '未填写' }}</p>
-      <p v-if="item.reason">原因　{{ item.reason }}</p>
+      <p>来源&emsp;{{ item.source }}</p>
+      <p>许可证或授权依据&emsp;{{ item.license }}</p>
+      <p>用途&emsp;{{ item.purpose }}</p>
+      <p>限制&emsp;{{ item.restrictions || '未填写' }}</p>
+      <p v-if="item.reason">原因&emsp;{{ item.reason }}</p>
       <ModelFiles :files="item.files" :size="item.size" :review-id="item.status === 'pending' ? item.id : undefined" />
       <template v-if="item.status === 'pending'">
         <p>展开清单可下载核验文件，审核结束后访问权限收回。</p>

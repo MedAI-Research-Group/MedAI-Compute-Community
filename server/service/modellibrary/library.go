@@ -47,6 +47,7 @@ type Version struct {
 	MountPath    string            `json:"mountPath" gorm:"-"`
 	Instances    []Reference       `json:"instances" gorm:"-"`
 	ReviewStatus string            `json:"reviewStatus,omitempty" gorm:"-"`
+	ReviewActive bool              `json:"reviewActive" gorm:"-"`
 	ReviewReason string            `json:"reviewReason,omitempty" gorm:"-"`
 }
 

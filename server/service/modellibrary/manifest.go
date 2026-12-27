@@ -75,6 +75,39 @@ func ValidateManifest(files []File) (int64, error) {
 	return total, nil
 }
 
+func weightIndex(name string) (string, bool) {
+	weight, ok := strings.CutSuffix(name, ".index.json")
+	return weight, ok && isWeight(weight)
+}
+
+// VerifyIndices runs after transfer has verified every staged byte. Inspect
+// only shard maps here so incomplete folders can still be discarded before
+// the atomic handoff. Registration verifies the final tree independently.
+func VerifyIndices(ctx context.Context, root *os.Root, files []File) error {
+	positions := filePositions(files)
+	for _, f := range files {
+		if _, ok := weightIndex(f.Path); !ok {
+			continue
+		}
+		info, err := root.Lstat(f.Path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != f.Size || hasMultipleLinks(info) {
+			return ErrContent
+		}
+		if err := verifyFile(ctx, root, &f, info, nil, positions); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func filePositions(files []File) map[string]int {
+	positions := make(map[string]int, len(files))
+	for i, f := range files {
+		positions[f.Path] = i
+	}
+	return positions
+}
+
 // VerifyDirectory returns a copy in declaration order with verified digests.
 func VerifyDirectory(ctx context.Context, dir string, declared []File) ([]File, error) {
 	if err := ctx.Err(); err != nil {
@@ -97,10 +130,7 @@ func VerifyDirectory(ctx context.Context, dir string, declared []File) ([]File, 
 		return nil, fmt.Errorf("模型根目录已变化")
 	}
 	verified := append([]File(nil), declared...)
-	positions := make(map[string]int, len(declared))
-	for i, f := range declared {
-		positions[f.Path] = i
-	}
+	positions := filePositions(declared)
 	snapshots := make(map[string]fs.FileInfo)
 	buf := make([]byte, 256*1024)
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
@@ -174,9 +204,8 @@ func verifyFile(ctx context.Context, root *os.Root, f *File, before fs.FileInfo,
 	h := sha256.New()
 	var dst io.Writer = h
 	var index bytes.Buffer
-	const suffix = ".index.json"
-	weightName, isIndex := strings.CutSuffix(f.Path, suffix)
-	if isIndex && isWeight(weightName) {
+	weightName, isIndex := weightIndex(f.Path)
+	if isIndex {
 		// Only metadata is buffered, from the same stream that we hash.
 		if f.Size > 32<<20 {
 			return fmt.Errorf("权重索引超过 32 MiB %q", f.Path)
@@ -192,7 +221,7 @@ func verifyFile(ctx context.Context, root *os.Root, f *File, before fs.FileInfo,
 		return fmt.Errorf("模型文件大小或 SHA256 不符 %q", f.Path)
 	}
 	f.SHA256 = sum
-	if isIndex && isWeight(weightName) {
+	if isIndex {
 		return verifyShardIndex(weightName, index.Bytes(), positions)
 	}
 	return nil

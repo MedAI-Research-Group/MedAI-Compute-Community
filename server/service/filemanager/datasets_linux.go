@@ -325,24 +325,35 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 	}
 	scopes := make(map[instance.DatasetVisibility]*Scope)
 	selected := make(map[selection]instance.DatasetMount, len(names))
-	for _, raw := range names {
+	for i, raw := range names {
 		visibility, name := splitDatasetReference(raw)
+		// Stored bindings may be checked by another account's administrator.
+		// Identify private or malformed inputs by position only.
+		fail := func(reason string) error {
+			if len(stored) == 0 {
+				return errors.New(reason)
+			}
+			if _, ok := instance.DatasetVersionID(raw); ok && visibility == instance.DatasetPublic && !unversioned[raw] {
+				return fmt.Errorf("%s，请核对数据集 %s", reason, raw)
+			}
+			return fmt.Errorf("%s，请核对第 %d 个数据集绑定", reason, i+1)
+		}
 		if !allowLegacy && visibility == instance.DatasetLegacy {
-			return fmt.Errorf("没有访问旧数据集的权限")
+			return fail("没有访问旧数据集的权限")
 		}
 		scope := scopes[visibility]
 		if scope == nil {
 			var err error
 			scope, err = OpenDatasets(visibility, ownerID, false)
 			if err != nil {
-				return fmt.Errorf("无法打开所选数据集库")
+				return fail("无法打开所选数据集库")
 			}
 			defer scope.Close()
 			scopes[visibility] = scope
 		}
 		normalized, err := scope.normalize(name)
 		if err != nil || normalized == "." || scope.allowed(normalized) != nil {
-			return fmt.Errorf("数据集路径无效")
+			return fail("数据集路径无效")
 		}
 		var version instance.DatasetVersion
 		if visibility != instance.DatasetLegacy && strings.HasPrefix(normalized, "@v/") && !unversioned[raw] {
@@ -353,7 +364,7 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 			}
 			if !ok || ownerID == 0 || global.GVA_DB.Omit("Manifest").Where("id = ? AND visibility = ? AND owner_id = ?", id, visibility, expectedOwner).First(&version).Error != nil ||
 				version.DatasetID == 0 || version.Number == 0 || version.Reference() != raw {
-				return fmt.Errorf("数据集版本不可用")
+				return fail("数据集版本不可用")
 			}
 			normalized = DatasetVersionDirectory(id)
 		}
@@ -364,13 +375,13 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 		}
 		dir, err := scope.openPinned(name)
 		if err != nil {
-			return fmt.Errorf("数据集目录不可访问")
+			return fail("数据集目录不可访问")
 		}
 		info, err := dir.Stat()
 		readable := canAccess(dir, unix.R_OK|unix.X_OK)
 		dir.Close()
 		if err != nil || !info.IsDir() || !readable {
-			return fmt.Errorf("数据集目录不可访问")
+			return fail("数据集目录不可访问")
 		}
 		reference, target := name, "/datasets/"+name
 		var label string

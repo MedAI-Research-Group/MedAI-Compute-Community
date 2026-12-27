@@ -206,4 +206,42 @@ func TestModelProjectQuota(t *testing.T) {
 	if used(private) >= charged || used(public) != published {
 		t.Fatal("private deletion affected wrong project")
 	}
+	// A missing shard must release admission and staging so a corrected
+	// request with the same model name can be submitted immediately.
+	{
+		index := []byte(`{"weight_map":{"w":"missing.ckpt"}}`)
+		req := transfer.Request{
+			Action: "submit", Kind: "model", Visibility: "private", Source: "local",
+			Confirmed: true, Reason: "training", Name: "Incomplete", Version: "v1", Folder: true,
+			Files: []transfer.File{file, {
+				Path: "nested/model.ckpt.index.json", Size: int64(len(index)), SHA256: fmt.Sprintf("%x", sha256.Sum256(index)),
+			}},
+		}
+		j, err = transfer.Action(ctx, owner, false, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		action("approve", "waiting")
+		action("start", "running")
+		chunk(0, len(data))
+		if _, err := transfer.Chunk(ctx, owner, j.ID, 1, 0, index); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := transfer.Action(ctx, owner, false, transfer.Request{Action: "finish", ID: j.ID}); err == nil {
+			t.Fatal("incomplete folder delivered")
+		}
+		failed, err := transfer.Get(ctx, owner, false, j.ID)
+		if err != nil || failed.State != "failed" || failed.ExpiresAt != nil || failed.Reserved != 0 || failed.Result != "" {
+			t.Fatal("incomplete folder retained admission", failed, err)
+		}
+		if _, err := os.Stat(filepath.Join(privateRoot, failed.Destination)); !os.IsNotExist(err) {
+			t.Fatal("incomplete folder published", err)
+		}
+		req.Files = []transfer.File{file}
+		j, err = transfer.Action(ctx, owner, false, req)
+		if err != nil {
+			t.Fatal("corrected application blocked", err)
+		}
+		action("withdraw", "withdrawn")
+	}
 }

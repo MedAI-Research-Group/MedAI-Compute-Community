@@ -1,12 +1,67 @@
 package integration
 
 import (
+	"crypto/sha256"
 	"fmt"
-	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
-	"github.com/flipped-aurora/gin-vue-admin/server/service/audit"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/audit"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 )
+
+func TestModelComputeAudit(t *testing.T) {
+	f := newFileFixture(t)
+	t.Setenv("EVAL_DATASETS_ROOT", t.TempDir())
+	owner, member := f.tokenFor(t, 9103)
+	_, other := f.tokenFor(t, 9104)
+	const secret = "private-audit-marker"
+	seedMountedWeight(t, f.db, owner, 31, 42, secret)
+	check := func(res *httptest.ResponseRecorder, action, result, target string) {
+		t.Helper()
+		id := res.Header().Get("X-Request-ID")
+		var page struct{ List []system.ComputeEvent }
+		query := f.call("GET", "/hostSystem/audit?requestId="+id, f.admin, "", nil, nil)
+		expectFileResponse(t, query, 0, &page)
+		if id == "" || len(page.List) != 1 || strings.Contains(query.Body.String(), secret) || strings.Contains(query.Body.String(), "weight.pt") {
+			t.Fatal(query.Body.String())
+		}
+		e := page.List[0]
+		if e.RequestID != id || e.Action != action || e.Result != result || e.OwnerID != owner || e.Target != target {
+			t.Fatalf("unexpected %s event: %+v", action, e)
+		}
+	}
+	const version = "model/31/version/42"
+	in := modellibrary.Application{VersionID: 42, Source: secret, License: "CC0", Purpose: "training", Restrictions: "none"}
+	res := f.json("POST", "/models/reviews", other, in)
+	expectFileResponse(t, res, 7, nil)
+	check(res, "model.apply", "denied", version)
+	var review modellibrary.Review
+	res = f.json("POST", "/models/reviews", member, in)
+	expectFileResponse(t, res, 0, &review)
+	target := fmt.Sprintf("%s/review/%d", version, review.ID)
+	check(res, "model.apply", "success", target)
+	for _, name := range []string{"weight.pt", secret + "/weight.pt"} {
+		res = f.call("GET", fmt.Sprintf("/models/reviews/file?id=%d&path=%s", review.ID, name), f.admin, "", nil, nil)
+		result := "success"
+		if name != "weight.pt" {
+			expectFileResponse(t, res, 7, nil)
+			result = "denied"
+		} else if res.Body.String() != secret {
+			t.Fatal("unexpected verification response")
+		}
+		sum := sha256.Sum256([]byte(name))
+		check(res, "model.verify", result, fmt.Sprintf("%s/%x", target, sum[:12]))
+	}
+	res = f.json("POST", "/models/reviews/decision", f.admin, map[string]any{"id": review.ID, "action": "reject", "reason": secret})
+	expectFileResponse(t, res, 0, nil)
+	check(res, "model.review", "success", target)
+	res = f.json("DELETE", "/models", member, map[string]any{"modelId": 31, "versionId": 42, "confirm": true})
+	expectFileResponse(t, res, 0, nil)
+	check(res, "model.delete", "success", version)
+}
 
 func (f fileFixture) testComputeAudit(t *testing.T) {
 	expectFileResponse(t, f.change("POST", "create", map[string]string{"path": "audit-test"}), 0, nil)

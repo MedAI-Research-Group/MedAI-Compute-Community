@@ -75,15 +75,15 @@
           <el-tag type="success">已就绪</el-tag>
           <ReviewStatus v-if="version.reviewStatus" :status="version.reviewStatus" />
         </div>
-        <p v-if="version.reviewReason">审核说明　{{ version.reviewReason }}</p>
-        <p>来源　{{ sourceLabel(version.source) }}</p>
-        <p>就绪时间　{{ localDateTime(version.readyAt) }}</p>
+        <p v-if="version.reviewReason">审核说明&emsp;{{ version.reviewReason }}</p>
+        <p>来源&emsp;{{ sourceLabel(version.source) }}</p>
+        <p>就绪时间&emsp;{{ localDateTime(version.readyAt) }}</p>
         <template v-if="version.training && model.visibility === 'private'">
           <h3>训练来源</h3>
-          <p>实验批次　{{ version.training.run }}</p>
-          <p>指标　{{ version.training.split }} / {{ version.training.metric }}　{{ version.training.value }}</p>
-          <p>步数　{{ version.training.step }} <span v-if="version.training.epoch != null"> · 轮次 {{ version.training.epoch }}</span></p>
-          <p>模型来源　{{ version.training.source }}</p>
+          <p>实验批次&emsp;{{ version.training.run }}</p>
+          <p>指标&emsp;{{ version.training.split }} / {{ version.training.metric }}&emsp;{{ version.training.value }}</p>
+          <p>步数&emsp;{{ version.training.step }} <span v-if="version.training.epoch != null"> · 轮次 {{ version.training.epoch }}</span></p>
+          <p>模型来源&emsp;{{ version.training.source }}</p>
         </template>
         <ModelFiles :key="version.id" :files="version.files" :size="version.size" />
         <h3>实例内路径 · 只读</h3>
@@ -91,12 +91,12 @@
           <code>{{ version.mountPath }}</code>
           <el-button link type="primary" @click="copyPath">复制路径</el-button>
         </div>
-        <p>挂载实例　{{ version.instances?.map(i => i.name || '#' + i.id).join('、') || '未挂载' }}</p>
+        <p>挂载实例&emsp;{{ version.instances?.map(i => i.name || '#' + i.id).join('、') || '未挂载' }}</p>
         <div class="actions">
           <el-button v-if="user.canCreateInstances" type="primary" @click="create(version.id)">创建实例</el-button>
           <el-button v-if="canManage" @click="transfer('local', model)">上传新版本</el-button>
           <el-button v-if="canManage" @click="transfer('workspace', model)">从工作目录导入</el-button>
-          <el-button v-if="model.visibility === 'private' && !locked(version) && version.reviewStatus !== 'published'"
+          <el-button v-if="model.visibility === 'private' && !version.reviewActive && version.reviewStatus !== 'published'"
             @click="applying = true">申请公开</el-button>
         </div>
         <template v-if="canManage">
@@ -141,8 +141,7 @@ const busy = ref(false)
 const reviewing = ref(false)
 const applying = ref(false)
 const sourceLabel = source => ({ local: '本地上传', workspace: '工作目录', remote: '远程服务器', server: '服务器目录' }[source] || source || '未记录')
-const locked = v => ['pending', 'publishing', 'failed'].includes(v.reviewStatus)
-const protectedVersion = v => locked(v) || !!v.instances?.length
+const protectedVersion = v => v.reviewActive || !!v.instances?.length
 const canManage = computed(() => user.isAdmin || (user.isSelfServiceMember && visibility.value === 'private'))
 const quota = computed(() => quotas.value?.[visibility.value])
 const versionId = computed(() => Number(route.query.versionId))

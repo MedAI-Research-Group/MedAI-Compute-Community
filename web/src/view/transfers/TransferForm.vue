@@ -5,7 +5,7 @@
     </header>
     <div class="form-grid">
       <section>
-        <h3>01　选择来源</h3>
+        <h3>01&emsp;选择来源</h3>
         <label>传输来源
           <select v-model="draft.source" :disabled="!!draft.run" @change="changeSource">
             <option v-for="(name, key) in sources" :key="key" :value="key">{{ name }}</option>
@@ -15,9 +15,9 @@
         <template v-else>
           <template v-if="draft.run">
             <p>实验档案 · 最佳模型，提交时将重新核对训练索引。</p>
-            <p>实验批次　{{ draft.run }}</p>
+            <p>实验批次&emsp;{{ draft.run }}</p>
             <p v-if="selection?.training">
-              {{ selection.training.split }} / {{ selection.training.metric }}　{{ selection.training.value }}
+              {{ selection.training.split }} / {{ selection.training.metric }}&emsp;{{ selection.training.value }}
               · 步数 {{ selection.training.step }} · {{ displayBytes(selection.training.size) }}
             </p>
           </template>
@@ -47,8 +47,12 @@
         </template>
         <details v-if="selection">
           <summary>{{ selection.files.length }} 个文件 · {{ displayBytes(size) }}</summary>
-          <p v-for="f in selection.files.slice(0, 50)" :key="f.path">{{ f.path }}　{{ displayBytes(f.size) }}</p>
-          <p v-if="selection.files.length > 50">仅展示前 50 项</p>
+          <p v-for="f in selection.files.slice(offset, offset + pageSize)" :key="f.path">{{ f.path }}&emsp;{{ displayBytes(f.size) }}</p>
+          <div v-if="selection.files.length > pageSize" class="row">
+            <button type="button" :disabled="offset === 0" @click="offset -= pageSize">上一页</button>
+            <span>{{ offset + 1 }}–{{ Math.min(offset + pageSize, selection.files.length) }} / {{ selection.files.length }}</span>
+            <button type="button" :disabled="offset + pageSize >= selection.files.length" @click="offset += pageSize">下一页</button>
+          </div>
         </details>
         <template v-if="archive">
           <label><input v-model="draft.extract" type="checkbox">解压入库</label>
@@ -56,7 +60,7 @@
         </template>
       </section>
       <section>
-        <h3>02　确认目标</h3>
+        <h3>02&emsp;确认目标</h3>
         <label>目标类型
           <select v-model="draft.kind" :disabled="!!draft.resourceId || !!draft.run">
             <option v-for="(name, key) in kinds" :key="key" :value="key">{{ name }}</option>
@@ -81,11 +85,11 @@
           <label>简介<input v-model.trim="draft.description"></label>
           <p v-if="draft.visibility === 'private'" class="hint">仅本人可见。公开共享需在入库后另行申请。</p>
         </template>
-        <p class="estimate">预计峰值 <b>{{ displayBytes(peak) }}</b>　可用 <b>{{ space >= 0 ? displayBytes(space) : '未核实' }}</b></p>
+        <p class="estimate">预计峰值 <b>{{ displayBytes(peak) }}</b>&emsp;可用 <b>{{ space >= 0 ? displayBytes(space) : '未核实' }}</b></p>
         <p v-if="space === -1 || space < peak" role="alert">{{ space === -1 ? '硬配额未生效，请联系管理员' : '空间不足，请减少文件或清理存储' }}</p>
       </section>
     </div>
-    <h3>03　用途与授权</h3>
+    <h3>03&emsp;用途与授权</h3>
     <label>申请用途<textarea v-model.trim="draft.reason" required maxlength="600" placeholder="描述研究用途及数据授权范围" /></label>
     <label><input v-model="draft.confirmed" type="checkbox" required> 我已取得授权，并按要求完成脱敏</label>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -122,6 +126,8 @@ const workspace = computed(() => draft.kind === 'workspace')
 const roots = computed(() => draft.source === 'workspace' ? props.overview.directories || []
   : (props.overview.sources || []).filter(s => s.source === draft.source && s.ownerId === user.userInfo.ID))
 const selection = shallowRef()
+const pageSize = 50
+const offset = ref(0)
 const error = ref('')
 const saving = ref(false)
 const loading = ref(false)
@@ -145,6 +151,7 @@ function changeSource() {
   resetSource()
 }
 function select(item) {
+  offset.value = 0
   selection.value = item
   const file = item?.files[0]
   if (!file) return

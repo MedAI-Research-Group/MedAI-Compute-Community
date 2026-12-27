@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strconv"
 
@@ -36,17 +37,32 @@ func delivery(ctx context.Context, j *transfer.Job) (lib.Delivery, error) {
 		}
 		d.ModelID = uint(id)
 	}
-	if j.Run != "" {
-		index, hash, err := instance.TransferArtifactIndex(ctx, j.OwnerID, j.SourceID, j.Run, j.Digest)
-		if err != nil || hash != j.IndexHash || len(j.Files) != 1 || j.Files[0].Path != index.Path {
-			return d, errors.New("最佳模型索引已变化，请重新选择")
-		}
-		d.Training = &index
-	}
-	for _, f := range j.Files {
-		d.Files = append(d.Files, lib.File{Path: f.Path, Size: f.Size, SHA256: f.SHA256})
-	}
+	d.Files = manifest(j)
 	return d, nil
+}
+
+func bindTraining(ctx context.Context, j *transfer.Job, d *lib.Delivery) error {
+	if j.Run == "" {
+		return nil
+	}
+	index, hash, err := instance.TransferArtifactIndex(ctx, j.OwnerID, j.SourceID, j.Run, j.Digest)
+	if err != nil || hash != j.IndexHash || len(j.Files) != 1 || j.Files[0].Path != index.Path {
+		return errors.New("最佳模型索引已变化，请重新选择")
+	}
+	d.Training = &index
+	return nil
+}
+
+func manifest(j *transfer.Job) []lib.File {
+	files := make([]lib.File, 0, len(j.Files))
+	for _, f := range j.Files {
+		files = append(files, lib.File{Path: f.Path, Size: f.Size, SHA256: f.SHA256})
+	}
+	return files
+}
+
+func Verify(ctx context.Context, j *transfer.Job, root *os.Root) error {
+	return lib.VerifyIndices(ctx, root, manifest(j))
 }
 
 func Plan(ctx context.Context, j *transfer.Job) (string, error) {
@@ -54,6 +70,10 @@ func Plan(ctx context.Context, j *transfer.Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err = bindTraining(ctx, j, &d); err != nil {
+		return "", err
+	}
+	j.Training = d.Training
 	db := global.GVA_DB.WithContext(ctx)
 	target, err := lib.Plan(db, d)
 	if err != nil || j.ID != 0 {
@@ -99,6 +119,24 @@ func Commit(ctx context.Context, j *transfer.Job) (uint, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Once registered, a receipt belongs to the immutable copy. A later
+	// checkpoint change or removal of its source must not invalidate it.
+	db := global.GVA_DB.WithContext(ctx)
+	if id, err := lib.Receipt(db, d); id != 0 || err != nil || saved.State == "done" || j.State == "done" {
+		return id, err
+	}
+	// The transfer controller persists this server-side selection just
+	// before publishing. A restart must not bind the delivered bytes to a
+	// new experiment index, even when its weight digest is identical.
+	if index := saved.Training; index != nil {
+		if saved.Run == "" || index.Run != saved.Run || index.SHA256 != saved.Digest || index.Size != saved.Size ||
+			len(saved.Files) != 1 || index.Path != saved.Files[0].Path || index.SHA256 != saved.Files[0].SHA256 {
+			return 0, lib.ErrContent
+		}
+		d.Training = index
+	} else if err := bindTraining(ctx, &saved, &d); err != nil {
+		return 0, err
+	}
 	owner := d.OwnerID
 	if d.Visibility == "public" {
 		owner = 0
@@ -108,25 +146,24 @@ func Commit(ctx context.Context, j *transfer.Job) (uint, error) {
 		return 0, err
 	}
 	d.Verified = true
-	db := global.GVA_DB.WithContext(ctx)
-	if saved.State == "done" || j.State == "done" {
-		return lib.Receipt(db, d)
-	}
 	return lib.Register(ctx, db, d, collection)
 }
 
-func Uploading(db *gorm.DB, modelID uint) (bool, error) {
+func Uploading(db *gorm.DB, modelID uint, taskKeys map[string]bool) (bool, error) {
 	id := fmt.Sprint(modelID)
-	return activeTransfers(db, func(j transfer.Job) bool { return j.ResourceID == id })
+	return activeTransfers(db, func(j transfer.Job) bool {
+		return modelID != 0 && j.ResourceID == id || taskKeys[fmt.Sprintf("task-%d", j.ID)]
+	})
 }
 
 func activeTransfers(db *gorm.DB, matches func(transfer.Job) bool) (bool, error) {
 	var rows []transfer.Record
-	if err := db.Select("job").Where("state IN ?", []string{"pending", "waiting", "running", "paused", "verifying", "failed"}).Find(&rows).Error; err != nil {
+	if err := db.Select("id", "job").Where("state IN ?", []string{"pending", "waiting", "running", "paused", "verifying", "failed"}).Find(&rows).Error; err != nil {
 		return false, err
 	}
 	for _, row := range rows {
 		j := row.Job
+		j.ID = row.ID
 		if j.Kind == "model" && (j.State != "failed" || j.ExpiresAt != nil) && matches(j) {
 			return true, nil
 		}

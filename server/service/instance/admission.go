@@ -95,7 +95,14 @@ func (s *InstanceService) changeContainerState(ctx context.Context, id, action s
 		return apply()
 	}
 	unmeteredAdmin := admin && !inst.MigratedLegacy && legacyAdminStorage(ctx, uint(value(inst.UserId)))
-	return withVerifiedActivation(ctx, inst, node, unmeteredAdmin, apply)
+	err = withVerifiedActivation(ctx, inst, node, unmeteredAdmin, apply)
+	// Administrators may operate another account’s instance but must not
+	// receive its private version IDs or paths in activation errors.
+	if actor, ok := ctx.Value(confirmationKey{}).(borrowConfirmation); admin && ok && inst.HasPrivateModels() &&
+		!inst.CanReadContainer(actor.actor, false) && (errors.Is(err, errModelMount) || errors.Is(err, errMemberMounts)) {
+		return errors.New("实例启动失败，请联系归属账号核对私有模型及实例状态")
+	}
+	return err
 }
 
 func applyContainerState(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, action string) error {
