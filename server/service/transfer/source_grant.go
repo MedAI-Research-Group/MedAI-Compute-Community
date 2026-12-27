@@ -13,6 +13,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -121,13 +122,30 @@ func GrantSource(ctx context.Context, r Request) (Grant, error) {
 	return g, nil
 }
 
+// Revocation and the final grant check + rename have a single ordering.
+var grantGate sync.RWMutex
+
+func (j *Job) registeredSource() bool { return j.Source == "server" || j.Source == "remote" }
+
+func (j *Job) revoked(ctx context.Context) bool {
+	if !j.registeredSource() {
+		return false
+	}
+	var count int64
+	err := global.GVA_DB.WithContext(ctx).Model(&Grant{}).Where("id = ? AND owner_id = ? AND source = ?", j.SourceID, j.OwnerID, j.Source).Count(&count).Error
+	return err == nil && count == 0
+}
+
 func RevokeSource(ctx context.Context, id uint) error {
 	if id == 0 {
 		return errSource
 	}
+	grantGate.Lock()
 	result := global.GVA_DB.WithContext(ctx).Delete(&Grant{}, id)
+	grantGate.Unlock()
 	if result.Error != nil || result.RowsAffected != 1 {
 		return errSource
 	}
+	notifyWorker()
 	return nil
 }

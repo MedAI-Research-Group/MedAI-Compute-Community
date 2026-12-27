@@ -4,9 +4,11 @@ package transfer
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/checkpoint"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 )
 
@@ -55,34 +57,36 @@ type Event struct {
 
 type Job struct {
 	Request
-	OwnerID    uint       `json:"ownerId"`
-	Owner      string     `json:"owner"`
-	ApprovedBy uint       `json:"approvedBy,omitempty"`
-	State      string     `json:"state"`
-	Submitted  time.Time  `json:"submitted"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
-	Size       int64      `json:"size"`
-	Received   int64      `json:"received"`
-	Reserved   int64      `json:"reserved"`
-	Rejection  string     `json:"rejection,omitempty"`
-	Message    string     `json:"message"`
-	Result     string     `json:"result,omitempty"`
-	Events     []Event    `json:"events"`
+	Training   *checkpoint.Index `json:"training,omitempty"`
+	OwnerID    uint              `json:"ownerId"`
+	Owner      string            `json:"owner"`
+	ApprovedBy uint              `json:"approvedBy,omitempty"`
+	State      string            `json:"state"`
+	Submitted  time.Time         `json:"submitted"`
+	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
+	Size       int64             `json:"size"`
+	Received   int64             `json:"received"`
+	Reserved   int64             `json:"reserved"`
+	Rejection  string            `json:"rejection,omitempty"`
+	Message    string            `json:"message"`
+	Result     string            `json:"result,omitempty"`
+	Events     []Event           `json:"events"`
 }
 
 // Keep the secret staging key out of application JSON. The accounting columns
 // let admission sum outstanding reservations without loading other manifests.
 type Record struct {
-	ID        uint   `gorm:"primaryKey"`
-	OwnerID   uint   `gorm:"index;not null"`
-	State     string `gorm:"index;size:16"`
-	Key       string `gorm:"size:36;uniqueIndex"`
-	Pool      string `gorm:"size:16"`
-	Device    string `gorm:"size:32"`
-	Remaining int64
-	Cleanup   bool
-	UpdatedAt time.Time
-	Job       Job `gorm:"serializer:json;type:longtext"`
+	ID         uint   `gorm:"primaryKey"`
+	OwnerID    uint   `gorm:"index;not null"`
+	State      string `gorm:"index;size:16"`
+	Key        string `gorm:"size:36;uniqueIndex"`
+	Pool       string `gorm:"size:16"`
+	Device     string `gorm:"size:32"`
+	Remaining  int64
+	Publishing bool // Saved before rename. Resolve the receipt before expiring a possibly published task.
+	Cleanup    bool
+	UpdatedAt  time.Time
+	Job        Job `gorm:"serializer:json;type:longtext"`
 }
 
 func (Record) TableName() string { return "transfer_jobs" }
@@ -159,6 +163,19 @@ type library struct {
 }
 
 var libraries = map[string]library{}
+
+type verifier func(context.Context, *Job, *os.Root) error
+
+var verifiers = map[string]verifier{}
+
+// RegisterVerifier installs library-specific validation for the verified
+// staging directory. No partial library version is visible at this point.
+func RegisterVerifier(kind string, verify func(context.Context, *Job, *os.Root) error) {
+	if (kind != "dataset" && kind != "model") || verify == nil || verifiers[kind] != nil {
+		panic("invalid transfer verifier: " + kind)
+	}
+	verifiers[kind] = verify
+}
 
 // Register is called during initialization. Only the library decides its
 // internal destination. Commit must return the same version ID on replay.

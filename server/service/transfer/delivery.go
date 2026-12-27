@@ -6,10 +6,15 @@ import (
 	"fmt"
 	"net/url"
 	"path"
-	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 )
+
+// AcceptsChunk is checked before reading the HTTP body and again under the job lock.
+func (j *Job) AcceptsChunk(local bool, index int, offset int64) bool {
+	return j.State == "running" && j.approved() && (j.Source == "local") == local &&
+		index >= 0 && index < len(j.Files) && offset >= 0 && offset <= j.Files[index].Received
+}
 
 func Chunk(ctx context.Context, owner, id uint, index int, offset int64, b []byte) (int64, error) {
 	return writeChunk(ctx, owner, id, index, offset, b, true)
@@ -24,19 +29,23 @@ func writeChunk(ctx context.Context, owner, id uint, index int, offset int64, b 
 		return 0, err
 	}
 	j := &r.Job
-	if owner == 0 || j.State != "running" || !r.approved() || (j.Source == "local") != local || !j.authorized(ctx) {
+	if owner == 0 || !j.AcceptsChunk(local, index, offset) || !j.authorized(ctx) {
 		return 0, errDenied
 	}
-	if len(b) == 0 || len(b) > ChunkSize || index < 0 || index >= len(j.Files) {
+	if len(b) == 0 || len(b) > ChunkSize {
 		return 0, errInvalid
 	}
 	f := &j.Files[index]
 	n := int64(len(b))
-	if offset < 0 || offset > f.Received || offset > f.Size-n {
+	if offset > f.Size-n {
 		return 0, errors.New("分片不连续或超出申请范围")
 	}
-	if !local && (j.Source == "server" || j.Source == "remote") && !grantValid(ctx, j) {
-		return 0, errSource
+	if j.registeredSource() {
+		grantGate.RLock()
+		defer grantGate.RUnlock()
+		if !grantValid(ctx, j) {
+			return 0, errSource
+		}
 	}
 	if err = r.checkCapacity(ctx); err != nil {
 		return 0, r.failure(ctx, err)
@@ -67,6 +76,12 @@ func (r *Record) failure(ctx context.Context, cause error) error {
 	if ctx.Err() != nil {
 		return cause
 	}
+	if r.Job.revoked(ctx) {
+		if err := r.end(ctx, 0, "failed", "来源授权已撤销，请重新申请"); err != nil {
+			return err
+		}
+		return errSource
+	}
 	r.Job.transition(0, "failed", cause.Error())
 	if err := r.save(ctx); err != nil {
 		return err
@@ -87,28 +102,40 @@ func (r *Record) finish(ctx context.Context) error {
 	}
 	s, err := r.open(ctx)
 	if err != nil {
+		if !r.Publishing && !j.approved() {
+			return r.end(ctx, 0, "expired", "保留期限已过，存储恢复后将清理暂存")
+		}
 		return err
 	}
 	defer s.Close()
 	spec := specFor(r)
 	published, err := s.TransferPublished(spec)
 	if err != nil {
+		if !r.Publishing && !j.approved() {
+			return r.end(ctx, 0, "expired", "保留期限已过，请重新申请")
+		}
 		return errConflict
 	}
 	if !published {
-		if !r.approved() {
+		r.Publishing = false
+		if !j.approved() {
 			return r.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 		}
 		if err = r.planAndVerify(ctx, s, spec); err != nil {
 			return err
 		}
-		// After rename the receipt, not the presence of a destination alone,
-		// identifies the completed handoff across a crash or a lost response.
-		if err = s.PublishTransfer(spec); err != nil {
+		// A crash after rename can leave the database behind the filesystem.
+		// Retain the receipt until we can distinguish this from a pre-rename crash.
+		r.Publishing = true
+		if err = r.save(ctx); err != nil {
+			return err
+		}
+		if err = r.publish(ctx, s, spec); err != nil {
 			if ok, check := s.TransferPublished(spec); check != nil {
 				return errConflict
 			} else if !ok {
-				return r.failure(ctx, errConflict)
+				r.Publishing = false
+				return r.failure(ctx, err)
 			}
 		}
 	}
@@ -140,6 +167,23 @@ func (r *Record) finish(ctx context.Context) error {
 	return r.end(ctx, 0, "done", "文件校验通过，已交付")
 }
 
+func (r *Record) publish(ctx context.Context, s *filemanager.Scope, spec filemanager.TransferSpec) error {
+	if r.Job.registeredSource() {
+		grantGate.RLock()
+		defer grantGate.RUnlock()
+		if !grantValid(ctx, &r.Job) {
+			return errSource
+		}
+	}
+	if !r.Job.approved() {
+		return errState
+	}
+	if s.PublishTransfer(spec) != nil {
+		return errConflict
+	}
+	return nil
+}
+
 func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec filemanager.TransferSpec) error {
 	if err := r.Job.plan(ctx); err != nil {
 		return r.failure(ctx, err)
@@ -157,6 +201,24 @@ func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec f
 		}
 		return r.failure(ctx, errors.New("校验暂时失败，请检查磁盘空间后重试"))
 	}
+	if verify := verifiers[r.Job.Kind]; verify != nil {
+		root, err := s.VerifiedDirectory(spec)
+		if err != nil {
+			return r.failure(ctx, errConflict)
+		}
+		err = verify(ctx, &r.Job, root)
+		root.Close()
+		if err != nil {
+			if ctx.Err() != nil {
+				return errState
+			}
+			cause := errors.New("资源文件不完整或格式校验失败，请核对文件后重新申请")
+			if e := r.end(ctx, 0, "failed", cause.Error()); e != nil {
+				return e
+			}
+			return cause
+		}
+	}
 	if r.Job.Source != "local" {
 		if err := CheckSource(ctx, &r.Job); err != nil {
 			return r.failure(ctx, err)
@@ -165,8 +227,11 @@ func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec f
 	if !r.Job.authorized(ctx) {
 		return r.failure(ctx, errDenied)
 	}
-	if time.Now().After(*r.Job.ExpiresAt) {
-		return r.failure(ctx, errState)
+	if !r.Job.approved() {
+		if err := r.end(ctx, 0, "expired", "保留期限已过，请重新申请"); err != nil {
+			return err
+		}
+		return errState
 	}
 	return nil
 }

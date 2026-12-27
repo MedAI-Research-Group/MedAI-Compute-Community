@@ -61,21 +61,6 @@ func validateFiles(r *Request) (int64, error) {
 	return total, nil
 }
 
-func Preview(ctx context.Context, owner uint, r Request) ([]File, bool, error) {
-	var err error
-	if r.Run != "" {
-		expected := r.IndexHash
-		r.IndexHash, err = BindArtifact(ctx, owner, r)
-		if expected != "" && expected != r.IndexHash {
-			return nil, false, errSource
-		}
-		if err != nil {
-			return nil, false, err
-		}
-	}
-	return Inspect(ctx, owner, r)
-}
-
 func validateTarget(ctx context.Context, owner uint, admin bool, r *Request) error {
 	if r.Visibility == "" {
 		r.Visibility = "private"
@@ -116,8 +101,7 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	if actor == 0 || global.GVA_DB.WithContext(ctx).First(&u, actor).Error != nil || !u.ComputeAccessEnabled() {
 		return Job{}, errDenied
 	}
-	expected := r.IndexHash
-	r.ID, r.OwnerID, r.Action, r.Label, r.Profile, r.Path, r.IndexHash = 0, 0, "", "", "", "", ""
+	r.ID, r.OwnerID, r.Action, r.Label, r.Profile, r.Path = 0, 0, "", "", "", ""
 	r.Name, r.Version, r.Reason = strings.TrimSpace(r.Name), strings.TrimSpace(r.Version), strings.TrimSpace(r.Reason)
 	if !r.Confirmed || r.Reason == "" || r.Name == "" || len(r.Name) > 255 || len(r.Reason) > 2000 || len(r.Description) > 8000 {
 		return Job{}, errInvalid
@@ -133,22 +117,13 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	}
 	switch r.Source {
 	case "local":
-		r.SourceID, r.SourcePath, r.Run, r.Digest = 0, "", "", ""
+		r.SourceID, r.SourcePath, r.Run, r.Digest, r.IndexHash = 0, "", "", "", ""
 	case "workspace", "server", "remote":
-		var err error
-		if r.Run != "" {
-			if r.Kind != "model" {
-				return Job{}, errInvalid
-			}
-			r.IndexHash, err = BindArtifact(ctx, actor, r)
-			if expected != "" && expected != r.IndexHash {
-				return Job{}, errSource
-			}
-			if err != nil {
-				return Job{}, err
-			}
-		} else {
-			r.Digest = ""
+		if r.Run != "" && r.Kind != "model" {
+			return Job{}, errInvalid
+		}
+		if r.Run == "" {
+			r.Digest, r.IndexHash = "", ""
 		}
 		files, folder, err := Inspect(ctx, actor, r)
 		if err != nil {
@@ -190,8 +165,8 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	return rec.Job, err
 }
 
-func (rec *Record) approved() bool {
-	return rec.Job.ApprovedBy != 0 && rec.Job.ExpiresAt != nil && time.Now().Before(*rec.Job.ExpiresAt)
+func (j *Job) approved() bool {
+	return j.ApprovedBy != 0 && j.ExpiresAt != nil && time.Now().Before(*j.ExpiresAt)
 }
 
 func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error) {
@@ -213,7 +188,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		return Job{}, err
 	}
 	j := &rec.Job
-	if j.ExpiresAt != nil && !rec.approved() && j.State != "verifying" {
+	if j.ExpiresAt != nil && !j.approved() && j.State != "verifying" {
 		return *j, rec.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 	}
 	switch r.Action {
@@ -235,7 +210,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 			j.transition(actor, "rejected", "申请已驳回")
 		}
 	case "start", "retry":
-		if !rec.approved() || j.State != "waiting" && j.State != "paused" && j.State != "failed" {
+		if !j.approved() || j.State != "waiting" && j.State != "paused" && j.State != "failed" {
 			return Job{}, errState
 		}
 		j.transition(actor, "running", "传输已开始")
@@ -245,7 +220,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		}
 		j.transition(actor, "paused", "已暂停，保留已确认的进度")
 	case "cancel":
-		if !rec.approved() || j.State == "verifying" {
+		if !j.approved() || j.State == "verifying" {
 			return Job{}, errState
 		}
 		err = rec.end(ctx, actor, "cancelled", "传输已取消")
@@ -257,7 +232,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		if j.State == "done" {
 			return *j, nil
 		}
-		if j.State != "running" || !rec.approved() {
+		if j.State != "running" || !j.approved() {
 			return Job{}, errState
 		}
 		err = rec.finish(ctx)

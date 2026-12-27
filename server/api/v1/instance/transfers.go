@@ -1,11 +1,13 @@
 package instance
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
@@ -55,9 +57,44 @@ func transferView(j transfer.Job, actor uint, detail bool) transfer.Job {
 	}
 	if !detail || actor != j.OwnerID {
 		j.Files = nil
+		j.Training = nil
+		j.IndexHash = ""
 	}
-	j.IndexHash = ""
 	return j
+}
+
+type transferDetail struct {
+	transfer.Job
+	FileCount      int    `json:"fileCount"`
+	ManifestRef    string `json:"manifestRef"`
+	SourceRef      string `json:"sourceRef"`
+	DestinationRef string `json:"destinationRef"`
+}
+
+// References let a reviewer compare a resubmission without receiving raw
+// paths or file hashes. Progress and internal publication paths are mutable.
+func reviewDetail(j transfer.Job, actor uint) transferDetail {
+	ref := func(parts ...any) string {
+		b, _ := json.Marshal(parts)
+		return fmt.Sprintf("%x", sha256.Sum256(b))[:16]
+	}
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	for _, f := range j.Files {
+		f.Received = 0
+		_ = enc.Encode(f)
+	}
+	destination := j.Destination
+	if j.Kind != "workspace" {
+		destination = j.Name
+	}
+	return transferDetail{
+		Job:            transferView(j, actor, true),
+		FileCount:      len(j.Files),
+		ManifestRef:    fmt.Sprintf("%x", h.Sum(nil)[:8]),
+		SourceRef:      ref(j.OwnerID, j.Source, j.SourceID, j.SourcePath, j.Run, j.IndexHash),
+		DestinationRef: ref(j.OwnerID, j.Kind, j.Visibility, j.DirectoryID, j.ResourceID, j.Version, destination),
+	}
 }
 
 func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
@@ -69,7 +106,7 @@ func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
 		}
 		c.Set("auditID", id)
 		j, err := transfer.Get(ctx, actor, admin, id)
-		return transferView(j, actor, true), err
+		return reviewDetail(j, actor), err
 	}
 	jobs, err := transfer.List(ctx, actor, admin)
 	if err != nil {
@@ -108,7 +145,7 @@ func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {
 	}
 	switch r.Action {
 	case "inspect":
-		files, folder, err := transfer.Preview(ctx, actor, r)
+		files, folder, err := transfer.Inspect(ctx, actor, r)
 		if err != nil {
 			return nil, err
 		}
@@ -155,7 +192,7 @@ func transferChunk(c *gin.Context, actor uint) (any, error) {
 	c.Set("auditID", id)
 	c.Set("transferAction", "chunk")
 	j, err := transfer.Get(ctx, actor, false, id)
-	if err != nil || j.Source != "local" || j.State != "running" || j.ApprovedBy == 0 || j.ExpiresAt == nil || !time.Now().Before(*j.ExpiresAt) || index >= len(j.Files) || offset > j.Files[index].Received {
+	if err != nil || !j.AcceptsChunk(true, index, offset) {
 		return nil, errors.New("需先获得审批并开始同一任务")
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, transfer.ChunkSize))

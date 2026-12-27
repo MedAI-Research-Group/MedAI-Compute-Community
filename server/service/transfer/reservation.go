@@ -196,6 +196,7 @@ func (r *Record) end(ctx context.Context, actor uint, state, text string) error 
 	j := &r.Job
 	j.transition(actor, state, text)
 	j.Reserved, j.ExpiresAt, r.Remaining, r.Cleanup = 0, nil, 0, true
+	r.Publishing = false
 	if err := r.save(ctx); err != nil {
 		return err
 	}

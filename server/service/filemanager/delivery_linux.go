@@ -544,6 +544,27 @@ func (s *Scope) installParent(stage *os.Root, parent *os.File, leaf string) erro
 	return dst.Sync()
 }
 
+// VerifiedDirectory pins a private version payload for a final format check.
+func (s *Scope) VerifiedDirectory(t TransferSpec) (*os.Root, error) {
+	if !t.Library || s.checkTransferDestination(t) != nil {
+		return nil, ErrRestricted
+	}
+	stage, err := s.transferStage(t, false)
+	if err != nil {
+		return nil, err
+	}
+	defer stage.Close()
+	verified, err := stage.ReadFile("verified")
+	if err != nil {
+		return nil, err
+	}
+	expected, err := transferReceipt(stage, "payload", t)
+	if err != nil || !bytes.Equal(verified, expected) {
+		return nil, ErrTransferContent
+	}
+	return stage.OpenRoot("payload")
+}
+
 func (s *Scope) PublishTransfer(t TransferSpec) error {
 	if err := s.checkTransferDestination(t); err != nil {
 		return err

@@ -23,6 +23,10 @@ func BindArtifact(ctx context.Context, owner uint, r Request) (string, error) {
 }
 
 func indexedSource(ctx context.Context, owner uint, r Request) (File, io.ReadCloser, error) {
+	// Both inspection and submission require the original selection, even if the file digest is unchanged.
+	if r.IndexHash == "" {
+		return File{}, nil, errSource
+	}
 	hash, err := BindArtifact(ctx, owner, r)
 	if err != nil || hash != r.IndexHash {
 		return File{}, nil, errSource

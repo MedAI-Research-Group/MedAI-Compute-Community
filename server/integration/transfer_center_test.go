@@ -74,7 +74,15 @@ func TestTransferCenter(t *testing.T) {
 		t.Fatal("foreign transfer visible")
 	}
 	review := f.call("GET", detail, f.admin, "", nil, nil)
-	expectFileResponse(t, review, 0, nil)
+	type summary struct {
+		FileCount                              int
+		ManifestRef, SourceRef, DestinationRef string
+	}
+	var first summary
+	expectFileResponse(t, review, 0, &first)
+	if first.FileCount != 1 || first.ManifestRef == "" || first.SourceRef == "" || first.DestinationRef == "" {
+		t.Fatal("missing review references", first)
+	}
 	if strings.Contains(review.Body.String(), req.Destination) || strings.Contains(review.Body.String(), req.Files[0].SHA256) {
 		t.Fatal("private manifest leaked to reviewer")
 	}
@@ -104,9 +112,15 @@ func TestTransferCenter(t *testing.T) {
 	req.PriorID = j.ID
 	expectFileResponse(t, f.json("POST", transferRoute, other, req), 7, nil)
 	req.Reason = "documentation supplied"
+	req.Destination = "new-private-target"
 	next := f.transferAction(t, member, req)
 	if next.ID == 0 || next.ID == j.ID || next.PriorID != j.ID || next.State != "pending" {
 		t.Fatal(next)
+	}
+	var second summary
+	expectFileResponse(t, f.call("GET", fmt.Sprintf("%s?id=%d", transferRoute, next.ID), f.admin, "", nil, nil), 0, &second)
+	if first.ManifestRef != second.ManifestRef || first.SourceRef != second.SourceRef || first.DestinationRef == second.DestinationRef {
+		t.Fatal("resubmission must distinguish a different target for the same file", first, second)
 	}
 	withdraw := f.json("POST", transferRoute, member, transfer.Request{Action: "withdraw", ID: next.ID})
 	var withdrawn transfer.Job

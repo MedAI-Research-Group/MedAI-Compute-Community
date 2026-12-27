@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -192,6 +193,23 @@ func TestDeliveryResumeAndRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.stage(1)
+	// A rename may have succeeded just before a crash. The receipt must
+	// survive a temporarily unavailable target, even after expiry.
+	record, err := load(d.ctx, 12, false, id)
+	if err != nil || !record.Publishing {
+		t.Fatal("missing durable publication intent", err)
+	}
+	past := time.Now().Add(-time.Hour)
+	record.Job.ExpiresAt = &past
+	if err := record.save(d.ctx); err != nil {
+		t.Fatal(err)
+	}
+	open := target
+	target = func(context.Context, string, uint, uint) (*filemanager.Scope, error) { return nil, errCapacity }
+	recoverJobs(d.ctx)
+	d.check(id, "verifying", 3, 3)
+	d.stage(1)
+	target = open
 	recoverJobs(d.ctx)
 	recoverJobs(d.ctx)
 	done := d.check(id, "done", 3, 0)
@@ -284,7 +302,7 @@ func TestDeliveryServerCopy(t *testing.T) {
 			recoverJobs(d.ctx)
 			path := filepath.Join(d.root, j.Destination, "scan")
 			if revoke {
-				d.check(id, "failed", 0, 3)
+				d.check(id, "failed", 0, 0)
 				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || d.commits != 0 {
 					t.Fatal("delivered revoked source", err, d.commits)
 				}
@@ -297,4 +315,66 @@ func TestDeliveryServerCopy(t *testing.T) {
 			d.stage(0)
 		})
 	}
+}
+
+func TestDeliveryExpiryDuringVerification(t *testing.T) {
+	d := newDelivery(t, 3)
+	id := d.start(sample())
+	d.chunk(id, 0, []byte("abc"))
+	record, err := load(d.ctx, 12, false, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Job.transition(0, "verifying", "正在校验")
+	past := time.Now().Add(-time.Hour)
+	record.Job.ExpiresAt = &past
+	if err := record.save(d.ctx); err != nil {
+		t.Fatal(err)
+	}
+	open := target
+	target = func(context.Context, string, uint, uint) (*filemanager.Scope, error) { return nil, errCapacity }
+	recoverJobs(d.ctx)
+	d.check(id, "expired", 3, 0)
+	target = open
+	recoverJobs(d.ctx)
+	d.stage(0)
+	if d.commits != 0 {
+		t.Fatal("published after expiry")
+	}
+}
+
+func TestDeliveryIncompleteModel(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("publishing sets the dedicated reader group")
+	}
+	d := newDelivery(t, 3)
+	old := verifiers
+	t.Cleanup(func() { verifiers = old })
+	verifiers = map[string]verifier{}
+	checked := false
+	RegisterVerifier("model", func(_ context.Context, j *Job, root *os.Root) error {
+		data, err := root.ReadFile(j.Files[0].Path)
+		if err != nil || string(data) != "abc" {
+			t.Fatal("incorrect staging payload", err)
+		}
+		checked = true
+		return errors.New("missing model shard")
+	})
+	r := sample()
+	r.Kind = "model"
+	r.Files[0].Path = "weights.ckpt"
+	id := d.start(r)
+	d.chunk(id, 0, []byte("abc"))
+	if _, err := Action(d.ctx, 12, false, Request{ID: id, Action: "finish"}); err == nil || !checked {
+		t.Fatal("missing model validation", err)
+	}
+	recoverJobs(d.ctx)
+	j := d.check(id, "failed", 3, 0)
+	if d.commits != 0 || j.ExpiresAt != nil {
+		t.Fatal("incomplete model retained", j)
+	}
+	if _, err := os.Stat(filepath.Join(d.root, j.Destination)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("incomplete model published", err)
+	}
+	d.stage(0)
 }
