@@ -243,3 +243,24 @@ func TestGPUSharingReindex(t *testing.T) {
 		}
 	}
 }
+
+func TestGPUSharingPendingHandoff(t *testing.T) {
+	f := newContentionFixture(t, 1)
+	f.free(t, 8)
+	// A candidate container may already have started even if no allocation
+	// was published yet. The administrator must see that uncertainty.
+	m := f.members[0]
+	handoff := model.SwitchHandoff{InstanceID: m.id, NodeID: int64(f.node), UserID: int64(m.owner), CandidateName: "test-candidate", StartRequested: true}
+	if err := f.db.Create(&handoff).Error; err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]any{"action": "preview", "nodeId": f.node, "cards": sharingFixtureCards(f)}
+	var preview struct {
+		Token     string
+		Conflicts []string
+	}
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, in), 0, &preview)
+	if preview.Token != "" || len(preview.Conflicts) == 0 {
+		t.Fatal("pending container handoff did not block reassignment")
+	}
+}

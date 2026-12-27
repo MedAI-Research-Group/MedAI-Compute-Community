@@ -80,7 +80,6 @@ func ChangeGPUSharing(ctx context.Context, actor uint, in GPUSharingInput) (shar
 		return out, errGPUControl
 	}
 	after := make(map[string]uint, len(in.Cards))
-	contributors := map[uint]bool{}
 	accounts, err := sharingAccounts(db)
 	if err != nil {
 		return out, errGPUControl
@@ -94,51 +93,13 @@ func ChangeGPUSharing(ctx context.Context, actor uint, in GPUSharingInput) (shar
 			return out, errSharingChanged
 		}
 		after[c.UUID] = *c.OwnerID
-		if *c.OwnerID != 0 {
-			contributors[*c.OwnerID] = true
-		}
 	}
 	if in.Action == "confirm" && (!maps.Equal(after, plan.after) || !maps.Equal(owners, plan.before)) {
 		return out, errSharingChanged
 	}
-	for _, c := range target.Cards {
-		owner, ok := after[c.UUID]
-		if !ok {
-			return out, errSharingChanged
-		}
-		if owners[c.UUID].OwnerID == owner {
-			continue
-		}
-		if _, held := holds[c.UUID]; held || c.instanceID != 0 || c.container != "" || c.State == "external" || c.State == "reserved" || c.State == "checking" {
-			out.Conflicts = append(out.Conflicts, fmt.Sprintf("GPU %d 正在使用、核验或已预留，请先归还", c.Index))
-		}
-	}
-	var active []model.GPUAllocation
-	if db.Where("node_id = ? AND released_at IS NULL", in.NodeID).Find(&active).Error != nil {
-		return out, errGPUControl
-	}
-	for _, a := range active {
-		owner, ok := after[a.Device]
-		if !ok || a.Pending || owners[a.Device].OwnerID != owner || contributors[a.OwnerID] && owner != a.OwnerID {
-			out.Conflicts = append(out.Conflicts, fmt.Sprintf("实例 #%d 的显卡分配与新配置冲突，请核实并归还", a.InstanceID))
-		}
-	}
-	var requests []model.GPURequest
-	if db.Where("node_id = ? AND status IN ?", in.NodeID, []string{"booked", "held", "starting"}).Find(&requests).Error != nil {
-		return out, errGPUControl
-	}
-	for _, r := range requests {
-		out.Conflicts = append(out.Conflicts, fmt.Sprintf("请求 #%d 已预约、保留或正在开机，请先处理", r.ID))
-	}
-	for id, h := range switchPreviews {
-		if h.Node == int64(in.NodeID) && h.Target.GpuCount > 0 {
-			out.Conflicts = append(out.Conflicts, fmt.Sprintf("实例 #%d 正在确认换卡", id))
-		}
-	}
-	for id := range holds {
-		if _, ok := after[id]; !ok {
-			out.Conflicts = append(out.Conflicts, "存在离线显卡的收回或预留记录，请先核对")
-		}
+	current := sharingPlan{node: in.NodeID, before: owners, after: after}
+	if err := current.checkConflicts(db, target, holds, &out); err != nil {
+		return out, err
 	}
 	if len(out.Conflicts) > 0 {
 		if in.Action == "confirm" {
@@ -148,38 +109,100 @@ func ChangeGPUSharing(ctx context.Context, actor uint, in GPUSharingInput) (shar
 	}
 	if in.Action == "preview" {
 		out.Token = uuid.NewString()
-		sharingPlans[actor] = sharingPlan{out.Token, now.Add(time.Minute), in.NodeID, owners, after}
+		current.token, current.expires = out.Token, now.Add(time.Minute)
+		sharingPlans[actor] = current
 		return out, nil
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
-		for id, prev := range owners {
-			if _, exists := after[id]; exists {
+	err = current.apply(db, actor)
+	if err != nil {
+		return out, errGPUControl
+	}
+	return out, nil
+}
+
+func (p sharingPlan) checkConflicts(db *gorm.DB, target *GPUNode, holds map[string]model.GPURecall, out *sharingPreview) error {
+	contributors := make(map[uint]bool)
+	for _, owner := range p.after {
+		if owner != 0 {
+			contributors[owner] = true
+		}
+	}
+	var handoffs []model.SwitchHandoff
+	if err := db.Where("node_id = ?", p.node).Find(&handoffs).Error; err != nil {
+		return errGPUControl
+	}
+	for _, h := range handoffs {
+		out.Conflicts = append(out.Conflicts, fmt.Sprintf("实例 #%d 交接尚未完成，请先核实", h.InstanceID))
+	}
+	for _, c := range target.Cards {
+		owner, ok := p.after[c.UUID]
+		if !ok {
+			return errSharingChanged
+		}
+		if p.before[c.UUID].OwnerID == owner {
+			continue
+		}
+		if _, held := holds[c.UUID]; held || c.instanceID != 0 || c.container != "" || c.State == "external" || c.State == "reserved" || c.State == "checking" {
+			out.Conflicts = append(out.Conflicts, fmt.Sprintf("GPU %d 正在使用、核验或已预留，请先归还", c.Index))
+		}
+	}
+	var active []model.GPUAllocation
+	if db.Where("node_id = ? AND released_at IS NULL", p.node).Find(&active).Error != nil {
+		return errGPUControl
+	}
+	for _, a := range active {
+		owner, ok := p.after[a.Device]
+		if !ok || a.Pending || p.before[a.Device].OwnerID != owner || contributors[a.OwnerID] && owner != a.OwnerID {
+			out.Conflicts = append(out.Conflicts, fmt.Sprintf("实例 #%d 的显卡分配与新配置冲突，请核实并归还", a.InstanceID))
+		}
+	}
+	var requests []model.GPURequest
+	if db.Where("node_id = ? AND status IN ?", p.node, []string{"booked", "held", "starting"}).Find(&requests).Error != nil {
+		return errGPUControl
+	}
+	for _, r := range requests {
+		out.Conflicts = append(out.Conflicts, fmt.Sprintf("请求 #%d 已预约、保留或正在开机，请先处理", r.ID))
+	}
+	for id, h := range switchPreviews {
+		if h.Node == int64(p.node) && h.Target.GpuCount > 0 {
+			out.Conflicts = append(out.Conflicts, fmt.Sprintf("实例 #%d 正在确认换卡", id))
+		}
+	}
+	for id := range holds {
+		if _, ok := p.after[id]; !ok {
+			out.Conflicts = append(out.Conflicts, "存在离线显卡的收回或预留记录，请先核对")
+		}
+	}
+
+	return nil
+}
+
+func (p sharingPlan) apply(db *gorm.DB, actor uint) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		for id, prev := range p.before {
+			if _, exists := p.after[id]; exists {
 				continue
 			}
 			if err := tx.Delete(&prev).Error; err != nil {
 				return err
 			}
-			if err := recordGPUSharing(tx, actor, in.NodeID, id, 0, "remove", fmt.Sprintf("原归属 %d", prev.OwnerID)); err != nil {
+			if err := recordGPUSharing(tx, actor, p.node, id, 0, "remove", fmt.Sprintf("原归属 %d", prev.OwnerID)); err != nil {
 				return err
 			}
 		}
-		for id, owner := range after {
-			prev, ok := owners[id]
+		for id, owner := range p.after {
+			prev, ok := p.before[id]
 			if ok && prev.OwnerID == owner {
 				continue
 			}
-			row := model.GPUOwnership{NodeID: in.NodeID, UUID: id, OwnerID: owner, Version: prev.Version + 1}
+			row := model.GPUOwnership{NodeID: p.node, UUID: id, OwnerID: owner, Version: prev.Version + 1}
 			if err := tx.Save(&row).Error; err != nil {
 				return err
 			}
-			if err := recordGPUSharing(tx, actor, in.NodeID, id, 0, "assign", fmt.Sprintf("归属 %d → %d", prev.OwnerID, owner)); err != nil {
+			if err := recordGPUSharing(tx, actor, p.node, id, 0, "assign", fmt.Sprintf("归属 %d → %d", prev.OwnerID, owner)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return out, errGPUControl
-	}
-	return out, nil
 }
