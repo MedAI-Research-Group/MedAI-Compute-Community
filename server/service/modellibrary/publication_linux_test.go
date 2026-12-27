@@ -108,11 +108,11 @@ func TestModelPublicationIsolation(t *testing.T) {
 	}
 	// Removing the public copy must unlock a fresh application, without
 	// deleting or changing the private version or the historical receipt.
-	first, err := lib.List(db, 8, false)
-	if err != nil || len(first) != 1 || len(first[0].Versions) != 1 {
-		t.Fatal(first, err)
+	publicList, err := lib.List(db, 8, false)
+	if err != nil || len(publicList) != 1 || len(publicList[0].Versions) != 1 {
+		t.Fatal(publicList, err)
 	}
-	if err := lib.Remove(db, 99, true, first[0].ID, 0, noUpload, first[0].Versions[0].ID); err != nil {
+	if err := lib.Remove(db, 99, true, publicList[0].ID, 0, noUpload, publicList[0].Versions[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	privateList, err := lib.List(db, 7, false)
