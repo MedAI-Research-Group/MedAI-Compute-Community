@@ -2,7 +2,7 @@
   <el-button @click="open">我的显卡</el-button>
   <el-drawer v-model="visible" title="我的显卡" size="min(740px, 100vw)" append-to-body
     :before-close="done => !busy && done()">
-    <p>只能申请自有卡。缺卡时可等待或收回借出的卡，确认释放后为你预留 15 分钟。</p>
+    <p>只能申请自己的贡献卡。缺卡时可等待或收回借出的卡，确认释放后为你预留 15 分钟。</p>
     <el-button :disabled="busy" @click="emit('refresh')">刷新</el-button>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-for="item in results" :key="item.instanceId" role="status">实例 #{{ item.instanceId }} · {{ item.result }}</p>

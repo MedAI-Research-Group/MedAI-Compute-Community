@@ -205,6 +205,9 @@ func (instanceService *InstanceService) CreateInstance(ctx context.Context, inst
 	available := false
 	for _, candidate := range nodes {
 		if candidate.ID == node.ID {
+			if err := checkBorrow(ctx, ownerID, node.ID, 0, "create", candidate.BorrowedGPUs, true); err != nil {
+				return err
+			}
 			inst.GPUDeviceIDs = candidate.gpuDeviceIDs
 			available = true
 			break
@@ -786,6 +789,7 @@ func (instanceService *InstanceService) GetInstancePublic(ctx context.Context) {
 
 // AvailableNode 可用节点信息
 type AvailableNode struct {
+	BorrowPreview
 	ID                  uint    `json:"id"`
 	Name                string  `json:"name"`
 	Region              string  `json:"region"`

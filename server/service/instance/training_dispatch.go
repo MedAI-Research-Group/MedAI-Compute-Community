@@ -56,6 +56,13 @@ func currentTrainingGrant(ctx context.Context, db *gorm.DB, r *model.TrainingRun
 	return db.First(&u, r.OwnerID).Error == nil && utils.RequireCurrentComputeGrant(ctx, &u) == nil && u.UUID.String() == r.OwnerUUID && u.SessionVersion == r.SessionVersion && u.ComputeRole == "member" && u.AuthorityId == system.MedAIMemberAuthority
 }
 
+func trainingQueueInput(r model.TrainingRun, cards int64, borrow bool, start, end *time.Time) QueueInput {
+	return QueueInput{
+		InstanceID: r.InstanceID, GPUs: cards, AllowBorrow: borrow, StartsAt: start, EndsAt: end,
+		AutoStart: true, AllowSwitch: true, training: true, minutes: r.Minutes,
+	}
+}
+
 func enqueueTraining(ctx context.Context, db *gorm.DB, r model.TrainingRun, c TrainingChange) (model.TrainingRun, error) {
 	if !c.AllowSwitch {
 		return r, errors.New("请先保存工作并单独确认到号时中断当前会话")
@@ -72,7 +79,8 @@ func enqueueTraining(ctx context.Context, db *gorm.DB, r model.TrainingRun, c Tr
 		return r, errQueueChanged
 	}
 	q := model.GPURequest{OwnerID: r.OwnerID}
-	in := QueueInput{AllowBorrow: c.AllowBorrow, InstanceID: r.InstanceID, GPUs: int64(r.Cards), AutoStart: true, AllowSwitch: true, training: true, StartsAt: c.StartsAt, EndsAt: c.EndsAt, Waitlist: c.Waitlist, ShortJob: c.ShortJob, minutes: r.Minutes}
+	in := trainingQueueInput(r, int64(r.Cards), c.AllowBorrow, c.StartsAt, c.EndsAt)
+	in.Waitlist, in.ShortJob = c.Waitlist, c.ShortJob
 	if err = prepareQueue(ctx, db, &q, in, policy, time.Now().UTC()); err != nil {
 		return r, err
 	}

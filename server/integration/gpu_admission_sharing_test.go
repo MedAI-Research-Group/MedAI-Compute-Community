@@ -2,9 +2,11 @@ package integration
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
@@ -208,6 +210,41 @@ func TestGPUSeparateQueues(t *testing.T) {
 	f.request(t, b, "held")
 }
 
+func TestGPUCreateBorrowPreview(t *testing.T) {
+	f := contributorFixture(t, 1)
+	f.free(t, 2)
+	if err := f.db.Model(&model.GPUOwnership{}).Where("node_id=? AND uuid=?", f.node, f.proof.Cards[0].UUID).Update("owner_id", f.members[0].owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := utils.GetCasbin().AddPolicy("888", "/instance/getAvailableNodes", "GET"); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/instance/getAvailableNodes?mode=custom&cpuCores=4&memoryGb=8&gpuCount=2&allowBorrow=true"
+	var nodes []struct {
+		PublicGPUs, BorrowedGPUs int
+		BorrowToken              string
+	}
+	expectFileResponse(t, f.call("GET", path, f.admin, "", nil, nil), 0, &nodes)
+	if len(nodes) != 1 || nodes[0].BorrowedGPUs != 1 || nodes[0].PublicGPUs != 1 || nodes[0].BorrowToken == "" {
+		t.Fatal(nodes)
+	}
+	if err := f.db.Model(&model.GPUOwnership{}).Where("node_id=? AND uuid=?", f.node, f.proof.Cards[1].UUID).Update("owner_id", f.members[0].owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	image := imageregistry.ImageRegistry{IsOnShelf: ptr(true), Address: ptr("sha256:" + strings.Repeat("a", 64))}
+	if err := f.db.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := utils.GetCasbin().AddPolicy("888", "/instance/createInstance", "POST"); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"name": "borrow", "nodeId": f.node, "imageId": image.ID, "specMode": "custom", "customCpuCores": 4, "customMemoryGb": 8, "customGpuCount": 2, "allowBorrow": true, "borrowToken": nodes[0].BorrowToken}
+	msg := expectFileResponse(t, f.json("POST", "/instance/createInstance", f.admin, body), 7, nil)
+	if !strings.Contains(msg, "重新预览") {
+		t.Fatal(msg)
+	}
+}
+
 func TestGPUCandidateScope(t *testing.T) {
 	f := contributorFixture(t, 1)
 	f.free(t, 8)
@@ -254,6 +291,48 @@ func TestGPUTrainingScope(t *testing.T) {
 			t.Fatal(rows[0].Queue)
 		}
 		t.Fatal(rows)
+	}
+}
+
+func TestGPUManualPowerPreview(t *testing.T) {
+	f := contributorFixture(t, 2)
+	a, b := f.members[0], f.members[1]
+	f.free(t, 2)
+	if err := f.db.Save(&model.ComputeQuota{OwnerID: b.owner, ComputeAmounts: model.ComputeAmounts{GPU: 2, CPU: 24, MemoryGiB: 48, Running: 1, Instances: 1}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var inst model.Instance
+	if err := f.db.First(&inst, b.id).Error; err != nil {
+		t.Fatal(err)
+	}
+	inst.ProvisionedSpec.GpuCount = 2
+	if err := f.db.Save(&inst).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"start", "restart"} {
+		path := fmt.Sprintf("/instance/%sContainer?ID=%d&allowBorrow=true", action, b.id)
+		setOwner := func(j int, owner uint) {
+			if err := f.db.Model(&model.GPUOwnership{}).Where("node_id=? AND uuid=?", f.node, f.proof.Cards[j].UUID).Update("owner_id", owner).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		setOwner(0, a.owner)
+		setOwner(1, 0)
+		var plan struct {
+			PublicGPUs, BorrowedGPUs int
+			BorrowToken              string
+		}
+		expectFileResponse(t, f.json("POST", path+"&preview=true", b.token, nil), 0, &plan)
+		if plan.PublicGPUs != 1 || plan.BorrowedGPUs != 1 || plan.BorrowToken == "" {
+			t.Fatal(plan)
+		}
+		setOwner(1, a.owner)
+		for _, token := range []string{plan.BorrowToken, ""} {
+			msg := expectFileResponse(t, f.json("POST", path+"&borrowToken="+token, b.token, nil), 7, nil)
+			if !strings.Contains(msg, "重新预览") {
+				t.Fatal(msg)
+			}
+		}
 	}
 }
 

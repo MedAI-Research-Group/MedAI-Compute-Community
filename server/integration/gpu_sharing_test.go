@@ -212,6 +212,36 @@ func TestGPUSharingConflictAndAuthorization(t *testing.T) {
 	}
 }
 
+func TestGPUSharingBookingCapacity(t *testing.T) {
+	f := contributorFixture(t, 3)
+	f.free(t, 8)
+	b := f.members[1]
+	start := time.Now().UTC().Add(time.Hour)
+	expectFileResponse(t, f.json("POST", contentionPath, b.token, map[string]any{"action": "book", "requestId": "book", "instanceId": b.id, "gpus": 1, "startsAt": start, "endsAt": start.Add(time.Hour)}), 0, nil)
+	cards := sharingFixtureCards(f)
+	cards[7]["ownerId"] = f.members[2].owner
+	input := map[string]any{"action": "preview", "nodeId": f.node, "cards": cards}
+	var plan struct {
+		Token     string
+		Conflicts []string
+	}
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, input), 0, &plan)
+	if plan.Token == "" || len(plan.Conflicts) != 0 {
+		t.Fatal(plan)
+	}
+	input["action"], input["token"] = "confirm", plan.Token
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, input), 0, nil)
+	for j := range 4 {
+		cards[j]["ownerId"] = f.members[0].owner
+	}
+	input["action"] = "preview"
+	plan.Token = ""
+	expectFileResponse(t, f.json("POST", sharingPath, f.admin, input), 0, &plan)
+	if len(plan.Conflicts) == 0 || plan.Token != "" {
+		t.Fatal(plan)
+	}
+}
+
 func TestGPUSharingReindex(t *testing.T) {
 	f := newContentionFixture(t, 1)
 	f.free(t, 8)

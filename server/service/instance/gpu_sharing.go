@@ -123,7 +123,7 @@ func GPUSharing(ctx context.Context, actor uint, admin bool) (sharingView, error
 				v.State = "held"
 				v.ExpiresAt = hold.ExpiresAt
 			case !known && len(owners) > 0: // no implicit access for unrecognized cards
-			case v.OwnerID == 0:
+			case v.OwnerID == 0 && c.State != "allocated":
 				v.State = "public"
 			case node.Reason != "":
 			case c.State == "available" && !occupied:
@@ -134,7 +134,10 @@ func GPUSharing(ctx context.Context, actor uint, admin bool) (sharingView, error
 				v.State = "self"
 				if a.OwnerID != v.OwnerID {
 					v.State = "borrowed"
-					if err = db.Model(&system.SysUser{}).Select("nick_name").Where("id = ?", a.OwnerID).Scan(&v.BorrowerName).Error; err != nil {
+					if v.OwnerID == 0 {
+						v.State = "public"
+					}
+					if err = db.Model(&system.SysUser{}).Select("COALESCE(NULLIF(nick_name, ''), username)").Where("id = ?", a.OwnerID).Scan(&v.BorrowerName).Error; err != nil {
 						return out, err
 					}
 				}

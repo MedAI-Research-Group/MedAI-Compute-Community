@@ -19,7 +19,7 @@ func releaseGPUHolds(db *gorm.DB, actor uint, in GPURecallInput) error {
 			if owners[device].OwnerID != actor || row.OwnerID != actor || row.Status != "held" {
 				return errRecall
 			}
-			if err := endRecall(tx, row, now, "released", "release", "提前解除预留"); err != nil {
+			if err := endRecall(tx, row, now, recallReleased, "提前解除预留"); err != nil {
 				return errRecall
 			}
 		}
@@ -27,7 +27,26 @@ func releaseGPUHolds(db *gorm.DB, actor uint, in GPURecallInput) error {
 	})
 }
 
-func endRecall(tx *gorm.DB, row model.GPURecall, now time.Time, status, action, result string) error {
+type recallOutcome string
+
+const (
+	recallReleased recallOutcome = "released"
+	recallExpired  recallOutcome = "expired"
+	recallFailed   recallOutcome = "failed"
+)
+
+func endRecall(tx *gorm.DB, row model.GPURecall, now time.Time, status recallOutcome, result string) error {
+	var action string
+	switch status {
+	case recallReleased:
+		action = "release"
+	case recallExpired:
+		action = "expire"
+	case recallFailed:
+		action = "recall"
+	default:
+		return errRecall
+	}
 	update := tx.Model(&row).Where("status = ?", row.Status).Updates(map[string]any{"active_key": nil, "status": status, "finished_at": now})
 	if update.Error != nil || update.RowsAffected != 1 {
 		return errRecall
@@ -41,7 +60,7 @@ func expireGPUHolds(tx *gorm.DB) error {
 		return err
 	}
 	for _, row := range expired {
-		if err := endRecall(tx, row, now, "expired", "expire", "预留到期"); err != nil {
+		if err := endRecall(tx, row, now, recallExpired, "预留到期"); err != nil {
 			return err
 		}
 	}

@@ -208,8 +208,14 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 			continue
 		}
 		availableGpu := free.gpuSlots(spec)
+		ids := free.chooseGPUDevices(spec)
+		preview := countGPUs(free.owners, owner, ids)
+		if selected == 0 && borrowing(ctx) && spec.GpuCount > 0 {
+			preview.issue(borrowScope{owner, owner, node.ID, 0, "create"})
+		}
 		nodes = append(nodes, AvailableNode{
-			ID: node.ID, Name: value(node.Name), Region: value(node.Region), PublicIp: value(node.PublicIp),
+			BorrowPreview: preview,
+			ID:            node.ID, Name: value(node.Name), Region: value(node.Region), PublicIp: value(node.PublicIp),
 			GpuName: value(node.GpuName), GpuCount: free.gpuCount, AvailableGpu: availableGpu,
 			MemoryCapacity: free.availableGpuMemory(),
 			Cpu:            strconv.FormatInt(value(node.Cpu), 10), AvailableCpu: free.cpu,
@@ -217,7 +223,7 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 			SystemDisk: strconv.FormatInt(value(node.SystemDisk), 10), AvailableSystemDisk: free.systemDisk,
 			DataDisk: strconv.FormatInt(value(node.DataDisk), 10), AvailableDataDisk: free.dataDisk,
 			PricePerHour: spec.PricePerHour,
-			gpuDeviceIDs: free.chooseGPUDevices(spec),
+			gpuDeviceIDs: ids,
 		})
 	}
 

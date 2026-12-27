@@ -130,7 +130,9 @@ test.describe('手动申请', () => {
     const starts = []
     for (const path of ['restartContainer', 'startContainer']) {
       await page.route('**/api/instance/' + path + '*', route => {
-        starts.push(Object.fromEntries(new URL(route.request().url()).searchParams))
+        const params = Object.fromEntries(new URL(route.request().url()).searchParams)
+        if (params.preview === 'true') return ok(route, { publicGPUs: 1, borrowedGPUs: 1, borrowToken: 'preview-' + path })
+        starts.push(params)
         row.containerStatus = 'exited'
         return ok(route, {})
       })
@@ -150,11 +152,12 @@ test.describe('手动申请', () => {
     for (const operation of ['重启', '启动']) {
       await card.getByRole('button', { name: operation, exact: true }).click()
       const confirm = page.getByRole('dialog', { name: '确认' + operation })
+      await expect(confirm).toContainText('公共卡 1 张 · 借用贡献卡 1 张')
       await expect(confirm.getByLabel(/同意借用/)).not.toBeChecked()
       if (operation === '重启') await confirm.getByLabel(/同意借用/).check()
       await confirm.getByRole('button', { name: '确认' + operation }).click()
     }
-    await expect.poll(() => starts).toEqual([{ ID: '7', allowBorrow: 'true' }, { ID: '7', allowBorrow: 'false' }])
+    await expect.poll(() => starts).toEqual([{ ID: '7', allowBorrow: 'true', borrowToken: 'preview-restartContainer' }, { ID: '7', allowBorrow: 'false' }])
   })
 })
 
@@ -174,7 +177,7 @@ test.describe('恢复', () => {
     }))
     await page.route('**/api/instance/getAvailableNodes*', route => ok(route,
       new URL(route.request().url()).searchParams.get('allowBorrow') === 'true'
-        ? [{ id: 9, name: '训练节点', availableGpu: 1 }] : []))
+        ? [{ id: 9, name: '训练节点', availableGpu: 1, publicGPUs: 0, borrowedGPUs: 1, borrowToken: 'create-plan' }] : []))
     await page.route('**/api/instance/createInstance', route => route.fulfill({ json: { code: 7, msg: '测试拒绝' } }))
     await signIn(page)
     await page.goto('/#/layout/instance')
@@ -184,9 +187,10 @@ test.describe('恢复', () => {
     await form.getByText('一张显卡', { exact: true }).click()
     await form.getByLabel(/同意借用/).check()
     await expect(form.getByText('已自动选择')).toBeVisible()
+    await expect(form).toContainText('公共卡 0 张 · 借用贡献卡 1 张')
     await form.getByPlaceholder(/请输入实例名称/).fill('restore')
     const request = page.waitForRequest('**/api/instance/createInstance')
     await form.getByRole('button', { name: '创建实例' }).click()
-    expect((await request).postDataJSON()).toMatchObject({ nodeId: 9, snapshotId: 'saved', allowBorrow: true })
+    expect((await request).postDataJSON()).toMatchObject({ nodeId: 9, snapshotId: 'saved', allowBorrow: true, borrowToken: 'create-plan' })
   })
 })

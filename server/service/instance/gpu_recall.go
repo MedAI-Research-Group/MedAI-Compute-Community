@@ -58,6 +58,9 @@ func RecallGPU(ctx context.Context, actor uint, in GPURecallInput) (GPURecallRes
 		return out, errRecall
 	}
 	db := global.GVA_DB.WithContext(ctx)
+	if checkSwitchUser(ctx, actor, system.MedAIMemberAuthority) != nil {
+		return out, errRecall
+	}
 	slices.Sort(in.Devices)
 	if len(slices.Compact(in.Devices)) != len(in.Devices) {
 		return out, errRecall
