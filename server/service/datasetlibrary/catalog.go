@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -30,6 +31,7 @@ type Mount struct {
 
 type Version struct {
 	model.DatasetVersion
+	InPlace   bool    `json:"inPlace,omitempty"`
 	Reference string  `json:"reference"`
 	Target    string  `json:"target"`
 	Mounts    []Mount `json:"mounts"`
@@ -84,7 +86,13 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 	if db.Omit("Manifest").Where("visibility = ? AND owner_id = ?", visibility, owner).Order("number desc").Find(&versions).Error != nil {
 		return out, errUnavailable
 	}
-	mounts, err := v.mounts(db, visibility)
+	aliases := make(map[string]string)
+	for _, row := range versions {
+		if row.InPlacePath != "" && row.Visibility == model.DatasetPublic && row.OwnerID == 0 {
+			aliases[row.InPlacePath] = row.Reference()
+		}
+	}
+	mounts, err := v.mounts(db, visibility, aliases)
 	if err != nil {
 		return out, err
 	}
@@ -94,7 +102,9 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 		if refs == nil {
 			refs = []Mount{}
 		}
-		grouped[row.DatasetID] = append(grouped[row.DatasetID], Version{row, row.Reference(), row.Target(), refs})
+		grouped[row.DatasetID] = append(grouped[row.DatasetID], Version{
+			DatasetVersion: row, InPlace: row.InPlacePath != "", Reference: row.Reference(), Target: row.Target(), Mounts: refs,
+		})
 	}
 	for _, d := range datasets {
 		if vs := grouped[d.ID]; len(vs) > 0 {
@@ -129,7 +139,7 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 
 // Private instance names and state are visible only to their owner or to
 // the administrator maintaining a public dataset.
-func (v Viewer) mounts(db *gorm.DB, visibility model.DatasetVisibility) (map[string][]Mount, error) {
+func (v Viewer) mounts(db *gorm.DB, visibility model.DatasetVisibility, aliases map[string]string) (map[string][]Mount, error) {
 	q := db.Select("id", "user_id", "name", "container_status", "dataset_mounts").Where("dataset_mounts IS NOT NULL")
 	if visibility == model.DatasetPrivate || !v.Admin {
 		q = q.Where("user_id = ?", v.ID)
@@ -147,9 +157,19 @@ func (v Viewer) mounts(db *gorm.DB, visibility model.DatasetVisibility) (map[str
 		if i.ContainerStatus != nil {
 			m.Status = *i.ContainerStatus
 		}
+		seen := make(map[string]bool)
 		for _, b := range i.DatasetMounts {
-			if b.Visibility == visibility && b.Version != "" {
-				out[b.Reference] = append(out[b.Reference], m)
+			if b.Visibility != visibility {
+				continue
+			}
+			ref := b.Reference
+			if b.Version == "" {
+				top, _, _ := strings.Cut(strings.TrimPrefix(ref, "public:"), "/")
+				ref = aliases[top]
+			}
+			if ref != "" && !seen[ref] {
+				out[ref] = append(out[ref], m)
+				seen[ref] = true
 			}
 		}
 	}
@@ -162,7 +182,7 @@ func (v Viewer) Open(ctx context.Context, visibility model.DatasetVisibility, id
 	}
 	db := global.GVA_DB.WithContext(ctx)
 	var version model.DatasetVersion
-	q := db.Select("id", "owner_id", "visibility").Where("visibility = ?", visibility)
+	q := db.Select("id", "owner_id", "visibility", "in_place_path").Where("visibility = ?", visibility)
 	switch {
 	case reviewID != 0 && v.Admin && visibility == model.DatasetPrivate:
 		var review model.DatasetReview
@@ -187,7 +207,7 @@ func (v Viewer) Open(ctx context.Context, visibility model.DatasetVisibility, id
 		return nil, version.OwnerID, errUnavailable
 	}
 	defer scope.Close()
-	result, err := scope.OpenDatasetVersion(id)
+	result, err := scope.OpenRegisteredVersion(version)
 	if err != nil {
 		return nil, version.OwnerID, errUnavailable
 	}

@@ -18,6 +18,12 @@ type Usage struct {
 }
 
 func (s *Scope) Usage(ctx context.Context) (Usage, error) {
+	return s.UsageWithReadOnlyRoots(ctx, nil)
+}
+
+// On unmetered filesystems an operator can register the footprint of a
+// read-only top-level directory instead of walking millions of files on every request.
+func (s *Scope) UsageWithReadOnlyRoots(ctx context.Context, roots map[string]Usage) (Usage, error) {
 	var total Usage
 	seen := make(map[[2]uint64]bool)
 	count := func(info fs.FileInfo) {
@@ -39,11 +45,11 @@ func (s *Scope) Usage(ctx context.Context) (Usage, error) {
 		return total, err
 	}
 	count(root)
-	err = s.walkUsage(ctx, ".", count)
+	err = s.walkUsage(ctx, ".", count, roots, &total)
 	return total, err
 }
 
-func (s *Scope) walkUsage(ctx context.Context, name string, count func(fs.FileInfo)) error {
+func (s *Scope) walkUsage(ctx context.Context, name string, count func(fs.FileInfo), roots map[string]Usage, total *Usage) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -62,9 +68,14 @@ func (s *Scope) walkUsage(ctx context.Context, name string, count func(fs.FileIn
 			if err != nil {
 				return err
 			}
+			if usage, ok := roots[entry.Name()]; ok && info.IsDir() {
+				total.Bytes += usage.Bytes
+				total.DiskBytes += usage.DiskBytes
+				continue
+			}
 			count(info)
 			if info.IsDir() {
-				if err := s.walkUsage(ctx, path.Join(name, entry.Name()), count); err != nil {
+				if err := s.walkUsage(ctx, path.Join(name, entry.Name()), count, nil, total); err != nil {
 					return err
 				}
 			}

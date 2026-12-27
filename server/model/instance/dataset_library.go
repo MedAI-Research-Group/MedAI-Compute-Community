@@ -38,8 +38,11 @@ type DatasetVersion struct {
 	FileCount  int               `json:"fileCount"`
 	Digest     string            `json:"digest"`
 	Manifest   []DatasetFile     `json:"-" gorm:"serializer:json;type:text"`
-	ReadyAt    time.Time         `json:"readyAt"`
-	DeletedAt  gorm.DeletedAt    `json:"-"`
+	// Operator-registered public directories retain their upstream manifest on disk.
+	InPlacePath      string         `json:"-"`
+	InPlaceDiskBytes uint64         `json:"-"`
+	ReadyAt          time.Time      `json:"readyAt"`
+	DeletedAt        gorm.DeletedAt `json:"-"`
 }
 
 type DatasetReview struct {

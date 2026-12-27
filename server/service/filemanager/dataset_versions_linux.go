@@ -23,6 +23,48 @@ const versionStore = ".medai-versions"
 
 func DatasetVersionDirectory(id uint) string { return versionStore + "/" + versionName(id) }
 
+// Exclude registered roots from unversioned file management, including
+// uploads and both sides of a rename. Stored container bindings use a separate scope.
+func (s *Scope) ExcludeRegisteredRoots(names []string) {
+	s.registeredRoots = make(map[string]bool, len(names))
+	for _, name := range names {
+		s.registeredRoots[name] = true
+	}
+}
+
+// Only one existing direct child of the public collection can be registered.
+func (s *Scope) registeredName(v instance.DatasetVersion) (string, error) {
+	name := v.InPlacePath
+	normalized, err := s.normalize(name)
+	if v.Visibility != instance.DatasetPublic || v.OwnerID != 0 || v.ID == 0 ||
+		s.datasetPath != filepath.Join(DatasetRoot(), datasetCollections, "public") ||
+		err != nil || name != normalized || strings.Contains(name, "/") ||
+		strings.HasPrefix(name, ".") || s.allowed(name) != nil {
+		return "", ErrRestricted
+	}
+	return name, nil
+}
+
+func (s *Scope) OpenRegisteredVersion(v instance.DatasetVersion) (*Scope, error) {
+	if v.InPlacePath == "" {
+		return s.OpenDatasetVersion(v.ID)
+	}
+	name, err := s.registeredName(v)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.openPinned(name)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(fdPath(f))
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &Scope{root: root, workspaceHandle: f, datasetPath: filepath.Join(s.datasetPath, name)}, nil
+}
+
 func (s *Scope) versionDirectory(name string) (*Scope, error) {
 	f, err := s.openPinned(name)
 	if err != nil {

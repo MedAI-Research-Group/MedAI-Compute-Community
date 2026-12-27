@@ -67,6 +67,7 @@
           <p>{{ item.description || '暂无简介' }}</p>
         </div>
         <div><strong>v{{ latest.number }}</strong> · <span class="ready">已就绪</span>
+          <el-tag v-if="latest.inPlace" size="small">原地登记 · 只读</el-tag>
           <p>{{ localDateTime(latest.readyAt) }}</p>
         </div>
         <div>{{ displayBytes(latest.size) }} · {{ latest.fileCount }} 个文件<p>共 {{ item.versions.length }} 个版本</p></div>
@@ -75,23 +76,26 @@
       </article>
     </div>
     <PublicationReviews v-if="reviews.length" :key="visibility" :reviews="reviews" :admin="!personal && user.isAdmin" @changed="refresh" />
-    <div>
-      <el-button :aria-expanded="legacy" @click="legacy = !legacy">旧目录（版本未知）</el-button>
-    </div>
-    <FileManager v-if="legacy" :key="visibility" datasets :dataset-visibility="visibility" :writable="false" />
+    <template v-if="personal">
+      <div>
+        <el-button :aria-expanded="legacy" @click="legacy = !legacy">旧目录（版本未知）</el-button>
+      </div>
+      <FileManager v-if="legacy" datasets dataset-visibility="private" :writable="false" />
+    </template>
     <el-dialog v-model="creating" :title="action === 'import' ? '从工作目录导入' : '创建数据集'" width="min(440px, 94vw)">
       <el-form label-position="top" @submit.prevent="continueTransfer">
         <el-form-item label="数据集名称"><el-input v-model="name" /></el-form-item>
         <el-form-item label="简介（可选）"><el-input v-model="description" type="textarea" /></el-form-item>
-        <p v-if="duplicate">已有同名数据集，请更名或追加版本。原版本会保留。</p>
+        <p v-if="reservedName" role="alert">同名数据集已原地登记，无法追加版本，请更名。</p>
+        <p v-else-if="duplicate">已有同名数据集，请更名或追加版本。原版本会保留。</p>
         <p v-if="personal">请在传输中心确认已脱敏并取得使用授权，待管理员批准后再传输。</p>
-        <el-button type="primary" native-type="submit" :disabled="!name.trim() || !library">
-          {{ duplicate ? '追加版本' : '前往传输中心' }}
+        <el-button type="primary" native-type="submit" :disabled="!name.trim() || !library || reservedName">
+          {{ duplicate && !reservedName ? '追加版本' : '前往传输中心' }}
         </el-button>
       </el-form>
     </el-dialog>
     <el-drawer v-model="details" title="数据集详情" size="min(1080px, 100vw)" destroy-on-close>
-      <DatasetDetail v-if="selected" :key="initialVersion" :initial-version="initialVersion" :item="selected" :manage="manage" :reviews="reviews"
+      <DatasetDetail v-if="selected" :key="initialVersion" :initial-version="initialVersion" :item="selected" :manage="manage && !hasInPlace(selected)" :reviews="reviews"
         @append="version => append(selected, version)" @changed="refresh" @deleted="details = false; refresh()" />
     </el-drawer>
   </section>
@@ -133,6 +137,8 @@ const name = ref('')
 const description = ref('')
 const action = ref('')
 const duplicate = computed(() => datasets.value.find(item => item.name === name.value.trim()))
+const hasInPlace = item => item?.versions?.some(version => version.inPlace)
+const reservedName = computed(() => hasInPlace(duplicate.value))
 const states = computed(() => [...new Set(tasks.value.map(task => task.status))].filter(state => state !== 'ready'))
 const labels = {
   pending: '待审批', approved: '已批准', rejected: '已驳回', queued: '排队中', transferring: '传输中',
@@ -223,7 +229,7 @@ function append(item, version, source) {
     name: item.name, description: item.description, source })
 }
 function continueTransfer() {
-  if (!name.value.trim() || !library.value) return
+  if (!name.value.trim() || !library.value || reservedName.value) return
   const source = action.value === 'import' ? 'workspace' : undefined
   if (duplicate.value) return append(duplicate.value, duplicate.value.versions[0], source)
   transfer({ version: 1, name: name.value.trim(), description: description.value.trim(), source })
