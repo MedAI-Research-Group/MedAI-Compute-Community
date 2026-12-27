@@ -237,18 +237,16 @@ func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time
 				}
 			}
 			if r.Priority || now.Sub(r.CreatedAt) >= time.Duration(p.StarveMinutes)*time.Minute {
-				{
-					limit := estimateQueueStart(ctx, db, now, *node, cap, spec)
-					blocked[r.NodeID] = append(blocked[r.NodeID], protectedQueue{pool, r.AllowBorrow, limit})
-					if !r.Priority && r.GPUs > 1 {
-						reason := "长期等待，优先凑齐所需显卡"
-						if !limit.IsZero() {
-							reason += "，预计 " + planTime(limit) + "，以实际归还为准"
-						}
-						if r.Reason != reason {
-							r.Reason = reason
-							return saveRequest(db, r)
-						}
+				limit := estimateQueueStart(ctx, db, now, *node, cap, spec)
+				blocked[r.NodeID] = append(blocked[r.NodeID], protectedQueue{pool, r.AllowBorrow, limit})
+				if !r.Priority && r.GPUs > 1 {
+					reason := "长期等待，优先凑齐所需显卡"
+					if !limit.IsZero() {
+						reason += "，预计 " + planTime(limit) + "，以实际归还为准"
+					}
+					if r.Reason != reason {
+						r.Reason = reason
+						return saveRequest(db, r)
 					}
 				}
 			}

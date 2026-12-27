@@ -93,6 +93,50 @@ func queueOrder(db *gorm.DB, rows []model.GPURequest, p model.GPUQueuePolicy, no
 		return a.ID < b.ID
 	})
 }
+func (r *nodeResources) compete(a, b model.GPURequest) bool {
+	if a.NodeID != b.NodeID {
+		return false
+	}
+	x, y := r.pool(a.OwnerID), r.pool(b.OwnerID)
+	return x == y || x == 0 && a.AllowBorrow || y == 0 && b.AllowBorrow
+}
+
+// Use the same position in the training view and the queue. An unrelated
+// private pool cannot put someone ahead of a public-only request.
+func queuePositions(db *gorm.DB, rows []model.GPURequest, now time.Time) error {
+	nodes := map[uint]*nodeResources{}
+	for i, q := range rows {
+		if q.Status != "queued" {
+			continue
+		}
+		r := nodes[q.NodeID]
+		if r == nil {
+			owners, _, err := gpuSharingRows(db, q.NodeID, now)
+			if err != nil {
+				return err
+			}
+			r = &nodeResources{owners: owners}
+			nodes[q.NodeID] = r
+		}
+		ahead := 0
+		for _, prior := range rows[:i] {
+			if prior.Status == "queued" && r.compete(prior, q) {
+				ahead++
+			}
+		}
+		rows[i].Ahead, rows[i].Position = ahead, ahead+1
+		if q.TrainingRunID != 0 {
+			for _, booking := range rows {
+				if booking.Status == "booked" && booking.EndsAt != nil && booking.EndsAt.After(now) && r.compete(q, booking) {
+					rows[i].Reason += "，已确认的预约优先，需留足预约容量"
+					break
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func QueueStatus(ctx context.Context, uid uint, admin bool) (queueReport, error) {
 	db := global.GVA_DB.WithContext(ctx)
 	p, err := queuePolicy(db)
@@ -105,13 +149,10 @@ func QueueStatus(ctx context.Context, uid uint, admin bool) (queueReport, error)
 		return out, err
 	}
 	queueOrder(db, rows, p, time.Now())
-	ahead := map[uint]int{}
+	if err := queuePositions(db, rows, time.Now()); err != nil {
+		return out, err
+	}
 	for _, r := range rows {
-		if r.Status == "queued" {
-			r.Ahead = ahead[r.NodeID]
-			r.Position = r.Ahead + 1
-			ahead[r.NodeID]++
-		}
 		if admin || r.OwnerID == uid {
 			out.Requests = append(out.Requests, r)
 		}

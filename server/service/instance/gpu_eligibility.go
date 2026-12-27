@@ -51,12 +51,16 @@ func (r *nodeResources) forMember(owner uint, borrow bool) {
 		return
 	}
 	pool := r.pool(owner)
+	r.gpuCount = 0
 	for i := range r.cards {
 		c := &r.cards[i]
 		if !r.eligible(c.UUID, pool, borrow) {
 			c.State = "ineligible"
-		} else if c.State == "held" {
-			c.State = "available"
+		} else {
+			r.gpuCount++
+			if c.State == "held" {
+				c.State = "available"
+			}
 		}
 	}
 	slices.SortStableFunc(r.cards, func(a, b GPUCard) int { return r.rank(a.UUID) - r.rank(b.UUID) })

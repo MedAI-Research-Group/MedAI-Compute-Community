@@ -103,6 +103,20 @@ func bookingPeak(rows []model.GPURequest, node uint, from time.Time, to *time.Ti
 	}
 	return peak
 }
+
+// A booking can only promise devices from the account's own pool.
+// CPU and memory remain shared across all pools on the node.
+func (r *nodeResources) bookings(rows []model.GPURequest, node uint) map[uint][]model.GPURequest {
+	groups := map[uint][]model.GPURequest{}
+	for _, q := range rows {
+		if q.NodeID == node && q.Status == "booked" {
+			pool := r.pool(q.OwnerID)
+			groups[pool] = append(groups[pool], q)
+		}
+	}
+	return groups
+}
+
 func reserveQueue(ctx context.Context, nodes map[int64]*nodeResources, exclude uint) error {
 	db := global.GVA_DB.WithContext(ctx)
 	rows, err := activeRequests(db)
@@ -142,7 +156,13 @@ func reserveQueue(ctx context.Context, nodes map[int64]*nodeResources, exclude u
 		for node, r := range nodes {
 			n := bookingPeak(rows, uint(node), now, until)
 			if n > 0 {
-				withhold(r, queueTarget(n), "预约保留", 0, false)
+				shared := queueTarget(n)
+				shared.GPU = 0
+				withhold(r, shared, "预约保留", 0, false)
+				for pool, group := range r.bookings(rows, uint(node)) {
+					peak := bookingPeak(group, uint(node), now, until)
+					withhold(r, amounts{GPU: peak}, "预约保留", pool, false)
+				}
 			}
 		}
 	}

@@ -210,7 +210,7 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 		availableGpu := free.gpuSlots(spec)
 		nodes = append(nodes, AvailableNode{
 			ID: node.ID, Name: value(node.Name), Region: value(node.Region), PublicIp: value(node.PublicIp),
-			GpuName: value(node.GpuName), GpuCount: value(node.GpuCount), AvailableGpu: availableGpu,
+			GpuName: value(node.GpuName), GpuCount: free.gpuCount, AvailableGpu: availableGpu,
 			MemoryCapacity: free.availableGpuMemory(),
 			Cpu:            strconv.FormatInt(value(node.Cpu), 10), AvailableCpu: free.cpu,
 			Memory: strconv.FormatInt(value(node.Memory), 10), AvailableMemory: free.memory,
