@@ -104,6 +104,17 @@ func (s *SystemApi) OpenDatasetFiles(c *gin.Context, write bool) (*filemanager.S
 		response.FailWithMessage("无法打开数据集库，请检查目录配置和权限", c)
 		return nil, false
 	}
+	if visibility == instanceModel.DatasetPublic {
+		var roots []string
+		if err := global.GVA_DB.WithContext(c.Request.Context()).Model(&instanceModel.DatasetVersion{}).
+			Where("visibility = ? AND owner_id = 0 AND in_place_path <> ''", visibility).
+			Pluck("in_place_path", &roots).Error; err != nil {
+			scope.Close()
+			response.FailWithMessage("无法核对公开数据集登记", c)
+			return nil, false
+		}
+		scope.ExcludeRegisteredRoots(roots)
+	}
 	// Only unversioned private leftovers can still be removed. No legacy
 	// operation can add content to a member's library without approval.
 	if visibility == instanceModel.DatasetPrivate && write && c.Request.Method != "DELETE" {

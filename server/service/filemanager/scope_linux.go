@@ -28,6 +28,7 @@ type Scope struct {
 	workspaceHandle        *os.File
 	host                   bool
 	datasetPath            string
+	registeredRoots        map[string]bool
 	sameMount              bool
 	protected              []string
 	protectedTrees         []string
@@ -140,6 +141,11 @@ func drivePath(part string) bool {
 }
 
 func (s *Scope) allowed(name string) error {
+	if len(s.registeredRoots) > 0 {
+		if top, _, _ := strings.Cut(name, "/"); s.registeredRoots[top] {
+			return ErrRestricted
+		}
+	}
 	for _, part := range strings.Split(name, "/") {
 		if strings.HasPrefix(part, stagingPrefix) {
 			return ErrRestricted

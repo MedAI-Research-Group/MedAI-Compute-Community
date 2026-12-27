@@ -62,12 +62,15 @@ func (v Viewer) inspect(db *gorm.DB, datasetID, versionID uint) (removal, error)
 	if db.Omit("Manifest").Where("dataset_id = ?", datasetID).Order("id").Find(&versions).Error != nil {
 		return op, errUnavailable
 	}
-	mounts, err := v.mounts(db, d.Visibility)
+	mounts, err := v.mounts(db, d.Visibility, nil)
 	if err != nil {
 		return op, err
 	}
 	seen := map[uint]bool{}
 	for _, version := range versions {
+		if version.InPlacePath != "" {
+			return op, ErrAccess
+		}
 		if versionID != 0 && version.ID != versionID {
 			continue
 		}
@@ -159,7 +162,7 @@ var cleanupLock sync.Mutex
 func retryCleanup(db *gorm.DB, visibility model.DatasetVisibility, owner uint) {
 	var ids []uint
 	if db.Unscoped().Model(&model.DatasetVersion{}).
-		Where("owner_id = ? AND visibility = ? AND deleted_at IS NOT NULL AND manifest IS NOT NULL", owner, visibility).
+		Where("owner_id = ? AND visibility = ? AND deleted_at IS NOT NULL AND manifest IS NOT NULL AND COALESCE(in_place_path, '') = ''", owner, visibility).
 		Limit(32).Pluck("id", &ids).Error == nil && len(ids) > 0 {
 		_ = cleanup(db, model.Dataset{Visibility: visibility, OwnerID: owner}, ids)
 	}

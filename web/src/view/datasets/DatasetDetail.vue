@@ -6,10 +6,11 @@
         <option v-for="v in item.versions" :key="v.id" :value="v.id">v{{ v.number }}</option>
       </select>
       <span>已就绪 · 只读</span>
+      <el-tag v-if="version.inPlace" size="small">原地登记</el-tag>
     </header>
     <p v-if="item.description">{{ item.description }}</p>
     <div>{{ displayBytes(version.size) }} · {{ version.fileCount }} 个文件 · {{ localDateTime(version.readyAt) }} 就绪</div>
-    <p>摘要 {{ version.digest }}</p>
+    <p v-if="version.digest">摘要 {{ version.digest }}</p>
     <div class="actions">
       <strong>实例内挂载路径</strong>
       <code>{{ version.target }}</code>

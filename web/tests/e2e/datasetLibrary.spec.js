@@ -8,6 +8,10 @@ const versions = [2, 1].map(number => ({
   mounts: number === 1 ? [{ id: 7, name: '旧实验', status: 'stopped' }] : []
 }))
 const dataset = { id: 8, name: '影像样本', description: '合成图像', visibility: 'private', versions }
+const registered = {
+  id: 18, name: 'MIMIC-IV-ECG v1.0', visibility: 'public',
+  versions: [{ ...versions[1], id: 91, inPlace: true, target: '/datasets/public/18/v1', reference: 'public:@v/91', mounts: [] }]
+}
 const quota = { total: 10 * GiB, used: 3 * GiB, reserved: GiB, remaining: 6 * GiB }
 const reply = (route, data) => route.fulfill({ json: { code: 0, data } })
 
@@ -118,18 +122,22 @@ for (const width of [1440, 390]) {
     })
 
     test('公开库回跳定位指定版本，成员只能使用，不能维护', async ({ page }) => {
+      await files(page)
       await openLibrary(page)
       await page.route('**/api/instance/datasetLibrary?visibility=public', route => reply(route, {
-        datasets: [{ ...dataset, id: 18, name: '已发布样本', visibility: 'public', versions: [
-          { ...versions[1], id: 91, target: '/datasets/public/18/v1', reference: 'public:@v/91', mounts: [] }
-        ] }], reviews: [], tasks: []
+        datasets: [registered], reviews: [], tasks: []
       }))
       await page.goto('/#/layout/datasets?versionId=91')
       await expect(page.getByText('/datasets/public/18/v1', { exact: true })).toBeVisible()
+      await expect(page.getByText('原地登记', { exact: true })).toBeVisible()
       await expect(button(page, '创建实例')).toBeVisible()
       await expect(button(page, '删除数据集')).toHaveCount(0)
       await expect(button(page, '上传新版本')).toHaveCount(0)
       await expect(button(page, '申请公开')).toHaveCount(0)
+      await button(page, 'train').click()
+      await button(page, 'labels.md').click()
+      await expect(page.getByText('合成标注 91')).toBeVisible()
+      await expect(button(page, '保存')).toHaveCount(0)
     })
 
     test('查看驳回原因并仅为指定历史版本重新申请公开', async ({ page }) => {
@@ -151,6 +159,28 @@ for (const width of [1440, 390]) {
     })
   })
 }
+
+test('原地登记的公开数据集仅可浏览，管理员也不能删除或同名追加', async ({ page }) => {
+  await openLibrary(page)
+  await page.route('**/api/instance/datasetLibrary?visibility=public', route => reply(route, {
+    datasets: [registered], reviews: [], tasks: []
+  }))
+  await expect(button(page, '旧目录（版本未知）')).toBeVisible()
+  await page.getByRole('tab', { name: '公开数据集' }).click()
+  await expect(page.getByText('原地登记 · 只读')).toBeVisible()
+  await expect(button(page, '旧目录（版本未知）')).toHaveCount(0)
+  await button(page, '从工作目录导入').click()
+  await page.getByLabel('数据集名称', { exact: true }).fill(registered.name)
+  await expect(page.getByText(/同名数据集已原地登记/)).toBeVisible()
+  await expect(button(page, '追加版本')).toHaveCount(0)
+  await expect(button(page, '前往传输中心')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await button(page, registered.name).click()
+  await expect(page.getByText('原地登记', { exact: true })).toBeVisible()
+  for (const name of ['上传新版本', '删除此版本', '删除数据集', '上传']) {
+    await expect(button(page, name)).toHaveCount(0)
+  }
+})
 
 test('管理员只核验申请版本并批准公开', async ({ page }) => {
   await files(page)

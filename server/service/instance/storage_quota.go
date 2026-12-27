@@ -154,7 +154,19 @@ func (u *storageUsage) measure(ctx context.Context, kind string, owner uint, dir
 	}
 	// Datasets have no active/idle breakdown. Walk only unmetered libraries.
 	if dataset != nil && !u.Enforced {
-		usage, err := dataset.Usage(ctx)
+		var roots map[string]filemanager.Usage
+		if kind == "public" {
+			var versions []model.DatasetVersion
+			if err := global.GVA_DB.WithContext(ctx).Select("in_place_path", "in_place_disk_bytes", "size").
+				Where("visibility = ? AND owner_id = 0 AND in_place_path <> '' AND in_place_disk_bytes > 0", kind).
+				Find(&versions).Error; err == nil {
+				roots = make(map[string]filemanager.Usage, len(versions))
+				for _, v := range versions {
+					roots[v.InPlacePath] = filemanager.Usage{Bytes: uint64(v.Size), DiskBytes: v.InPlaceDiskBytes}
+				}
+			}
+		}
+		usage, err := dataset.UsageWithReadOnlyRoots(ctx, roots)
 		u.Unknown = err != nil
 		u.UsedBytes = usage.DiskBytes
 	}

@@ -367,6 +367,12 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 				return fail("数据集版本不可用")
 			}
 			normalized = DatasetVersionDirectory(id)
+			if version.InPlacePath != "" {
+				normalized, err = scope.registeredName(version)
+				if err != nil {
+					return fail("原地登记的数据集不可用")
+				}
+			}
 		}
 		name = normalized
 		key := selection{visibility, name}

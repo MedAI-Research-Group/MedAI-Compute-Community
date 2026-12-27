@@ -121,6 +121,12 @@ func checkTarget(db *gorm.DB, d model.Dataset, n, id uint) (bool, error) {
 	if d.ID != 0 && existing.ID == 0 {
 		return false, ErrAccess
 	}
+	if existing.ID != 0 {
+		var count int64
+		if err := db.Model(&model.DatasetVersion{}).Where("dataset_id = ? AND in_place_path <> ''", existing.ID).Count(&count).Error; err != nil || count != 0 {
+			return false, errConflict
+		}
+	}
 	if id != 0 {
 		var receipt model.DatasetVersion
 		if db.Unscoped().Omit("Manifest").Limit(1).Find(&receipt, id).Error != nil {

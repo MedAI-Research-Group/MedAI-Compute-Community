@@ -325,8 +325,8 @@ test.describe('member on a phone', () => {
     await expect(page.getByRole('button', { name: '上传', exact: true })).toHaveCount(0)
 
     await page.getByRole('tab', { name: '公开数据集' }).click()
-    await page.getByRole('button', { name: '旧目录（版本未知）' }).click()
-    await expect(page.getByRole('button', { name: 'public-ecg', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '旧目录（版本未知）' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '在线文件管理器' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: '上传', exact: true })).toHaveCount(0)
     await page.goto('/#/layout/hostFiles')
     await expect(page).toHaveURL(/#\/layout\/dashboard$/)
