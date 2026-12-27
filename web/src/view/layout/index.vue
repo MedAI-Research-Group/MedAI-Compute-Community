@@ -1,0 +1,443 @@
+<template>
+  <div class="shell" :class="{ 'sidebar-collapsed': appearance.sidebarCollapsed && !isMobile, 'mobile-nav-open': mobileNavOpen }">
+    <aside id="workspace-nav" class="sidebar" :inert="isMobile && !mobileNavOpen">
+      <div class="sidebar-brand">
+        <router-link :to="{ name: 'dashboard' }" class="brand" aria-label="MedAI 算力平台" @click="closeMobileNav">
+          <img :src="logo" alt="" class="medai-logo" />
+          <span class="brand-label">
+            <strong>MedAI 课题组</strong>
+            <small>算力工作空间</small>
+          </span>
+        </router-link>
+        <button v-if="isMobile" ref="closeNavButton" type="button" class="icon-button" aria-label="关闭侧栏" @click="closeMobileNav">
+          <el-icon><Close /></el-icon>
+        </button>
+      </div>
+
+      <nav aria-label="主导航">
+        <section v-for="section in sections" :key="section.title" class="nav-section">
+          <h2>{{ section.title }}</h2>
+          <template v-for="item in section.items" :key="item.name">
+            <div v-if="item.children.length" class="nav-group">
+              <button
+                type="button"
+                class="nav-item"
+                :class="{ active: isGroupActive(item) && !isExpanded(item.name) }"
+                :aria-label="item.meta.title"
+                :aria-expanded="isExpanded(item.name)"
+                :title="item.meta.title"
+                @click="toggleGroup(item.name)"
+              >
+                <el-icon><component :is="menuIcon(item.meta.icon)" /></el-icon>
+                <span>{{ item.meta.title }}</span>
+                <el-icon class="nav-chevron" :class="{ open: isExpanded(item.name) }"><ArrowDown /></el-icon>
+              </button>
+              <div v-show="isExpanded(item.name)" class="nav-children">
+                <router-link
+                  v-for="child in item.children"
+                  :key="child.name"
+                  :to="{ name: child.name }"
+                  class="nav-item"
+                  :aria-label="child.meta.title"
+                  :title="child.meta.title"
+                  @click="closeMobileNav"
+                >
+                  <el-icon><component :is="menuIcon(child.meta.icon)" /></el-icon>
+                  <span>{{ child.meta.title }}</span>
+                </router-link>
+              </div>
+            </div>
+            <router-link
+              v-else
+              :to="{ name: item.name }"
+              class="nav-item"
+              :aria-label="item.meta.title"
+              :title="item.meta.title"
+              @click="closeMobileNav"
+            >
+              <el-icon><component :is="menuIcon(item.meta.icon)" /></el-icon>
+              <span>{{ item.meta.title }}</span>
+            </router-link>
+          </template>
+        </section>
+      </nav>
+
+      <div class="sidebar-footer">
+        <AccountMenu detailed :compact="appearance.sidebarCollapsed && !isMobile" />
+      </div>
+    </aside>
+    <button v-if="mobileNavOpen" type="button" class="nav-overlay" aria-label="关闭导航" tabindex="-1" @click="closeMobileNav"></button>
+
+    <div class="workspace" :inert="mobileNavOpen">
+      <header class="top-bar">
+        <div class="breadcrumbs">
+          <button
+            ref="navToggle"
+            type="button"
+            class="icon-button"
+            aria-label="切换侧栏"
+            aria-controls="workspace-nav"
+            :aria-expanded="isMobile ? mobileNavOpen : !appearance.sidebarCollapsed"
+            title="切换侧栏"
+            @click="toggleSidebar"
+          >
+            <el-icon><Expand v-if="isMobile || appearance.sidebarCollapsed" /><Fold v-else /></el-icon>
+          </button>
+          <span class="breadcrumb-divider" aria-hidden="true"></span>
+          <span class="workspace-name">算力工作空间</span>
+          <el-icon class="breadcrumb-chevron" aria-hidden="true"><ArrowRight /></el-icon>
+          <strong>{{ route.meta.title }}</strong>
+        </div>
+        <div class="top-actions">
+          <button type="button" class="search-trigger" aria-label="搜索页面" title="搜索页面" @click="openSearch">
+            <el-icon><Search /></el-icon><span>搜索页面…</span><kbd>Ctrl K</kbd>
+          </button>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="切换深浅主题"
+            :title="appearance.dark ? '切换浅色主题' : '切换深色主题'"
+            @click="appearance.dark = !appearance.dark"
+          >
+            <el-icon><Sunny v-if="appearance.dark" /><Moon v-else /></el-icon>
+          </button>
+          <AccountMenu />
+        </div>
+      </header>
+      <main id="gva-base-load-dom" class="content">
+        <h1 v-if="showHeading" class="medai-page-title default-heading">{{ route.meta.title }}</h1>
+        <router-view />
+      </main>
+    </div>
+
+    <el-dialog v-model="searchOpen" title="搜索页面" width="min(460px, 92vw)" append-to-body @opened="searchInput?.focus()">
+      <el-input
+        ref="searchInput"
+        v-model.trim="searchQuery"
+        :prefix-icon="Search"
+        placeholder="输入页面名称"
+        aria-label="页面名称"
+        clearable
+        @keydown.enter.prevent="openFirstResult"
+      />
+      <ul v-if="searchResults.length" class="search-results">
+        <li v-for="item in searchResults" :key="item.name">
+          <router-link :to="{ name: item.name }" class="nav-item" @click="searchOpen = false">
+            <el-icon><component :is="menuIcon(item.meta.icon)" /></el-icon>
+            <span>{{ item.meta.title }}</span>
+          </router-link>
+        </li>
+      </ul>
+      <p v-else class="no-results" role="status">没有匹配的页面</p>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, ref, watch } from 'vue'
+import { useEventListener, useMediaQuery } from '@vueuse/core'
+import {
+  Box, Coin, Connection, Cpu, DataLine, Files, Folder, FolderOpened, Grid, List, Odometer, Search, Setting, User
+} from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
+import logo from '@/assets/medai-logo.png'
+import { useAppearanceStore } from '@/pinia/modules/appearance'
+import { useUserStore } from '@/pinia/modules/user'
+import { flattenMenu } from '@/router/menu'
+import AccountMenu from './accountMenu.vue'
+
+const user = useUserStore()
+const appearance = useAppearanceStore()
+const route = useRoute()
+const router = useRouter()
+const isMobile = useMediaQuery('(max-width: 800px)')
+const mobileNavOpen = ref(false)
+const navToggle = ref(null)
+const closeNavButton = ref(null)
+const expandedGroups = ref({ hostSystem: true })
+const searchOpen = ref(false)
+const searchInput = ref(null)
+const searchQuery = ref('')
+
+const workspacePages = new Set(['dashboard', 'instance', 'portForward', 'workDirectories', 'datasets'])
+const menuIcons = { Box, Coin, Connection, Cpu, DataLine, Files, Folder, FolderOpened, Grid, List, Odometer, Setting, User }
+const pagesWithoutHeading = new Set(['instance', 'computeNode', 'productSpec', 'imageRegistry', 'usersAccess'])
+const showHeading = computed(() => pagesWithoutHeading.has(route.name))
+const navigation = computed(() =>
+  (user.menu || [])
+    .filter((item) => !item.hidden)
+    .map((item) => ({ ...item, children: (item.children || []).filter((child) => !child.hidden) }))
+    .filter((item) => item.name !== 'hostSystem' || item.children.length > 0)
+)
+const sections = computed(() => [
+  { title: '工作空间', items: navigation.value.filter((item) => workspacePages.has(item.name)) },
+  { title: '资源与系统', items: navigation.value.filter((item) => !workspacePages.has(item.name)) }
+].filter((section) => section.items.length))
+const searchResults = computed(() => {
+  const query = searchQuery.value.toLowerCase()
+  return flattenMenu(navigation.value).filter((item) => !item.children?.length && item.meta.title.toLowerCase().includes(query))
+})
+
+function menuIcon(name) {
+  return Object.hasOwn(menuIcons, name) ? menuIcons[name] : Grid
+}
+
+function isExpanded(name) {
+  return expandedGroups.value[name] !== false
+}
+
+function toggleGroup(name) {
+  expandedGroups.value = { ...expandedGroups.value, [name]: !isExpanded(name) }
+}
+
+function isGroupActive(item) {
+  return item.children.some((child) => child.name === route.name)
+}
+
+async function closeMobileNav() {
+  if (!mobileNavOpen.value) return
+  mobileNavOpen.value = false
+  await nextTick()
+  navToggle.value?.focus()
+}
+
+async function toggleSidebar() {
+  if (!isMobile.value) {
+    appearance.sidebarCollapsed = !appearance.sidebarCollapsed
+  } else if (mobileNavOpen.value) {
+    await closeMobileNav()
+  } else {
+    mobileNavOpen.value = true
+    await nextTick()
+    closeNavButton.value?.focus()
+  }
+}
+
+async function openSearch() {
+  await closeMobileNav()
+  searchQuery.value = ''
+  searchOpen.value = true
+}
+
+function openFirstResult() {
+  const item = searchResults.value[0]
+  if (!item) return
+  searchOpen.value = false
+  router.push({ name: item.name })
+}
+
+watch(isMobile, (mobile) => {
+  if (!mobile) mobileNavOpen.value = false
+})
+
+watch(
+  () => [route.name, navigation.value],
+  () => {
+    for (const item of navigation.value) {
+      if (item.children.length && isGroupActive(item) && !isExpanded(item.name)) {
+        expandedGroups.value = { ...expandedGroups.value, [item.name]: true }
+      }
+    }
+  },
+  { immediate: true }
+)
+
+useEventListener(window, 'keydown', (event) => {
+  if (event.key === 'Escape' && mobileNavOpen.value) closeMobileNav()
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    openSearch()
+  }
+})
+</script>
+
+<style scoped>
+.shell {
+  --sidebar-width: 248px;
+  min-height: 100dvh;
+  display: flow-root;
+  background: var(--medai-sidebar);
+}
+
+.shell.sidebar-collapsed { --sidebar-width: 72px; }
+
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  width: var(--sidebar-width);
+  padding: 20px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  background: var(--medai-sidebar);
+  transition: width 200ms linear, transform 200ms ease;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-shrink: 0;
+  min-height: 72px;
+  padding: 4px 6px 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--medai-text);
+  white-space: nowrap;
+}
+
+.brand-label { overflow: hidden; }
+.brand-label strong { display: block; font-size: 14px; font-weight: 650; }
+.brand-label small { display: block; margin-top: 2px; color: var(--medai-muted); font-size: 11px; }
+
+.sidebar nav { flex: 1; padding-bottom: 8px; overflow: auto; scrollbar-width: thin; }
+.nav-section h2 { margin: 0; padding: 15px 12px 7px; color: var(--medai-muted); font-size: 12px; font-weight: 500; }
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 37px;
+  margin: 2px 0;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--medai-muted);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.nav-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nav-item :deep(.el-icon) { flex: none; font-size: 17px; }
+.nav-item:hover, .nav-item:focus-visible { background: var(--medai-secondary); color: var(--medai-text); }
+.nav-item.router-link-active, .nav-item.active { background: var(--medai-secondary); color: var(--medai-text); font-weight: 600; }
+.nav-children { margin-left: 22px; padding-left: 6px; border-left: 1px solid var(--medai-border); }
+.nav-children .nav-item { min-height: 34px; padding-block: 6px; font-size: 13px; }
+.nav-chevron { margin-left: auto; color: var(--medai-muted); transition: transform 150ms ease; }
+.nav-item :deep(.nav-chevron) { font-size: 12px; }
+.nav-chevron.open { transform: rotate(180deg); }
+
+.sidebar-footer { padding: 12px 4px 0; border-top: 1px solid var(--medai-border); }
+.sidebar-footer :deep(.el-dropdown) { display: block; }
+.sidebar-collapsed :is(.brand-label, .nav-section h2, .nav-item > span, .nav-chevron) { display: none; }
+.sidebar-collapsed .nav-children { margin: 0; padding: 0; border: 0; }
+.sidebar-collapsed .nav-item { justify-content: center; padding-inline: 0; }
+
+.workspace {
+  min-width: 0;
+  min-height: calc(100dvh - 16px);
+  margin: 8px 8px 8px calc(var(--sidebar-width) + 8px);
+  border: 1px solid var(--medai-border);
+  border-radius: 12px;
+  background: var(--medai-canvas);
+  box-shadow: var(--medai-shadow);
+  overflow: clip;
+  transition: margin-left 200ms linear;
+}
+
+.top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 64px;
+  padding: 0 30px;
+  border-bottom: 1px solid var(--medai-border);
+  background: color-mix(in srgb, var(--medai-canvas) 95%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.breadcrumbs, .top-actions { display: flex; align-items: center; gap: 10px; }
+.breadcrumbs { min-width: 0; font-size: 12px; }
+.breadcrumbs strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.breadcrumb-divider { flex: none; width: 1px; height: 16px; background: var(--medai-border); }
+.workspace-name, .breadcrumb-chevron { flex: none; color: var(--medai-muted); }
+.top-actions { flex: none; }
+
+.icon-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--medai-text);
+  font-size: 17px;
+  cursor: pointer;
+}
+
+.icon-button:hover, .search-trigger:hover { background: var(--medai-secondary); }
+.search-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--medai-input);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--medai-secondary) 30%, var(--medai-canvas));
+  color: var(--medai-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.search-trigger span { min-width: 100px; text-align: left; }
+.search-trigger kbd { color: inherit; font-size: 10px; }
+.search-results { max-height: 44dvh; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
+.search-results .nav-item { padding-inline: 8px; }
+.no-results { margin: 12px 0 0; color: var(--medai-muted); }
+
+.content { min-width: 0; max-width: 1580px; margin-inline: auto; padding: 30px 32px 44px; }
+.default-heading { margin-bottom: 24px; }
+
+@media (max-width: 1100px) {
+  .content { padding: 24px; }
+  .top-bar { padding-inline: 24px; }
+}
+
+@media (max-width: 800px) {
+  .sidebar { transform: translateX(-100%); }
+  .mobile-nav-open .sidebar { transform: translateX(0); }
+  .sidebar[inert] { pointer-events: none; }
+  .nav-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    width: 100%;
+    border: 0;
+    background: #0006;
+    backdrop-filter: blur(2px);
+  }
+
+  .workspace { margin: 0; min-height: 100dvh; border: 0; border-radius: 0; }
+  .top-bar { height: 60px; padding-inline: 16px; }
+  .content { padding: 24px 16px; }
+  .default-heading { margin-bottom: 20px; }
+}
+
+@media (max-width: 520px) {
+  .workspace-name, .breadcrumb-chevron, .search-trigger :is(span, kbd) { display: none; }
+  .top-bar { gap: 8px; }
+  .top-actions, .breadcrumbs { gap: 6px; }
+  .search-trigger { padding-inline: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar, .workspace, .nav-chevron { transition: none; }
+}
+</style>
+

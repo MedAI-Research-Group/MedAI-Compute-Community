@@ -1,0 +1,171 @@
+// Package gpustatus projects scheduler observations onto the group dashboard.
+// Inventory and allocation identifiers stay on the server.
+package gpustatus
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/hostmetrics"
+	"gorm.io/gorm"
+)
+
+const (
+	idleWindow = 30 * time.Minute
+	maxGap     = 55 * time.Second
+)
+
+type Device struct {
+	State      string
+	InstanceID uint
+}
+
+type Snapshot struct {
+	At      time.Time
+	NodeID  uint
+	Devices map[string]Device
+	idle    map[uint]bool
+}
+
+// Status is the only per-card object exposed to clients.
+type Status struct {
+	State   string `json:"state"`
+	Owner   string `json:"owner,omitempty"`
+	Seconds *int64 `json:"seconds,omitempty"`
+}
+
+// MeasureIdle runs once per inventory refresh, independently of viewer count.
+// A gap, a different run or a nonzero sample starts a new observation window.
+func (s *Snapshot) MeasureIdle(db *gorm.DB) error {
+	active := db.Model(&model.GPUAllocation{}).Select("id").Where("node_id = ? AND released_at IS NULL AND pending = ?", s.NodeID, false)
+	var samples []model.GPUReading
+	if err := db.Where("allocation_id IN (?) AND at BETWEEN ? AND ?", active, s.At.Add(-idleWindow-2*maxGap), s.At).Order("allocation_id, at").Find(&samples).Error; err != nil {
+		return err
+	}
+	s.idle = make(map[uint]bool)
+	var prev model.GPUReading
+	var start time.Time
+	for _, r := range samples {
+		if r.AllocationID != prev.AllocationID || r.Run != prev.Run || r.At.Sub(prev.At) > maxGap {
+			start = time.Time{}
+		}
+		if r.Run == "" || r.Utilization == nil || r.Memory == nil || *r.Utilization != 0 || *r.Memory != 0 {
+			start = time.Time{}
+		} else if start.IsZero() {
+			start = r.At
+		}
+		s.idle[r.AllocationID] = !start.IsZero() && r.At.Sub(start) >= idleWindow && s.At.Sub(r.At) <= maxGap
+		prev = r
+	}
+	return nil
+}
+
+type account struct {
+	ID                                 uint
+	SessionVersion                     uint64
+	NickName, ExternalSub, WorkspaceID string
+}
+
+// Recheck active allocations and current group bindings on every request.
+// Never put a viewer's names in shared metrics or the monitor's history.
+func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time, workspace func(context.Context, string, uint64) string) (map[string]Status, error) {
+	if s == nil || now.Before(s.At) || now.Sub(s.At) > maxGap || viewer == nil || viewer.BaseClaims.ID == 0 {
+		return nil, nil
+	}
+	admin := viewer.AuthorityId == system.MedAIAdminAuthority
+	if !admin && !viewer.IsSelfServiceMember() {
+		return nil, nil
+	}
+	var rows []model.GPUAllocation
+	if err := db.Where("node_id = ? AND released_at IS NULL", s.NodeID).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	active := make(map[string]model.GPUAllocation)
+	ids := []uint{viewer.BaseClaims.ID}
+	for _, a := range rows {
+		if _, duplicate := active[a.Device]; duplicate {
+			active[a.Device] = model.GPUAllocation{}
+			continue
+		}
+		active[a.Device] = a
+		ids = append(ids, a.OwnerID)
+	}
+	accounts := map[uint]account{}
+	if len(rows) > 0 {
+		q := db.Model(&system.SysUser{}).Select("id, nick_name, external_sub, session_version").
+			Where("id IN ? AND enable = 1 AND pulse_disabled = ?", ids, false)
+		if !admin {
+			q = q.Where("compute_role = ? AND authority_id = ? AND session_version > 0 AND external_sub <> ''", "member", system.MedAIMemberAuthority).
+				Where("id <> ? OR (uuid = ? AND session_version = ?)", viewer.BaseClaims.ID, viewer.UUID, viewer.SessionVersion)
+		}
+		var users []account
+		if err := q.Scan(&users).Error; err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(db.Statement.Context, time.Second)
+		defer cancel()
+		for _, u := range users {
+			if !admin {
+				u.WorkspaceID = workspace(ctx, u.ExternalSub, u.SessionVersion)
+			}
+			accounts[u.ID] = u
+		}
+	}
+	group := accounts[viewer.BaseClaims.ID].WorkspaceID
+	result := make(map[string]Status, len(s.Devices))
+	for uuid, card := range s.Devices {
+		status := Status{State: "unavailable"}
+		a, found := active[uuid]
+		switch card.State {
+		case "available":
+			status.State = "free"
+			if found {
+				status.State = "unknown"
+			}
+		case "reserved", "external", "unknown":
+			status.State = card.State
+		case "allocated":
+			status.State = "unknown"
+			if found && a.ID != 0 && card.InstanceID != 0 && a.InstanceID == card.InstanceID && !a.Pending && !a.StartedAt.After(s.At) && !a.StartedAt.IsZero() {
+				status.State = "occupied"
+				owner := accounts[a.OwnerID]
+				if admin || (group != "" && (a.WorkspaceID == "" || group == a.WorkspaceID) && group == owner.WorkspaceID && owner.ExternalSub == a.OwnerSubject) {
+					status.Owner = strings.TrimSpace(owner.NickName)
+					seconds := int64(now.Sub(a.StartedAt) / time.Second)
+					status.Seconds = &seconds
+				}
+				if s.idle[a.ID] {
+					status.State = "idle"
+				}
+			}
+		}
+		result[uuid] = status
+	}
+	return result, nil
+}
+
+// ByIndex joins on hardware identity before dropping it from the response.
+// Newer activity overrides an earlier free or idle observation.
+func ByIndex(cards []hostmetrics.GPU, states map[string]Status) map[int]Status {
+	out := make(map[int]Status)
+	for _, c := range cards {
+		status, ok := states[c.UUID]
+		if !ok || c.UUID == "" {
+			continue
+		}
+		if c.UtilizationPercent == nil || c.MemoryUsedMiB == nil || *c.UtilizationPercent != 0 || *c.MemoryUsedMiB != 0 {
+			switch status.State {
+			case "free":
+				status.State = "unknown"
+			case "idle":
+				status.State = "occupied"
+			}
+		}
+		out[c.Index] = status
+	}
+	return out
+}

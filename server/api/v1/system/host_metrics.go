@@ -1,0 +1,51 @@
+package system
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/gpustatus"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/hostmetrics"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+)
+
+func (s *SystemApi) HostMetrics(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	overview, err := (&instance.InstanceService{}).HostOverview(c.Request.Context(), utils.GetUserID(c), utils.GetUserAuthorityId(c))
+	if err != nil {
+		global.GVA_LOG.Error("读取实例概览失败", zap.Error(err))
+		c.JSON(http.StatusServiceUnavailable, gin.H{"code": response.ERROR, "msg": "实例概览暂不可用"})
+		return
+	}
+	jumpbox := global.GVA_CONFIG.Jumpbox
+	var top *hostmetrics.ProcessRanking
+	if utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority {
+		top = hostmetrics.TopProcesses()
+	}
+	sample := hostmetrics.Latest()
+	var gpuStatus map[int]gpustatus.Status
+	if age := time.Since(sample.SampledAt); len(sample.GPUs) > 0 && age >= 0 && age <= hostmetrics.MaxGPUSampleAge {
+		states, err := instance.DashboardGPUs().View(global.GVA_DB.WithContext(c.Request.Context()), utils.GetUserInfo(c), time.Now().UTC(), utils.PulseGPUWorkspace)
+		if err != nil {
+			global.GVA_LOG.Warn("读取 GPU 占用状态失败", zap.Error(err))
+		} else if states != nil {
+			gpuStatus = gpustatus.ByIndex(sample.GPUs, states)
+		}
+	}
+	response.OkWithData(struct {
+		hostmetrics.Snapshot
+		GPUStatus    map[int]gpustatus.Status    `json:"gpuStatus,omitempty"`
+		Jumpbox      gin.H                       `json:"jumpbox"`
+		Instances    instance.InstanceOverview   `json:"instances"`
+		TopProcesses *hostmetrics.ProcessRanking `json:"topProcesses,omitempty"`
+	}{
+		Snapshot: sample, GPUStatus: gpuStatus, Instances: overview, TopProcesses: top,
+		Jumpbox: gin.H{"host": jumpbox.ServerIp, "port": jumpbox.Port},
+	}, c)
+}

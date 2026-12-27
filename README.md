@@ -1,0 +1,180 @@
+# MedAI 算力平台社区版
+
+本仓库可独立构建、部署和回退。MedAI-Pulse 仅用于可选的单点登录。详见[独立部署与原地升级](docs/standalone.md)。Go 后端在 `server/`，Vue 前端在 `web/`。
+
+管理员升级前请阅读[存量工作目录和实例离线迁移与回退清单](workspace-migration.md)。先在隔离副本预览归属、挂载和配额，再逐项核准。运行中的旧实例只报告。
+
+首次部署请先阅读 [安全说明](SECURITY.md)，检查 TLS、运行身份、网络隔离和磁盘配额。
+
+在实例卡片中使用笔记本前，请阅读 [JupyterLab 安装、独立域名和验收](docs/jupyterlab.md)。
+
+## 使用 SSH 连接本人实例
+
+使用桌面编辑器时，请参阅 [VS Code Remote SSH 连接、故障恢复与验收](remote-ssh.md)。
+
+1. 新建实例默认「仅密码」，复制直连命令后输入容器 SSH 密码即可。需要公钥登录时，在「新建容器 → 高级设置」选择「仅公钥」或「公钥 + 密码」。已有实例保留原认证方式，本人可在「SSH连接 → 高级设置」切换并保存，切换会使原连接失效。可在本机用 `ssh-keygen -t ed25519` 创建密钥，选择未使用的文件名并设置私钥口令。进入「实例管理 → 高级设置 → 个人 SSH 公钥」，粘贴 .pub 文件的一行内容。请保管好私钥，每人使用独立的密钥。
+2. 在本人的运行实例上打开「SSH连接」，复制直连命令。非默认密钥可用 `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 -p 2026 inst-7@compute.example.org`，替换实际路径、端口、实例 ID 和地址。首次连接前向管理员核对主机指纹。
+3. 「仅公钥」只需要完成个人签名。「仅密码」和「公钥 + 密码」需要按提示输入实例密码。首次设置或重置时留空可自动生成。启用密码加密保存后，在本人实例的「SSH连接」中点「显示密码」即可查看和复制，再点「隐藏密码」或关闭弹窗即可隐藏。旧实例原密码仍然有效，过去只保存了哈希，需要本人手动重置一次才能查看新密码。重置会让原密码失效并断开原连接。管理员也只能查看和重置本人的实例密码。
+4. 密码验证按来源地址和实例分别限流，一分钟内累计失败达到 40 次或单个实例达到 10 次后，本窗口内暂停相应的密码验证。登录失败及认证模式变更会记录审计。无需挂载数据集。自助成员需要有效的免登授权、个人运行身份、已核实的系统盘和网络隔离。旧只读账号无法使用。权限或会话版本变更后，重新免登并撤销旧公钥，再登记当前公钥。如实例隔离未就绪，请联系管理员核对迁移状态。
+5. 丢失私钥时立即撤销该公钥，泄露实例密码时重置该实例密码。新连接和新通道会重新核验，已连接会话每 15 秒复核一次。断开 SSH 不会停止实例，长任务请使用实例内的 tmux 等工具，避免前台程序因终端断开而退出。
+
+### 部署时启用容器密码查看
+
+服务进程的 `MEDAI_SSH_PASSWORD_KEY_FILE` 应指向独立生成、仅服务可读的 32 字节随机二进制密钥文件。可用 systemd 的 `LoadCredential` 提供，密钥需与数据库分开保管和备份。配置后，新建和重置会同时保存用于登录的 bcrypt 哈希与绑定账号、实例及该哈希的 AES-256-GCM 密文。密钥丢失或被替换会导致旧密文无法读取，恢复原密钥或由本人重置后才可查看。路径已配置但文件无效时，新建和重置会失败。未配置时只保存哈希，密码仅在新建或重置成功时返回一次。
+
+查看密码需要当前已登录的本人会话，无需再次输入账号密码。仅在点击时调用 `POST /instance/revealPassword`，返回禁止缓存，审计记录查看人、实例和结果。请通过 HTTPS 或受信任的加密隧道访问，并在离开共享设备前退出登录。
+
+管理员可在「系统 → 操作审计」按 SSH 登录、SSH 终端或凭据变更查询。最近成功登录按 SSH 认证完成时间记录，终端是否连接成功单独记录。
+
+## 使用 SFTP 和 SCP 传输文件
+
+按上面的步骤登记密钥、启动实例并核对主机指纹。使用 SSH 连接页给出的实例 ID、地址和端口，按提示输入实例密码。下例使用 OpenSSH 9.6p1 客户端验证过的交互式 SFTP 和默认 SCP 模式。两者都使用 SFTP 子系统，不支持旧协议 `scp -O`。远端根目录 `/` 就是该实例的 `/data`，文件也会出现在网页工作目录中。无需挂载数据集，传输入口不开放数据集、宿主机和其他实例的目录。
+
+```sh
+sftp -P 2026 -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes inst-7@compute.example.org
+# 在 sftp 提示符下依次输入
+put train.py
+ls
+get train.py train.check.py
+bye
+```
+
+```sh
+scp -P 2026 -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes train.py inst-7@compute.example.org:train.py
+scp -P 2026 -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes inst-7@compute.example.org:train.py train.scp.py
+cmp train.py train.check.py && cmp train.py train.scp.py
+```
+
+支持列目录和整文件传输。先在网页或实例中创建所需目录，清理文件也从这两个入口操作。请勿使用追加、断点续传、远程改权限或递归模式。覆盖时在同目录暂存完整新文件，旧文件和暂存文件同时占用[个人工作目录配额](storage-quota.md)。写入失败或未关闭文件就断线时，原文件保持不变。达到上限仍可下载，清理后重新上传。管理员可按「文件传输连接」「远程上传」「远程下载」查询结果，目标按工作目录编号和路径指纹记录。
+
+隔离验收需要测试机提供 `ssh`、`ssh-keygen`、`sftp` 和默认使用 SFTP 的 `scp`。普通 Linux 测试在 `server` 内运行 `go test ./service/jumpbox -run TestInstanceSSHLogin -count=1 -v`，核对 OpenSSHTransfers 子测试没有跳过。它使用回环地址、临时密钥、临时目录和模拟 Docker 接口。真实成员 UID/GID、容器可见性、容器预分配挤占额度后上传失败、原件下载、清理重试及管理员审计由[隔离 Docker 验收](runtime-identity.md)的 supported 模式覆盖。
+
+## 构建与验证
+
+在 Linux 上使用 Go 1.27.5、Node.js 24、npm 和 Python 3.12。从仓库根目录运行算力端的全量 Go 测试。
+
+```bash
+(cd server && CGO_ENABLED=0 go test ./... -count=1)
+```
+
+浏览器回归测试运行前端构建产物，使用模拟接口验证管理员、成员、数据集、容器创建和手机导航。首次运行先安装 Chromium。
+
+```bash
+(
+  cd web
+  npm ci
+  npm exec -- playwright install --only-shell chromium
+  VITE_HOST_FILES_SSH_TARGET=compute-example npm run build
+  npm run test:e2e
+)
+```
+
+Ubuntu 上可为 Chromium 安装命令加 `--with-deps`，同时安装系统依赖。GitHub Actions 的 `release` 作业从 Git 提交构建一次发布包，校验后解压，再用 `PLAYWRIGHT_WEB_ROOT` 指向包内的 `web` 目录跑浏览器测试。`compute` 作业并行执行全量 Go 测试。
+
+用以下命令从指定 Git 提交生成 Linux amd64 发布包。发布包不包含实际站点配置，部署时按下文配置。省略第二个参数时，发布包写到仓库根目录的 `dist/medai-tianqi/`。
+
+```bash
+bash scripts/build-medai-tianqi.sh HEAD
+```
+
+发布包包含 Go 二进制、Vue 静态资源、算力端源码归档、`REVISION` 和文件校验和。
+
+## 隔离环境中的 GPU 监控
+
+默认由服务直接运行 `nvidia-smi`。启用 `PrivateDevices=yes` 时，可在宿主机单独采集，无需向网页后台或学生容器开放显卡设备。先确认宿主机 `nvidia-smi` 能看到全部显卡，部署支持快照的后端后，在仓库根目录执行以下命令。重启管理服务会断开当前终端连接。
+
+```bash
+sudo install -m 0644 deploy/medai-tianqi/medai-gpu-metrics.service /etc/systemd/system/
+sudo install -D -m 0644 deploy/medai-tianqi/gpu-metrics.conf.example /etc/systemd/system/medai-tianqi.service.d/85-gpu-metrics.conf
+sudo systemctl daemon-reload
+sudo systemctl restart medai-gpu-metrics.service
+sudo systemctl restart medai-tianqi.service
+sudo -u medai-tianqi cat /run/medai-gpu-metrics/gpus.csv
+```
+
+管理服务通过 `Wants` 随启动拉起采集服务。采集进程每隔 5 秒原子替换一次 CSV 文件，只包含编号、型号、已用和总显存、利用率及温度。配置 `MEDAI_GPU_METRICS_FILE` 后，快照缺失、格式错误或超过 15 秒未更新时返回空列表。可用 `journalctl -u medai-gpu-metrics.service` 排查采集异常。
+
+## 服务器部署
+
+参考部署使用 `medai-tianqi` systemd 服务和 Nginx。`deploy/medai-tianqi/` 提供服务、反向代理、应用配置和 SSO 环境文件的示例。已有部署继续读取 `/data/medai-tianqi/data/config.yaml` 和 `/etc/medai-tianqi/sso.env`。在私有应用配置中设置 JWT 签名密钥，在 `0600` 环境文件中设置免登共享密钥。配置项见 [MedAI-Pulse 部署文档](docs/standalone.md)。
+
+从 `main` 上整体通过的 `medai-tianqi` 工作流下载 `medai-tianqi-release-<提交 SHA>`。产物含发布包、同提交的部署脚本和两者的 SHA-256 校验和。CI 用测试域名验证解压副本，不向发布包写入站点配置。
+
+```bash
+gh run download "$run_id" --name "medai-tianqi-release-$revision" --dir "$release_dir"
+(cd "$release_dir" && sha256sum -c SHA256SUMS)
+```
+
+将下载的文件上传到算力服务器。**从旧版升级前**，请把原有登录地址和 SSH 目标迁移到主机的 `/data/medai-tianqi/web-config.json`（root 所有，权限 0600）。部署脚本校验发布包后，将下列可选字段写入待发布的网页，未配置时通用包仅支持独立登录，不显示整机 SSH 入口。所有字段都能被浏览器读取，禁止填写密钥或密码。配置文件保留在网页目录之外。
+
+```json
+{
+  "computeOrigin": "https://compute.example.org",
+  "pulseUrl": "https://pulse.example.org",
+  "sshTarget": "compute-example"
+}
+```
+
+把 `dataset-operator` 换成已有的非 root 数据集管理账号，在发布文件所在目录校验并运行同包脚本。
+
+```bash
+sha256sum -c SHA256SUMS
+sudo MEDAI_DATASET_ADMIN=dataset-operator bash deploy-medai-tianqi.sh "medai-tianqi-$revision.tar.gz"
+```
+
+脚本校验发布包，停服务后将上一版程序、网页、源码归档和运行数据备份到 `/data/medai-tianqi-backups/`，随后安装并检查本机 `/health`。健康检查通过后，在 `/data/medai-tianqi/REVISION` 写入部署提交。部署失败时恢复上一版程序、网页和源码归档。数据快照保存在该次备份中。
+
+发布作业还会在独立的文件系统和网络命名空间中调用同一份部署脚本。测试健康端点给候选版本返回 HTTP 503，再核对旧版文件、版本记录、测试数据和恢复后的健康检查。
+
+数据库快照包含工作目录归属和数据集挂载记录。恢复到新存储时，应用数据目录之外的工作目录和数据集文件需要从存储备份恢复到对应位置。
+
+### 实例网络隔离
+
+发布产物附带独立的 `networkguard` 和校验和。常规应用升级不会安装或启用它。网络策略只适用于专用网桥，原有训练实例需要单独迁移。管理员在「系统 → 监控 → 实例网络策略」核对服务状态、添加或撤回单个 IPv4 与 TCP 端口例外。例外适用于节点上的全部隔离实例，撤回会影响已有连接。
+
+1. 在隔离测试机上核对 `br-medai17`、子网 `172.30.17.0/24` 和 nftables 的 inet、bridge 两张 `medai17` 表均未被其他服务占用。检查内核和 nft 命令支持两种表。预先核实 DNS 和依赖镜像由管理员控制，且不开放代理或管理接口。
+2. 在发布包目录校验 `sha256sum -c SHA256SUMS`，将 `networkguard` 安装为 root 所有、权限 0755 的 `/usr/local/libexec/medai-networkguard`。在 `/etc/medai-tianqi/network.env` 分别设置 `MEDAI_NETWORK_DNS` 和 `MEDAI_NETWORK_MIRROR` 为批准的 IPv4 地址。默认仅放行指定解析器的 TCP/UDP 53 和镜像的 TCP 443。
+3. 单独建立名为 `medai-isolated` 的 Docker bridge 网络，使用上述子网，指定 `com.docker.network.bridge.name=br-medai17` 和 `com.docker.network.bridge.enable_icc=false`，关闭 IPv6。仅允许受管实例接入。将部署示例的 `medai-network.socket` 与 `medai-network.service` 安装到 systemd，重载单元并启用这两个单元。仅给网络服务授予网络管理能力。
+4. 确认隔离服务可用后，给算力服务配置 `MEDAI_NETWORK_SOCKET=/run/medai-network.sock`。重启算力服务前完成存量迁移检查。策略就绪仅说明规则匹配，创建、启动及连接还需检查 Docker 网络和实际实例配置。
+5. 在仓库根目录执行 `sudo bash scripts/test-network-medai-tianqi.sh /usr/local/libexec/medai-networkguard`，用无外网路由的临时命名空间验证防火墙。另按 `server/cmd/networkguard/verify_fixture.py` 说明，在专用离线 Docker 测试机用两个实例验证授权前后、重启和撤回。两项结果分开记录。
+
+回退时先关闭自助入口，排空隔离实例，备份策略与审计记录，停用服务与套接字。仅清理本服务独占的网桥和规则表。恢复上一个管理员配置，禁止清空宿主机规则或将运行中的训练实例直接切换到旧网络。
+
+### 整机文件管理
+
+整机文件管理通过 SSH 隧道连接 Cockpit Files。Linux 管理员可以启用「管理访问」，浏览 `/`、编辑文本文件、重命名和删除文件。Ubuntu 24.04 首次安装时，先配置回环监听，再安装并启用 Cockpit。
+
+```bash
+sudo install -D -m 0644 deploy/medai-tianqi/cockpit-listen.conf /etc/systemd/system/cockpit.socket.d/medai-loopback.conf
+sudo systemctl daemon-reload
+sudo apt-get install -t noble-backports --no-install-recommends cockpit-ws cockpit-bridge cockpit-system cockpit-files
+sudo systemctl enable --now cockpit.socket
+```
+
+在主机的 `web-config.json` 中设置 `sshTarget`，例如 `compute-example`。管理员可以在「系统 → 文件 → 整机文件管理」复制本机 SSH 命令并打开文件管理。登录和提权使用服务器账号的 Linux 权限。
+
+### 个人运行身份
+
+创建新实例前请按[运行身份部署与验收说明](runtime-identity.md)预留 UID/GID，核对工作目录权限和数据集 ACL。
+
+### 工作目录文件
+
+自助成员可从「实例管理 → 文件」打开本人的 /data，或在「工作目录」点击目录名。停机后仍可操作，删除实例后可从工作目录页打开闲置目录。支持预览、下载、上传、新建、编辑文本、在同一工作目录内移动和删除。更改归属和永久删除整个工作目录仅限管理员。历史只读账号和未迁移个人运行身份的目录保留只读访问。
+
+新增写入前需启用[存储硬配额](storage-quota.md)。达到上限时请先下载需要保留的文件，删除不再需要的产物，关闭仍占用已删文件的进程后重试。网页保存需要暂存空间。若提示硬配额未生效，请联系管理员核查目录迁移和项目配额。
+
+### 数据集库
+
+systemd 服务从 `EVAL_DATASETS_ROOT` 读取共享数据集库位置，默认使用 `/data/datasets`。首次部署时脚本使用 `setfacl` 初始化该目录。目录使用 `medai-tianqi:medai-tianqi` 和 setgid，默认 ACL 授予 `MEDAI_DATASET_ADMIN` 指定的账号和服务组读写及目录遍历权限。请在更改位置时使用真实的绝对目录，并让部署命令与 systemd 单元使用相同的 `EVAL_DATASETS_ROOT`。
+
+更新已有安装时，将 systemd 示例中的 `EVAL_DATASETS_ROOT` 和 Nginx 的上传配置合并到现有配置。执行 `systemctl daemon-reload` 和 `nginx -t`，再部署发布包并重载 Nginx。单个文件上限为 100 MiB，代理允许 101 MiB 请求体以容纳表单头。
+
+「数据集」提供公开数据集和私有数据集。所有已登录成员可浏览公开数据集，由管理员维护。每个账号可管理自己的私有数据集。管理员和已获授权的自助成员都能从仪表盘或实例页新建容器。可以不挂载数据集，也可以组合挂载公开数据集和本人的私有数据集。成员新建时仅接受带 public: 或 private: 前缀的库内引用。
+
+成员须有个人运行身份、可用的隔离网络、计算配额、工作目录硬配额和系统盘额度。请先核对 [运行身份](runtime-identity.md)、[计算配额](COMPUTE_QUOTA.md) 和 [持久存储](storage-quota.md)。选择已上架的本机镜像和预设规格，或在额度内自定义规格。只有一台符合条件的主机时，平台自动选中它。有多台时，请手动选择。提交时平台重新核对可用资源，建立独立的 /data 目录。请在创建成功时保存实例密码，遗失后可在 SSH 连接窗口重置。
+
+前端同时检查会话中的自助角色和 canCreateInstances。POST /api/instance/createInstance 从会话确定所有者，拒绝成员提供的查询参数、身份、设备和宿主机路径等额外字段。同一所有者重复提交已完成的 creationRequestId 时，请先刷新实例列表。服务端不会再次返回初始密码。
+
+新挂载按类别只读接入 `/datasets/public/<相对路径>` 或 `/datasets/private/<相对路径>`。存量挂载沿用 `/datasets/<相对路径>`。将计算产物写入实例的 `/data` 工作目录，保留已挂载数据集的来源目录供容器重启使用。
+
+系统盘配额由 Docker 存储驱动执行，配置配额失败时容器创建会终止。工作目录使用宿主机存储，个人硬配额覆盖该账号的活动和闲置工作目录。使用有数据盘容量要求的预设前，需将该预设调整为使用共享空间。

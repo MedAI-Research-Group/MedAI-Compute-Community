@@ -1,0 +1,31 @@
+[Unit]
+Description=MedAI NVIDIA host metrics
+After=systemd-modules-load.service
+StartLimitIntervalSec=0
+
+[Service]
+DynamicUser=yes
+RuntimeDirectory=medai-gpu-metrics
+WorkingDirectory=/run/medai-gpu-metrics
+UMask=0022
+Environment=LC_ALL=C
+ExecStart=/bin/sh -ec 'while :; do \
+    /usr/bin/timeout -k 1 4 /usr/bin/nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader,nounits > next.csv; \
+    /usr/bin/mv -f next.csv gpus.csv; \
+    /usr/bin/timeout -k 1 4 /usr/bin/nvidia-smi --query-gpu=index,uuid,name,memory.used,memory.total,utilization.gpu,temperature.gpu,ecc.errors.uncorrected.volatile.total --format=csv,noheader,nounits > inventory.next && /usr/bin/mv -f inventory.next inventory.csv; \
+    /usr/bin/sleep 5; \
+    done'
+Restart=always
+RestartSec=5s
+DevicePolicy=closed
+DeviceAllow=char-nvidia rw
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes

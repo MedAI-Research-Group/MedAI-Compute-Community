@@ -1,0 +1,31 @@
+[Unit]
+Description=MedAI dedicated GPU verification
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+User=root
+Group=medai-tianqi
+RuntimeDirectory=medai-verifier
+RuntimeDirectoryMode=0750
+StateDirectory=medai-verifier
+StateDirectoryMode=0700
+UMask=0027
+EnvironmentFile=/etc/medai-tianqi/gpu-verifier.env
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/medai-gpu-verifier.py \
+    --engine ${MEDAI_ENGINE_SOCKET} --node ${MEDAI_VERIFIER_NODE} \
+    --engine-id ${MEDAI_VERIFIER_ENGINE_ID} --image ${MEDAI_VERIFIER_IMAGE} \
+    --proof /run/medai-verifier/proof.json --socket /run/medai-verifier/control.sock \
+    --journal /var/lib/medai-verifier/pending.json
+ExecStopPost=/usr/bin/rm -f /run/medai-verifier/proof.json.environment
+Restart=on-failure
+RestartSec=15s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,266 @@
+package instance
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/client"
+	"github.com/docker/docker/errdefs"
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	registry "github.com/flipped-aurora/gin-vue-admin/server/service/imageregistry"
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
+)
+
+var errSwitchHealth = errors.New("新环境未通过启动、设备或挂载检查")
+var errSwitchRecovery = errors.New("交接状态待核实，原环境已保留，请联系管理员，勿手动启动旧容器")
+
+// Called under provisionMu with verified bind paths pinned. Create a stopped
+// candidate first, so an incompatible image or invalid limits cannot stop work.
+func replaceContainer(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, spec instanceSpec, ids []string, run string, expires time.Time) (err error) {
+	if value(node.DockerAddress) != localDockerAddress || inst.ProvisionedSpec == nil || spec.SystemDiskGb <= 0 || inst.WorkDirectoryID == nil {
+		return errMemberMounts
+	}
+	cli, err := dockerService.CreateDockerClient(node)
+	if err != nil {
+		return err
+	}
+	defer cli.Close()
+	oldID := value(inst.ContainerId)
+	trainingRun, _ := ctx.Value(trainingSwitchKey{}).(*model.TrainingRun)
+	if trainingRun != nil && (run == "" || run != trainingRun.Boot || oldID != trainingRun.Container) {
+		return errSwitchChanged
+	}
+	old, err := cli.ContainerInspect(ctx, oldID)
+	if err != nil || old.ContainerJSONBase == nil || old.ID != oldID || old.State == nil || old.Config == nil || old.HostConfig == nil || !probeImageID.MatchString(old.Image) || old.State.Running != (run != "") || run != "" && old.State.StartedAt != run {
+		return errSwitchChanged
+	}
+	if spec.GpuCount > 0 {
+		if err := registry.CheckImage(imageregistry.ImageRegistry{Address: &old.Image}, node.ID); err != nil {
+			return fmt.Errorf("训练镜像验证失败：%w", err)
+		}
+	}
+	cfg, host := *old.Config, *old.HostConfig
+	if host.Privileged || len(host.Devices) > 0 || len(host.DeviceCgroupRules) > 0 || host.Runtime == "nvidia" || host.AutoRemove || len(host.VolumesFrom) > 0 || len(host.Binds) > 0 || len(host.Mounts) != len(old.Mounts) {
+		return errMemberMounts
+	}
+	cfg.Image = old.Image
+	if cfg.Labels == nil {
+		cfg.Labels = map[string]string{}
+	}
+	cfg.Labels["medai.switch.previous"] = oldID
+	cfg.Env = slices.DeleteFunc(cfg.Env, func(s string) bool { return strings.HasPrefix(s, "NVIDIA_VISIBLE_DEVICES=") })
+	visible := "void"
+	host.DeviceRequests = nil
+	if spec.GpuCount > 0 {
+		visible = strings.Join(ids, ",")
+		host.DeviceRequests = []container.DeviceRequest{{Driver: "nvidia", DeviceIDs: ids, Capabilities: [][]string{{"gpu"}}}}
+	}
+	cfg.Env = append(cfg.Env, "NVIDIA_VISIBLE_DEVICES="+visible)
+	host.NanoCPUs = spec.CpuCores * 1e9
+	host.Memory = spec.MemoryGb << 30
+	if host.MemorySwap > 0 {
+		host.MemorySwap = host.Memory
+	}
+	handoff := model.SwitchHandoff{InstanceID: inst.ID, NodeID: value(inst.NodeId), UserID: value(inst.UserId), WorkDirectoryID: *inst.WorkDirectoryID, SourceID: oldID, CandidateName: workspaceContainerPrefix + "switch-" + uuid.NewString()}
+	if !host.RestartPolicy.IsNone() || global.GVA_DB.WithContext(ctx).Create(&handoff).Error != nil {
+		return errSwitchRecovery
+	}
+	stopped, committed := false, false
+	defer func() {
+		if !committed {
+			err = rollbackSwitch(cli, handoff, inst, node, stopped, err)
+		}
+	}()
+	result, err := cli.ContainerCreate(ctx, &cfg, &host, nil, nil, handoff.CandidateName)
+	if err != nil || result.ID == "" {
+		return errors.New("无法创建新环境，请核对镜像、磁盘和引擎状态")
+	}
+	candidate := result.ID
+	if err = advanceSwitch(ctx, &handoff, candidate, false); err != nil {
+		return err
+	}
+	next := *inst
+	next.ContainerId = &candidate
+	next.GPUDeviceIDs = ids
+	next.ProvisionedSpec = &spec.ResourceSpec
+	next.ContainerStatus = ptr("starting")
+	if spec.mode == model.SpecCustom {
+		next.SpecId = nil
+		next.SpecMode = model.SpecCustom
+		next.CustomSpec = model.CustomSpec{CustomSpecName: spec.Name, CustomCpuCores: spec.CpuCores, CustomMemoryGb: spec.MemoryGb, CustomGpuCount: spec.GpuCount, CustomGpuModel: spec.GpuModel, CustomSystemDiskGb: spec.SystemDiskGb, CustomDataDiskGb: spec.DataDiskGb, CustomMemoryCapacity: spec.MemoryCapacity, CustomSupportMemorySplit: spec.SupportMemorySplit}
+	}
+	if err = verifyLayer(ctx, cli, candidate, spec.SystemDiskGb); err != nil {
+		return err
+	}
+	if _, err = CheckNetworkIsolation(ctx, cli, candidate); err != nil {
+		return err
+	}
+	inspect, err := cli.ContainerInspect(ctx, candidate)
+	if err != nil || !sameSwitchConfig(old, inspect, candidate, spec) || inspect.State == nil || inspect.State.Running || inspect.State.Status != "created" {
+		return errSwitchHealth
+	}
+	if !verifiedSwitchDevices(inspect.HostConfig.DeviceRequests, ids) {
+		return errSwitchHealth
+	}
+	if run != "" {
+		fresh, e := switchAdmission(ctx, inst, node, spec)
+		if e != nil {
+			return e
+		}
+		if !slices.Equal(fresh, ids) {
+			return errSwitchChanged
+		}
+		if err = checkSwitchUser(ctx, uint(value(inst.UserId)), 0); err != nil {
+			return err
+		}
+		current, e := switchActivity(ctx, inst, node)
+		if e != nil || current != run {
+			return errSwitchBusy
+		}
+		if !expires.IsZero() && !time.Now().Before(expires) {
+			return errSwitchChanged
+		}
+		if trainingRun != nil {
+			if err = checkTrainingSwitch(ctx, global.GVA_DB.WithContext(ctx), cli, inst, trainingRun); err != nil {
+				return err
+			}
+		}
+		if err = applyContainerState(ctx, inst, node, "stop"); err != nil {
+			// A timeout can arrive after the daemon has already stopped the source.
+			check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			state, _, e := reconcileState(check, inst, node)
+			stopped = e == nil && computeReleased(state)
+			return err
+		}
+		stopped = true
+	}
+	before, _, err := reconcileState(ctx, inst, node)
+	if err != nil || !computeReleased(before) {
+		return errSwitchChanged
+	}
+	gpuSource := len(inst.GPUDeviceIDs) > 0 && verifiedSwitchDevices(old.HostConfig.DeviceRequests, inst.GPUDeviceIDs)
+	if err = transferSwitchLayer(ctx, cli, oldID, candidate, runtimeIDBase+int(value(inst.UserId)), gpuSource); err != nil {
+		return err
+	}
+	if err = checkSwitchUser(ctx, uint(value(inst.UserId)), 0); err != nil {
+		return err
+	}
+	fresh, err := switchAdmission(ctx, inst, node, spec)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(ids, fresh) {
+		return errSwitchChanged
+	}
+	source, inspectErr := cli.ContainerInspect(ctx, oldID)
+	if inspectErr != nil || !switchStopped(source, oldID) {
+		return errSwitchChanged
+	}
+	// A long transfer may have consumed the remaining grant or reservation.
+	if d := trainingDispatchFrom(ctx); d != nil && d.run.Cards == 2 {
+		db := global.GVA_DB.WithContext(ctx)
+		if len(ids) != 2 || ids[0] == ids[1] || !currentTrainingGrant(ctx, db, &d.run) || trainingWindow(ctx, db, &d.run, d.request, time.Now().UTC()) != nil {
+			return errSwitchChanged
+		}
+	}
+	// A start timeout can still mean the process wrote data. Persist intent first.
+	if err = advanceSwitch(ctx, &handoff, candidate, true); err != nil {
+		return err
+	}
+	if err = cli.ContainerStart(ctx, candidate, container.StartOptions{}); err != nil {
+		return errSwitchHealth
+	}
+	if err = waitSwitchHealthy(ctx, cli, old, candidate, spec); err != nil {
+		return err
+	}
+	state, devices, err := dockerService.inspectAllocation(ctx, node, candidate)
+	if err != nil || state != "running" || !slices.Equal(devices, ids) {
+		return errSwitchHealth
+	}
+	next.ContainerStatus = ptr("running")
+	if err = commitSwitch(ctx, handoff, &next); err != nil {
+		return err
+	}
+	committed = true
+	cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if e := cli.ContainerRemove(cleanup, oldID, container.RemoveOptions{}); e != nil && !errdefs.IsNotFound(e) {
+		global.GVA_LOG.Warn("换配完成，旧容器待清理", zap.Uint("instance", inst.ID), zap.String("container", oldID))
+	}
+	return nil
+}
+
+func publishSwitch(ctx context.Context, previous string, next *model.Instance) error {
+	return publishSwitchTx(global.GVA_DB.WithContext(ctx), previous, next)
+}
+
+func publishSwitchTx(db *gorm.DB, previous string, next *model.Instance) error {
+	result := db.Model(&model.Instance{}).
+		Where("id = ? AND container_id = ? AND node_id = ? AND user_id = ? AND work_directory_id = ?", next.ID, previous, next.NodeId, next.UserId, next.WorkDirectoryID).
+		Select("ContainerId", "ContainerStatus", "GPUDeviceIDs", "ProvisionedSpec", "SpecId", "SpecMode", "CustomSpecName", "CustomCpuCores", "CustomMemoryGb", "CustomGpuModel", "CustomGpuCount", "CustomMemoryCapacity", "CustomSystemDiskGb", "CustomDataDiskGb", "CustomSupportMemorySplit").Updates(next)
+	if result.Error != nil || result.RowsAffected != 1 {
+		return errSwitchChanged
+	}
+	return nil
+}
+
+func verifiedSwitchDevices(requests []container.DeviceRequest, ids []string) bool {
+	if len(ids) == 0 {
+		return len(requests) == 0
+	}
+	return len(requests) == 1 && requests[0].Driver == "nvidia" && requests[0].Count == 0 && slices.Equal(requests[0].DeviceIDs, ids)
+}
+
+func sameSwitchConfig(old, c types.ContainerJSON, id string, spec instanceSpec) bool {
+	if c.ContainerJSONBase == nil || c.ID != id || c.Image != old.Image || c.Config == nil || c.Config.User != old.Config.User || c.HostConfig == nil || c.HostConfig.Memory != spec.MemoryGb<<30 || c.HostConfig.NanoCPUs != spec.CpuCores*1e9 || !slices.Equal(c.HostConfig.GroupAdd, old.HostConfig.GroupAdd) || len(c.Mounts) != len(old.Mounts) {
+		return false
+	}
+	for _, m := range old.Mounts {
+		if !slices.ContainsFunc(c.Mounts, func(n types.MountPoint) bool {
+			return n.Type == "bind" && n.Source == m.Source && n.Destination == m.Destination && n.RW == m.RW
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+func waitSwitchHealthy(ctx context.Context, cli *client.Client, old types.ContainerJSON, id string, spec instanceSpec) error {
+	check, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		select {
+		case <-check.Done():
+			return errSwitchHealth
+		case <-time.After(300 * time.Millisecond):
+		}
+		c, err := cli.ContainerInspect(check, id)
+		if err != nil || !sameSwitchConfig(old, c, id, spec) || c.State == nil || !c.State.Running || c.State.Status != "running" || c.State.Paused || c.State.Restarting {
+			return errSwitchHealth
+		}
+		if c.State.Health == nil || c.State.Health.Status == "healthy" {
+			if d := trainingDispatchFrom(ctx); d != nil {
+				if !runningTrainingContainer(c, id) || old.ID != d.run.Container || id == old.ID || c.Image != d.run.Image {
+					return errSwitchHealth
+				}
+				d.container, d.boot = id, c.State.StartedAt
+			}
+			return nil
+		}
+		if c.State.Health.Status != "starting" {
+			return errSwitchHealth
+		}
+	}
+}

@@ -1,0 +1,23 @@
+[Unit]
+Description=MedAI isolated instance network policy
+Requires=medai-network.socket
+After=medai-network.socket
+Before=medai-tianqi.service
+
+[Service]
+EnvironmentFile=/etc/medai-tianqi/network.env
+ExecStart=/usr/local/libexec/medai-networkguard -dns ${MEDAI_NETWORK_DNS} -mirror ${MEDAI_NETWORK_MIRROR}
+StateDirectory=medai-network
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

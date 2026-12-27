@@ -1,0 +1,35 @@
+system:
+  db-type: sqlite
+  addr: 18880
+  router-prefix: ""
+  oss-type: local
+  use-strict-auth: false
+sqlite:
+  path: .
+  db-name: platform
+  max-idle-conns: 1
+  max-open-conns: 1
+  log-mode: error
+jumpbox:
+  enabled: false
+  server-ip: 127.0.0.1
+  port: 2026
+  host-key: jumpbox-host-key
+  banner: MedAI 算力平台
+jwt:
+  # Set a random private signing key before starting the service.
+  signing-key: ""
+  expires-time: 12h
+  buffer-time: 30m
+  issuer: medai-tianqi
+zap:
+  level: info
+  format: console
+  director: log
+  log-in-console: true
+  retention-day: 14
+local:
+  path: uploads
+  store-path: uploads
+mcp:
+  separate: false

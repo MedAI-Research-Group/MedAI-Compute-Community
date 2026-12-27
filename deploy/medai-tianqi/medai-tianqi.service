@@ -1,0 +1,21 @@
+[Unit]
+Description=MedAI compute platform
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+User=medai-tianqi
+Group=medai-tianqi
+SupplementaryGroups=docker
+WorkingDirectory=/data/medai-tianqi/data
+EnvironmentFile=-/etc/medai-tianqi/sso.env
+Environment=EVAL_DATASETS_ROOT=/data/datasets
+ExecStart=/data/medai-tianqi/bin/server -c /data/medai-tianqi/data/config.yaml
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+[Unit]
+Wants=medai-gpu-metrics.service
+After=medai-gpu-metrics.service
+
+[Service]
+Environment=MEDAI_GPU_METRICS_FILE=/run/medai-gpu-metrics/gpus.csv
+Environment=MEDAI_GPU_INVENTORY_FILE=/run/medai-gpu-metrics/inventory.csv

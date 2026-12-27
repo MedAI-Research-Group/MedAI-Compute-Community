@@ -1,0 +1,69 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useUserStore } from '@/pinia/modules/user'
+import { flattenMenu } from './menu'
+
+const pages = [
+  { name: 'dashboard', title: '仪表盘', component: () => import('@/view/dashboard/index.vue') },
+  { name: 'instance', title: '实例管理', component: () => import('@/view/instance/instance/instance.vue') },
+  { name: 'workDirectories', title: '工作目录', component: () => import('@/view/workDirectories/index.vue') },
+  { name: 'portForward', title: '端口转发', component: () => import('@/plugin/portforward/view/portForward.vue') },
+  { name: 'computeNode', title: '算力节点', component: () => import('@/view/computenode/computeNode/computeNode.vue') },
+  { name: 'productSpec', title: '产品规格', component: () => import('@/view/product/productSpec/productSpec.vue') },
+  { name: 'imageRegistry', title: '镜像库', component: () => import('@/view/imageregistry/imageRegistry/imageRegistry.vue') },
+  { name: 'usersAccess', title: '用户与权限', component: () => import('@/view/superAdmin/usersAccess.vue') },
+  { name: 'datasets', title: '数据集', component: () => import('@/view/datasets/index.vue') },
+  { name: 'hostFiles', title: '文件', systemPath: 'files', component: () => import('@/view/hostSystem/files.vue') },
+  { name: 'hostMonitor', title: '监控', systemPath: 'monitor', component: () => import('@/view/hostSystem/monitor.vue') },
+  { name: 'hostProcesses', title: '进程管理', systemPath: 'processes', component: () => import('@/view/hostSystem/processes.vue') },
+  { name: 'hostSsh', title: 'SSH 管理', systemPath: 'ssh', component: () => import('@/view/hostSystem/ssh.vue') },
+  { name: 'hostAudit', title: '操作审计', systemPath: 'audit', component: () => import('@/view/hostSystem/audit.vue') },
+  { name: 'hostDisk', title: '磁盘管理', systemPath: 'disk', component: () => import('@/view/hostSystem/disk.vue') },
+  { name: 'person', title: '个人信息', component: () => import('@/view/person/person.vue') }
+]
+
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: '/', redirect: { name: 'dashboard' } },
+    { path: '/sso', name: 'SSO', component: () => import('@/view/sso/index.vue'), meta: { title: '免登' } },
+    { path: '/login', name: 'Login', component: () => import('@/view/login/index.vue'), meta: { title: '登录' } },
+    {
+      path: '/layout', component: () => import('@/view/layout/index.vue'), redirect: { name: 'dashboard' },
+      children: [
+        ...pages.map(({ name, title, component, systemPath, adminOnly }) => ({
+          path: name, name, component, meta: { title, adminOnly: Boolean(adminOnly || systemPath) },
+          ...(systemPath ? { alias: 'hostSystem/' + systemPath } : {})
+        })),
+        { path: 'hostSystem', redirect: { name: 'hostFiles' } }
+      ]
+    },
+    { path: '/:pathMatch(.*)*', redirect: { name: 'dashboard' } }
+  ]
+})
+
+router.beforeEach(async (to) => {
+  if (to.name === 'SSO') return true
+  const user = useUserStore()
+  const authenticated = await user.restore()
+  if (!authenticated) return to.name === 'Login' || { name: 'Login' }
+  if (to.name === 'Login') return { name: 'dashboard' }
+  if (user.isAdmin && to.name === 'person') return true
+  const authorized = new Set(flattenMenu(user.menu).map((item) => item.name))
+  const allowed = authorized.has(to.name) && (!to.meta.adminOnly || user.isAdmin)
+  if (allowed) return true
+  if (to.name === 'dashboard') {
+    user.ClearStorage()
+    return { name: 'Login' }
+  }
+  ElMessage.warning('没有权限访问此页面')
+  const landing = pages.find((page) => authorized.has(page.name) && (!(page.systemPath || page.adminOnly) || user.isAdmin))
+  return { name: landing?.name || 'dashboard' }
+})
+
+router.afterEach((to) => {
+  document.title = to.meta.title ? to.meta.title + ' · MedAI 算力平台' : 'MedAI 算力平台'
+})
+
+export default router
+

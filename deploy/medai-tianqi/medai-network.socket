@@ -1,0 +1,12 @@
+[Unit]
+Description=MedAI network policy control socket
+
+[Socket]
+ListenStream=/run/medai-network.sock
+SocketUser=root
+SocketGroup=medai-tianqi
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

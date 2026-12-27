@@ -1,0 +1,5 @@
+[Service]
+Environment=MEDAI_GPU_PROOF_FILE=/run/medai-verifier/proof.json
+Environment=MEDAI_GPU_VERIFIER_SOCKET=/run/medai-verifier/control.sock
+Environment=MEDAI_GPU_VERIFIER_POLICY=single-v2
+EnvironmentFile=/etc/medai-tianqi/gpu-verifier.env

@@ -1,0 +1,387 @@
+package filemanager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	maxDatasetTreeDepth     = 3
+	maxDatasetSubdirsPerDir = 100
+	maxDatasetTreeNodes     = 500
+	maxDatasetEntriesRead   = 1024
+	datasetTreeTimeout      = 5 * time.Second
+	datasetCollections      = ".medai-dataset-collections"
+)
+
+func DatasetRoot() string {
+	if root := os.Getenv("EVAL_DATASETS_ROOT"); root != "" {
+		return filepath.Clean(root)
+	}
+	return "/data/datasets"
+}
+
+func datasetCollectionPath(visibility instance.DatasetVisibility, ownerID uint) (string, error) {
+	switch visibility {
+	case instance.DatasetLegacy:
+		return ".", nil
+	case instance.DatasetPublic:
+		return path.Join(datasetCollections, "public"), nil
+	case instance.DatasetPrivate:
+		if ownerID != 0 {
+			return path.Join(datasetCollections, "private", strconv.FormatUint(uint64(ownerID), 10)), nil
+		}
+	}
+	return "", ErrPath
+}
+
+func OpenDatasets(visibility instance.DatasetVisibility, ownerID uint, create bool) (*Scope, error) {
+	collection, err := datasetCollectionPath(visibility, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	root := DatasetRoot()
+	if !filepath.IsAbs(root) || root == "/" {
+		return nil, ErrPath
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	if resolved != root {
+		return nil, ErrSymlink
+	}
+	scope, err := OpenWorkspace(root)
+	if err != nil {
+		return nil, err
+	}
+	scope.datasetPath = root
+	if collection == "." {
+		return scope, nil
+	}
+	defer scope.Close()
+	handle, err := scope.openPinned(".")
+	if err != nil {
+		return nil, err
+	}
+	current := "."
+	for _, name := range strings.Split(collection, "/") {
+		if create {
+			err = unix.Mkdirat(int(handle.Fd()), name, 0700)
+			if err != nil && !errors.Is(err, fs.ErrExist) {
+				handle.Close()
+				return nil, err
+			}
+		}
+		handle.Close()
+		current = path.Join(current, name)
+		handle, err = scope.openPinned(current)
+		if err != nil {
+			return nil, err
+		}
+		var stat unix.Stat_t
+		if err := unix.Fstat(int(handle.Fd()), &stat); err != nil {
+			handle.Close()
+			return nil, err
+		}
+		if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != uint32(os.Geteuid()) || stat.Mode&0077 != 0 {
+			handle.Close()
+			return nil, ErrRestricted
+		}
+	}
+	collectionRoot, err := os.OpenRoot(fdPath(handle))
+	if err != nil {
+		handle.Close()
+		return nil, err
+	}
+	return &Scope{
+		root: collectionRoot, workspaceHandle: handle,
+		datasetPath: filepath.Join(root, filepath.FromSlash(collection)),
+	}, nil
+}
+
+type DatasetDirectory struct {
+	Name       string             `json:"name"`
+	Path       string             `json:"path"`
+	EntryCount int                `json:"entryCount"`
+	Truncated  bool               `json:"truncated,omitempty"`
+	Children   []DatasetDirectory `json:"children"`
+}
+
+type DatasetFolder struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+type DatasetFolderPage struct {
+	Path       string          `json:"path"`
+	Parent     string          `json:"parent"`
+	Folders    []DatasetFolder `json:"folders"`
+	NextOffset *int            `json:"nextOffset"`
+}
+
+// BrowseDatasetFolders reads one folder at a time without descending into its children.
+func (scope *Scope) BrowseDatasetFolders(ctx context.Context, name, search string, offset int) (DatasetFolderPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, datasetTreeTimeout)
+	defer cancel()
+	name, err := scope.normalize(name)
+	if err != nil || offset < 0 || scope.allowed(name) != nil {
+		return DatasetFolderPage{}, ErrPath
+	}
+	pinned, err := scope.openPinned(name)
+	if err != nil {
+		return DatasetFolderPage{}, err
+	}
+	defer pinned.Close()
+	dir, err := os.OpenFile(fdPath(pinned), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return DatasetFolderPage{}, err
+	}
+	defer dir.Close()
+	page := DatasetFolderPage{
+		Path: scope.external(name), Parent: scope.external(path.Dir(name)), Folders: []DatasetFolder{},
+	}
+	for skipped := 0; skipped < offset; {
+		if err := ctx.Err(); err != nil {
+			return DatasetFolderPage{}, err
+		}
+		rows, err := dir.ReadDir(min(256, offset-skipped))
+		if errors.Is(err, io.EOF) {
+			return page, nil
+		}
+		if err != nil {
+			return DatasetFolderPage{}, err
+		}
+		skipped += len(rows)
+	}
+	search = strings.ToLower(strings.TrimSpace(search))
+	next := offset
+	for next-offset < maxDatasetEntriesRead {
+		if err := ctx.Err(); err != nil {
+			return DatasetFolderPage{}, err
+		}
+		batch := min(128, maxDatasetEntriesRead-(next-offset))
+		rows, err := dir.ReadDir(batch)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return DatasetFolderPage{}, err
+		}
+		for index, row := range rows {
+			next++
+			rel := path.Join(name, row.Name())
+			if !row.IsDir() || scope.allowed(rel) != nil || drivePath(row.Name()) ||
+				strings.Contains(row.Name(), "\\") || !strings.Contains(strings.ToLower(row.Name()), search) {
+				continue
+			}
+			if unix.Faccessat(int(pinned.Fd()), row.Name(), unix.R_OK|unix.X_OK, unix.AT_EACCESS|unix.AT_SYMLINK_NOFOLLOW) != nil {
+				continue
+			}
+			page.Folders = append(page.Folders, DatasetFolder{Name: row.Name(), Path: rel})
+			if len(page.Folders) == maxDatasetSubdirsPerDir {
+				if index < len(rows)-1 || err == nil {
+					page.NextOffset = &next
+				}
+				return page, nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return page, nil
+		}
+	}
+	page.NextOffset = &next
+	return page, nil
+}
+
+func (scope *Scope) DatasetTree(ctx context.Context) ([]DatasetDirectory, error) {
+	ctx, cancel := context.WithTimeout(ctx, datasetTreeTimeout)
+	defer cancel()
+	budget := maxDatasetTreeNodes
+	root, err := scope.scanDatasets(ctx, ".", 0, &budget)
+	return root.Children, err
+}
+
+func (s *Scope) scanDatasets(ctx context.Context, name string, depth int, budget *int) (DatasetDirectory, error) {
+	node := DatasetDirectory{Name: path.Base(name), Path: name, Children: []DatasetDirectory{}}
+	pinned, err := s.openPinned(name)
+	if err != nil {
+		return node, err
+	}
+	dir, err := os.OpenFile(fdPath(pinned), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	pinned.Close()
+	if err != nil {
+		return node, err
+	}
+	defer dir.Close()
+	var subdirs []string
+	entriesSeen := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return node, err
+		}
+		batch := min(256, maxDatasetEntriesRead+1-entriesSeen)
+		entries, err := dir.ReadDir(batch)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return node, err
+		}
+		for _, entry := range entries {
+			entriesSeen++
+			if entriesSeen > maxDatasetEntriesRead {
+				node.Truncated = true
+				break
+			}
+			rel := path.Join(name, entry.Name())
+			if s.allowed(rel) != nil || drivePath(entry.Name()) || strings.Contains(entry.Name(), "\\") {
+				continue
+			}
+			switch {
+			case entry.IsDir():
+				subdirs = append(subdirs, rel)
+			case entry.Type().IsRegular():
+				node.EntryCount++
+			}
+		}
+		if node.Truncated || errors.Is(err, io.EOF) {
+			break
+		}
+	}
+	slices.Sort(subdirs)
+	if len(subdirs) == 0 {
+		return node, nil
+	}
+	if depth >= maxDatasetTreeDepth || (depth > 0 && len(subdirs) > maxDatasetSubdirsPerDir) {
+		node.EntryCount += len(subdirs)
+		node.Truncated = true
+		return node, nil
+	}
+	for idx, rel := range subdirs {
+		if *budget <= 0 || len(node.Children) >= maxDatasetSubdirsPerDir {
+			node.EntryCount += len(subdirs) - idx
+			node.Truncated = true
+			break
+		}
+		*budget--
+		child, err := s.scanDatasets(ctx, rel, depth+1, budget)
+		if errors.Is(err, ErrSymlink) || errors.Is(err, fs.ErrNotExist) ||
+			errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.ENOTDIR) {
+			*budget++
+			continue
+		}
+		if err != nil {
+			return node, err
+		}
+		node.Children = append(node.Children, child)
+		node.EntryCount++
+	}
+	return node, nil
+}
+
+func splitDatasetReference(reference string) (instance.DatasetVisibility, string) {
+	category, name, found := strings.Cut(reference, ":")
+	visibility := instance.DatasetVisibility(category)
+	if found && (visibility == instance.DatasetPublic || visibility == instance.DatasetPrivate) {
+		return visibility, name
+	}
+	return instance.DatasetLegacy, reference
+}
+
+// WithDatasetDirectories holds off file-manager renames and deletions until
+// Docker has opened the validated host paths.
+func WithDatasetDirectories(ownerID uint, allowLegacy bool, names []string, use func([]instance.DatasetMount) error) error {
+	if len(names) == 0 {
+		return use(nil)
+	}
+	mutation.Lock()
+	defer mutation.Unlock()
+
+	type selection struct {
+		visibility instance.DatasetVisibility
+		name       string
+	}
+	scopes := make(map[instance.DatasetVisibility]*Scope)
+	selected := make(map[selection]instance.DatasetMount, len(names))
+	for _, raw := range names {
+		visibility, name := splitDatasetReference(raw)
+		if !allowLegacy && visibility == instance.DatasetLegacy {
+			return fmt.Errorf("没有访问旧数据集的权限")
+		}
+		scope := scopes[visibility]
+		if scope == nil {
+			var err error
+			scope, err = OpenDatasets(visibility, ownerID, false)
+			if err != nil {
+				return fmt.Errorf("无法打开所选数据集库")
+			}
+			defer scope.Close()
+			scopes[visibility] = scope
+		}
+		name, err := scope.normalize(name)
+		if err != nil || name == "." || scope.allowed(name) != nil {
+			return fmt.Errorf("数据集路径无效: %q", raw)
+		}
+		key := selection{visibility, name}
+		if _, exists := selected[key]; exists {
+			continue
+		}
+		dir, err := scope.openPinned(name)
+		if err != nil {
+			return fmt.Errorf("数据集目录不可访问: %q", name)
+		}
+		info, err := dir.Stat()
+		readable := canAccess(dir, unix.R_OK|unix.X_OK)
+		dir.Close()
+		if err != nil || !info.IsDir() || !readable {
+			return fmt.Errorf("数据集目录不可访问: %q", name)
+		}
+		reference, target := name, "/datasets/"+name
+		if visibility != instance.DatasetLegacy {
+			reference = string(visibility) + ":" + name
+			target = "/datasets/" + string(visibility) + "/" + name
+		} else if prefix, _ := splitDatasetReference(name); prefix != instance.DatasetLegacy {
+			// Preserve a legacy directory whose literal name starts with a new prefix.
+			reference = "./" + name
+		}
+		selected[key] = instance.DatasetMount{
+			Reference: reference, Visibility: visibility,
+			Source: filepath.Join(scope.datasetPath, filepath.FromSlash(name)), Target: target,
+		}
+	}
+	mounts := make([]instance.DatasetMount, 0, len(selected))
+	targets := make(map[string]bool, len(selected))
+	for key, mount := range selected {
+		covered := false
+		for parent := path.Dir(key.name); parent != "."; parent = path.Dir(parent) {
+			if _, exists := selected[selection{key.visibility, parent}]; exists {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			if targets[mount.Target] {
+				return fmt.Errorf("数据集的容器挂载路径重叠: %q", mount.Target)
+			}
+			targets[mount.Target] = true
+			mounts = append(mounts, mount)
+		}
+	}
+	for target := range targets {
+		for parent := path.Dir(target); parent != "/datasets"; parent = path.Dir(parent) {
+			if targets[parent] {
+				return fmt.Errorf("数据集的容器挂载路径重叠: %q", target)
+			}
+		}
+	}
+	slices.SortFunc(mounts, func(a, b instance.DatasetMount) int { return strings.Compare(a.Reference, b.Reference) })
+	return use(mounts)
+}

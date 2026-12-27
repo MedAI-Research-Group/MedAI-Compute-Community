@@ -1,0 +1,71 @@
+package utils
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"math/big"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+var ErrInstancePasswordPolicy = errors.New("SSH 密码须为 8–64 位可打印非空白字符，并同时包含字母与数字或符号")
+
+func instancePasswordBytes(password string) ([]byte, error) {
+	length := utf8.RuneCountInString(password)
+	if length < 8 || length > 64 || !utf8.ValidString(password) {
+		return nil, ErrInstancePasswordPolicy
+	}
+	var letter, digitOrSymbol bool
+	for _, char := range password {
+		if !unicode.IsPrint(char) || unicode.IsSpace(char) {
+			return nil, ErrInstancePasswordPolicy
+		}
+		letter = letter || unicode.IsLetter(char)
+		digitOrSymbol = digitOrSymbol || unicode.IsDigit(char) || unicode.IsPunct(char) || unicode.IsSymbol(char)
+	}
+	if !letter || !digitOrSymbol {
+		return nil, ErrInstancePasswordPolicy
+	}
+	if len(password) > 72 {
+		// bcrypt accepts up to 72 bytes. The zero prefix separates long UTF-8
+		// passwords from all validated short passwords.
+		digest := sha256.Sum256([]byte(password))
+		return append([]byte{0}, digest[:]...), nil
+	}
+	return []byte(password), nil
+}
+
+func GenerateInstanceSSHPassword() (string, error) {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	limit := big.NewInt(int64(len(alphabet)))
+	var password [16]byte
+	for {
+		for i := range password {
+			index, err := rand.Int(rand.Reader, limit)
+			if err != nil {
+				return "", err
+			}
+			password[i] = alphabet[index.Int64()]
+		}
+		if _, err := instancePasswordBytes(string(password[:])); err == nil {
+			return string(password[:]), nil
+		}
+	}
+}
+
+func HashInstanceSSHPassword(password string) (string, error) {
+	input, err := instancePasswordBytes(password)
+	if err != nil {
+		return "", err
+	}
+	hash, err := bcrypt.GenerateFromPassword(input, bcrypt.DefaultCost)
+	return string(hash), err
+}
+
+func CheckInstanceSSHPassword(hash string, password []byte) bool {
+	input, err := instancePasswordBytes(string(password))
+	return err == nil && bcrypt.CompareHashAndPassword([]byte(hash), input) == nil
+}

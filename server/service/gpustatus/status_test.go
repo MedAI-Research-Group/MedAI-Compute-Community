@@ -1,0 +1,132 @@
+package gpustatus
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/hostmetrics"
+	"github.com/glebarez/sqlite"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+func TestDashboardGPU(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	check(err)
+	check(db.AutoMigrate(&model.GPUAllocation{}, &model.GPUReading{}, &system.SysUser{}))
+	groups := map[string]string{}
+	member := func(name, group string) system.SysUser {
+		sub := "sub-" + name
+		u := system.SysUser{UUID: uuid.New(), ExternalSub: &sub, NickName: name, ComputeRole: "member", AuthorityId: system.MedAIMemberAuthority, SessionVersion: 3}
+		check(db.Create(&u).Error)
+		groups[sub] = group
+		return u
+	}
+	owner, peer, other := member("张三", "1"), member("李四", "1"), member("王五", "2")
+	now := time.Now().UTC().Truncate(time.Second)
+	a := model.GPUAllocation{InstanceID: 10, NodeID: 1, OwnerID: owner.ID, OwnerSubject: *owner.ExternalSub, WorkspaceID: "1", Device: "uuid-a", StartedAt: now.Add(-time.Hour)}
+	check(db.Create(&a).Error)
+	snap := Snapshot{At: now, NodeID: 1, Devices: map[string]Device{
+		"uuid-a": {State: "allocated", InstanceID: 10}, "uuid-b": {State: "available"}, "uuid-c": {State: "reserved"}, "uuid-d": {State: "isolated"}, "uuid-e": {State: "external"},
+	}}
+	view := func(u system.SysUser) map[string]Status {
+		t.Helper()
+		claims := &request.CustomClaims{BaseClaims: request.BaseClaims{ID: u.ID, AuthorityId: u.AuthorityId, UUID: u.UUID, SessionVersion: u.SessionVersion, ComputeRole: u.ComputeRole}}
+		result, err := snap.View(db, claims, now, func(_ context.Context, sub string, version uint64) string {
+			if version != 3 {
+				t.Fatal("unexpected session")
+			}
+			return groups[sub]
+		})
+		check(err)
+		return result
+	}
+	got := view(peer)
+	b, err := json.Marshal(got["uuid-a"])
+	check(err)
+	if string(b) != `{"state":"occupied","owner":"张三","seconds":3600}` || got["uuid-b"].State != "free" || got["uuid-c"].State != "reserved" || got["uuid-d"].State != "unavailable" || got["uuid-e"].State != "external" {
+		t.Fatalf("unexpected projection: %s %+v", b, got)
+	}
+	if masked := view(other)["uuid-a"]; masked.Owner != "" || masked.Seconds != nil {
+		t.Fatal("other group can see owner")
+	}
+	stale := peer
+	stale.SessionVersion++
+	if view(stale)["uuid-a"].Owner != "" {
+		t.Fatal("stale session can see owner")
+	}
+	stale.ComputeRole = ""
+	if view(stale) != nil {
+		t.Fatal("legacy viewer has access")
+	}
+	admin := other
+	admin.AuthorityId = system.MedAIAdminAuthority
+	if view(admin)["uuid-a"].Owner != owner.NickName {
+		t.Fatal("admin lost owner")
+	}
+
+	zero := 0.0
+	var readings []model.GPUReading
+	for i := 0; i <= 60; i++ {
+		readings = append(readings, model.GPUReading{AllocationID: a.ID, At: now.Add(-time.Duration(i) * 30 * time.Second), Run: "run", Utilization: &zero, Memory: &zero})
+	}
+	check(db.Create(&readings).Error)
+	check(snap.MeasureIdle(db))
+	if view(peer)["uuid-a"].State != "idle" {
+		t.Fatal("missing idle state")
+	}
+	check(db.Delete(&readings[10]).Error)
+	check(snap.MeasureIdle(db))
+	if view(peer)["uuid-a"].State != "occupied" {
+		t.Fatal("sampling gap counted as idle")
+	}
+	groups[*owner.ExternalSub] = "2"
+	if view(peer)["uuid-a"].Owner != "" || view(other)["uuid-a"].Owner != "" {
+		t.Fatal("workspace changed during allocation")
+	}
+	check(db.Model(&a).Update("workspace_id", "").Error)
+	if view(other)["uuid-a"].Owner != owner.NickName || view(peer)["uuid-a"].Owner != "" {
+		t.Fatal("unscoped live allocation must use verified current membership")
+	}
+	delete(groups, *owner.ExternalSub)
+	if view(other)["uuid-a"].Owner != "" {
+		t.Fatal("offline owner identity disclosed")
+	}
+	check(db.Model(&a).Update("released_at", now).Error)
+	if s := view(peer)["uuid-a"]; s.State != "unknown" || s.Owner != "" || s.Seconds != nil {
+		t.Fatalf("stale assignment: %+v", s)
+	}
+	snap.At = now.Add(-time.Minute)
+	if view(peer) != nil {
+		t.Fatal("stale inventory")
+	}
+}
+
+func TestStatusFollowsDeviceAcrossReordering(t *testing.T) {
+	zero, busy := 0, 10
+	states := map[string]Status{
+		"a": {State: "idle", Owner: "张三"},
+		"b": {State: "free"},
+		"c": {State: "free"},
+	}
+	got := ByIndex([]hostmetrics.GPU{
+		{Index: 0, UUID: "b", MemoryUsedMiB: &zero, UtilizationPercent: &zero},
+		{Index: 1, UUID: "a", MemoryUsedMiB: &busy, UtilizationPercent: &zero},
+		{Index: 2, UUID: "c", MemoryUsedMiB: &zero},
+		{Index: 3},
+	}, states)
+	if len(got) != 3 || got[0].State != "free" || got[0].Owner != "" || got[1].Owner != "张三" || got[1].State != "occupied" || got[2].State != "unknown" {
+		t.Fatalf("unexpected device projection: %+v", got)
+	}
+}

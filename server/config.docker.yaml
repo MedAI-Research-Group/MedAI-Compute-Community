@@ -1,0 +1,32 @@
+# Example for the legacy Dockerfile. Mount a private configuration for a real deployment.
+system:
+  db-type: sqlite
+  addr: 8888
+  router-prefix: ""
+  oss-type: local
+  use-strict-auth: false
+sqlite:
+  path: .
+  db-name: platform
+  max-idle-conns: 1
+  max-open-conns: 1
+  log-mode: error
+jwt:
+  signing-key: ""
+  expires-time: 12h
+  buffer-time: 30m
+  issuer: medai-tianqi
+jumpbox:
+  enabled: false
+  server-ip: 127.0.0.1
+zap:
+  level: info
+  format: console
+  director: log
+  log-in-console: true
+  retention-day: 14
+local:
+  path: uploads
+  store-path: uploads
+mcp:
+  separate: false

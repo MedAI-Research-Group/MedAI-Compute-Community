@@ -1,0 +1,87 @@
+package jumpbox
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/client"
+	"github.com/docker/docker/pkg/stdcopy"
+	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"golang.org/x/crypto/ssh"
+)
+
+// Remote SSH streams its installer on stdin. Keep the Docker stream binary
+// (no PTY), with stderr separate from the client's bootstrap protocol.
+func runBootstrap(ctx context.Context, ch ssh.Channel, p *ssh.Permissions, shell string) {
+	status := uint32(1)
+	defer func() {
+		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+	}()
+	check, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cli, inst, user, err := AuthorizeExecution(check, p)
+	if err != nil || user == "" {
+		if cli != nil {
+			cli.Close()
+		}
+		recordSSH(p, "ssh.exec", "denied", "execution_unavailable")
+		fmt.Fprintln(ch.Stderr(), "请确认实例正在运行、身份和密码有效，并联系管理员检查隔离和磁盘额度")
+		return
+	}
+	defer cli.Close()
+	exec, err := cli.ContainerExecCreate(check, *inst.ContainerId, remoteOptions(user, []string{shell}))
+	if err != nil {
+		recordSSH(p, "ssh.exec", "failure", "execution_unavailable")
+		return
+	}
+	stream, err := cli.ContainerExecAttach(check, exec.ID, container.ExecStartOptions{})
+	if err != nil {
+		recordSSH(p, "ssh.exec", "failure", "attachment_failed")
+		return
+	}
+	defer stream.Close()
+	defer instances.TrackSSHHelper(exec.ID, false)()
+	stop := context.AfterFunc(ctx, stream.Close)
+	defer stop()
+	go func() {
+		_, _ = io.Copy(stream.Conn, ch)
+		_ = stream.CloseWrite()
+	}()
+	_, err = stdcopy.StdCopy(ch, ch.Stderr(), stream.Reader)
+	if err == nil {
+		status = waitForExecExit(ctx, cli, exec.ID)
+	}
+	if status == 0 {
+		recordSSH(p, "ssh.exec", "success", "")
+	} else {
+		recordSSH(p, "ssh.exec", "failure", "command_failed")
+	}
+}
+
+// Docker can close the output stream before recording the process exit.
+// Send a failure status if Docker never confirms how the process finished.
+func waitForExecExit(ctx context.Context, cli *client.Client, id string) uint32 {
+	inspect, done := context.WithTimeout(ctx, 5*time.Second)
+	defer done()
+	for inspect.Err() == nil {
+		state, err := cli.ContainerExecInspect(inspect, id)
+		if err != nil {
+			break
+		}
+		if !state.Running && state.ExitCode >= 0 {
+			return uint32(state.ExitCode)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return 1
+}
+
+func remoteOptions(user string, cmd []string) container.ExecOptions {
+	return container.ExecOptions{
+		User: user, WorkingDir: "/data", Env: []string{"HOME=/data"},
+		AttachStdin: true, AttachStdout: true, AttachStderr: true, Cmd: cmd,
+	}
+}

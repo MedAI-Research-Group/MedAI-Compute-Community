@@ -1,0 +1,11 @@
+# Install as a systemd drop-in only for fully preallocated XFS images.
+# Verify allocated blocks cover the image length before enabling the probes.
+# /var/lib/medai-volumes/engine.xfs must be on / and
+# /data/.medai-volumes/store.xfs must be on /data.
+# Create the empty .medai-statfs directories on the mounted volumes, mode 0555.
+[Unit]
+RequiresMountsFor=/var/lib/medaidocker /data/medaistore
+
+[Service]
+BindReadOnlyPaths=-/var/lib/medaidocker/.medai-statfs:/run/medai-statfs/engine
+BindReadOnlyPaths=-/data/medaistore/.medai-statfs:/run/medai-statfs/store

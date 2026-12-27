@@ -1,0 +1,12 @@
+.env
+.env.*
+config*.yaml
+!config.docker.yaml
+jumpbox-host-key*
+log/
+*.key
+*.pem
+*.db*
+*.sqlite*
+backups/
+server

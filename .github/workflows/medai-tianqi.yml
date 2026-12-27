@@ -1,0 +1,306 @@
+name: medai-tianqi
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-client-smoke:
+    if: >-
+      github.repository == 'MedAI-Research-Group/MedAI-Compute-Community' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Prepare disposable CPU runner and synthetic fixture
+        id: prepare
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          test "${{ runner.environment }}" = github-hosted
+          # Requires loop-backed XFS with project quotas, overlay2, nftables
+          # and private mount, PID and network namespaces. No host-daemon fallback.
+          sudo apt-get update
+          sudo apt-get install -y busybox-static xfsprogs nftables iproute2 openssh-client
+          sudo modprobe xfs
+          sudo losetup --find
+          for tool in ssh ssh-keygen sftp scp systemd-socket-activate; do command -v "$tool"; done
+          ssh -V
+          docker version --format '{{.Server.Version}}'
+          printf 'FROM python:3.12-slim-bookworm\nCMD ["sleep", "600"]\n' | docker build -t medai/ssh-test:ci -
+          go test -c -o "$RUNNER_TEMP/integration.test" ./integration
+          go build -o "$RUNNER_TEMP/networkguard" ./cmd/networkguard
+      - name: Verify OpenSSH, web terminal, SFTP, SCP, XFS quota and revocation
+        shell: bash
+        run: |
+          test "${{ runner.environment }}" = github-hosted
+          # Keep raw fixture output (including failures) out of logs and artifacts.
+          # Bash pipefail also propagates setup, binary and cleanup failures.
+          sudo bash scripts/test-docker-medai-tianqi.sh "$RUNNER_TEMP/integration.test" \
+            "$RUNNER_TEMP/networkguard" medai/ssh-test:ci supported-clients 2>&1 |
+            go tool test2json |
+            node -e '
+              const disk = "TestWorkspaceFiles/isolated_Docker_system_disk"
+              const shell = disk + "/member_OpenSSH_and_web_terminal"
+              const required = ["TestWorkspaceFiles", disk, disk + "/system_disk_boundary", disk + "/member_workspace_writes", shell,
+                shell + "/SFTP_and_SCP", shell + "/disabled", shell + "/readonly",
+                ...["single", "startup_failure", "approved_dual", "second_card_lost", "last_card"]
+                  .map(name => "TestGPUDispatch/" + name)]
+              const events = new Map(required.map(name => [name, []]))
+              let suitePassed = false
+              const lines = require("node:readline").createInterface({ input: process.stdin })
+              lines.on("line", line => {
+                const {Action, Test, Output} = JSON.parse(line)
+                if (!Test && Output?.startsWith("client canary: ")) console.log(Output.trim())
+                if (Test === disk + "/system_disk_boundary") {
+                  const exit = Output?.match(/exit status (\d+)/)
+                  if (exit) console.log("quota exec status", exit[1])
+                  const errno = Output?.match(/\[Errno (\d+)\]/)
+                  if (errno) console.log("quota write errno", errno[1])
+                }
+                // Report the failing assertion location, never its payload.
+                const source = Output?.match(/^\s*([a-z0-9_]+_test\.go:\d+):/)
+                if (source) {
+                  const code = Output.match(/wanted code \d+, got HTTP \d+ code \d+/)
+                  console.log("fixture", source[1], code?.[0] || "")
+                }
+                if (Action === "fail" && Test) console.log("failed test", Test)
+                if (!Test && Action === "pass") suitePassed = true
+                if (Action === "skip" || Action === "fail") process.exitCode = 1
+                if (["run", "pass", "skip", "fail"].includes(Action)) events.get(Test)?.push(Action)
+              })
+              lines.on("close", () => {
+                if (!suitePassed) {
+                  console.log("FAIL missing suite PASS")
+                  process.exitCode = 1
+                }
+                for (const [name, actions] of events) {
+                  const passed = actions.join(",") === "run,pass"
+                  console.log(passed ? "PASS" : "FAIL", name, actions.join(",") || "missing")
+                  if (!passed) process.exitCode = 1
+                }
+              })
+            '
+      - name: Verify independent image, ACL and XFS project recovery
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          test "${{ runner.environment }}" = github-hosted
+          # No raw archive, fixture payload, or command line is published.
+          sudo bash scripts/test-docker-medai-tianqi.sh "$RUNNER_TEMP/integration.test" \
+            "$RUNNER_TEMP/networkguard" medai/ssh-test:ci supported-recovery 2>&1 |
+            awk '
+              /^--- PASS: TestIndependentRecovery / { print; count++ }
+              /^--- (FAIL|SKIP): TestIndependentRecovery / { print; bad=1 }
+              match($0, /[[:alnum:]_]+_test\.go:[0-9]+:/) {
+                print "fixture", substr($0, RSTART, RLENGTH)
+              }
+              END { if (bad || count != 4) exit 1 }
+            '
+
+  development-tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare CPU-only notebook and event reader clients
+        run: |
+          docker build -t medai/tools-test:ci - <<'DOCKERFILE'
+          FROM python:3.12-slim-bookworm
+          ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers HOME=/tmp/member
+          # Playwright's Node binary needs libatomic even to run install --with-deps.
+          RUN apt-get update && apt-get install -y --no-install-recommends libatomic1
+          RUN pip install --no-cache-dir 'jupyterlab>=4.4,<5' ipykernel 'tensorboard>=2.16,<3' playwright && \
+              python -m playwright install --with-deps --only-shell chromium && \
+              useradd -M -d /tmp/member member
+          USER member
+          DOCKERFILE
+          docker image inspect --format '{{.Id}}' medai/tools-test:ci
+      - name: Execute and save a notebook and verify synthetic event curves offline
+        run: |
+          docker run --rm --init --network none --cap-drop ALL --security-opt no-new-privileges \
+            --read-only --tmpfs /tmp:rw,exec,mode=1777 --shm-size 512m \
+            -v "$PWD/scripts/check-jupyterlab.py:/test/scripts/check-jupyterlab.py:ro" \
+            -v "$PWD/scripts/check-tensorboard.py:/test/scripts/check-tensorboard.py:ro" \
+            -v "$PWD/server/service/instance/jupyterlab.py:/test/server/service/instance/jupyterlab.py:ro" \
+            -v "$PWD/server/service/instance/tensorboard.py:/test/server/service/instance/tensorboard.py:ro" \
+            medai/tools-test:ci sh -ec '
+              mkdir -m 700 "$HOME"
+              date -u
+              python --version
+              python -m pip list | grep -Ei "^(jupyterlab |ipykernel |tensorboard |playwright )"
+              python /test/scripts/check-jupyterlab.py
+              python /test/scripts/check-tensorboard.py
+              echo "TensorBoard verified both runs, nested exclusion, empty and damaged events"
+            '
+
+  compute:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the GPU verifier with synthetic hardware
+        working-directory: scripts
+        run: python3 -m unittest -v test_gpu_verifier
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Run the compute Go test suite
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./... -count=1
+      - name: Verify provisioning and Unix ownership on the disposable runner
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          printf 'FROM python:3.12-slim\nCMD ["sleep", "600"]\n' | docker build -t medai/ssh-test:ci -
+          docker network create --opt com.docker.network.bridge.enable_icc=false medai-tianqi
+          go test -c -o "$RUNNER_TEMP/sso.test" ./initialize
+          go test -c -o "$RUNNER_TEMP/provision.test" ./integration
+          # Only the dedicated Docker cases need to assign and inspect distinct Unix owners.
+          sudo env MEDAI_TEST_SSH_DOCKER_IMAGE=medai/ssh-test:ci "$RUNNER_TEMP/sso.test" -test.run '^TestMedAIPulseSSO$' -test.v
+          sudo env MEDAI_TEST_SSH_DOCKER_IMAGE=medai/ssh-test:ci "$RUNNER_TEMP/provision.test" -test.run '^TestWorkspaceFiles$/^dataset_container_provisioning$' -test.v
+      - name: Record simulated eight-card scheduling, recovery and experiment checks
+        shell: bash
+        working-directory: server/integration
+        run: |
+          go version
+          printf 'Revision %s\n' "$GITHUB_SHA"
+          cases=(
+            GPUEightCardRenewal GPUFailedClaimKeepsOneArrival GPUEightFullQueueExpiry
+            GPUEightDualWaitAndRevocation GPULastCardSwitchRace GPUReplayAccountingAndFairOrder
+            GPUStartingRestart GPUBookingFallbackAndShortDeadline GPUDualTrainingRestartBeforeApproval
+            QueuedTrainingRecovery ExperimentSeries GPUClaimHoldSurvivesConcurrentVerificationAndBooking
+            GPUProbeExcludesQueueAndDoesNotBillMember MentorReservationWindowEarlyReturn
+            TrainingCancellationReceipt TrainingWithdrawalDuringAutoStart TrainingProcessRestart
+          )
+          pattern=$(IFS='|'; echo "${cases[*]}")
+          "$RUNNER_TEMP/provision.test" -test.run "^Test($pattern)$" -test.v |
+            grep -E '^ *--- (PASS|FAIL|SKIP): Test' | tee "$RUNNER_TEMP/simulation-results"
+          if grep -Eq -- '--- (SKIP|FAIL):' "$RUNNER_TEMP/simulation-results"; then exit 1; fi
+          for name in "${cases[@]}"; do
+            grep -q "^--- PASS: Test$name " "$RUNNER_TEMP/simulation-results"
+          done
+      - name: Record isolated C5 backup, rollback and simulated reopen
+        working-directory: server/integration
+        shell: bash
+        run: |
+          cases=(IndependentRecovery GPURecoveryReopen GPURebuiltEngineCannotReuseMatchingFiles ComputeBackupAndUpgrade)
+          pattern=$(IFS='|'; echo "${cases[*]}")
+          results="$RUNNER_TEMP/c5.log"
+          status="^--- (PASS|FAIL|SKIP): Test($pattern) \([0-9.]+s\)$"
+          archive='^[[:space:]]*(training_recovery_linux_test\.go:[0-9]+: C5 synthetic v1 )?[a-f0-9]{64}  (manifest\.json|db\.tar|files\.tar)$'
+          baseline='^[[:space:]]*training_recovery_linux_test\.go:[0-9]+: (restore|rollback) C5 baseline \{Run:[a-f0-9-]+ Model:medai-best-[a-f0-9-]+\.safetensors Files:map\[[-a-z0-9./: ]+\] Records:map\[[a-z0-9_: ]+\] Size:[0-9]+\}$'
+          "$RUNNER_TEMP/provision.test" -test.run "^Test($pattern)$" -test.v 2>&1 |
+            grep -E "$status|$archive|$baseline" | tee "$results"
+          if grep -Eq '^--- (SKIP|FAIL):' "$results"; then exit 1; fi
+          for name in "${cases[@]}"; do
+            grep -q "^--- PASS: Test$name " "$results"
+          done
+      - name: Recheck idle and newly active CPU containers before stopping
+        working-directory: server
+        run: |
+          sudo env MEDAI_TEST_IDLE_IMAGE=medai/ssh-test:ci "$RUNNER_TEMP/provision.test" -test.run '^TestWorkspaceFiles$/^idle_Docker$' -test.v
+      - name: Check deployment scripts
+        run: |
+          bash -n scripts/build-medai-tianqi.sh
+          bash -n scripts/deploy-medai-tianqi.sh
+          bash -n scripts/test-deploy-medai-tianqi.sh
+          bash -n scripts/test-network-medai-tianqi.sh
+          bash -n scripts/test-docker-medai-tianqi.sh
+
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Check experiment curves and missing samples
+        working-directory: web
+        run: node --test tests/*.test.mjs
+      - name: Build and verify the compute release package
+        run: |
+          package="$RUNNER_TEMP/compute-package"
+          release="$RUNNER_TEMP/compute-release"
+          archive="medai-tianqi-$GITHUB_SHA.tar.gz"
+          bash scripts/build-medai-tianqi.sh "$GITHUB_SHA" "$package"
+          (cd server && CGO_ENABLED=0 go build -trimpath -o "$package/networkguard" ./cmd/networkguard)
+          install -m 0755 scripts/deploy-medai-tianqi.sh "$package/"
+          (cd "$package" && sha256sum "$archive" deploy-medai-tianqi.sh networkguard > SHA256SUMS)
+          mkdir "$release"
+          tar -xzf "$package/$archive" -C "$release"
+          (cd "$release" && grep -Fxq "$GITHUB_SHA" REVISION && sha256sum -c --quiet SHA256SUMS)
+      - name: Verify instance network policy inside a disconnected network namespace
+        run: |
+          if ! command -v nft >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y nftables
+          fi
+          sudo bash scripts/test-network-medai-tianqi.sh "$RUNNER_TEMP/compute-package/networkguard"
+      - name: Install browser test dependencies
+        working-directory: web
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: web
+        run: npm exec -- playwright install --with-deps --only-shell chromium
+      - name: Verify clean standalone installation and restart
+        run: |
+          sudo install -d /data
+          PLAYWRIGHT_WEB_ROOT="$RUNNER_TEMP/compute-release/web" python3 scripts/test-standalone.py "$RUNNER_TEMP/compute-release/server"
+      - name: Run browser tests on the packaged web build
+        working-directory: web
+        env:
+          VITE_MEDAI_COMPUTE_ORIGIN: https://weekly-login.test
+          VITE_MEDAI_PULSE_URL: https://pulse.test
+        run: |
+          export PLAYWRIGHT_WEB_ROOT="$RUNNER_TEMP/compute-release/web"
+          printf '%s\n' '{"computeOrigin":"https://weekly-login.test","pulseUrl":"https://pulse.test","sshTarget":"compute-example"}' > "$RUNNER_TEMP/test-site.json"
+          bash ../scripts/deploy-medai-tianqi.sh --configure-web "$PLAYWRIGHT_WEB_ROOT/index.html" "$RUNNER_TEMP/test-site.json"
+          npm run test:e2e
+      - name: Upload browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compute-browser-results
+          path: web/test-results/
+          if-no-files-found: ignore
+      - name: Rehearse the deployment rollback
+        run: |
+          sudo install -d /data
+          sudo bash scripts/test-deploy-medai-tianqi.sh \
+            "$RUNNER_TEMP/compute-package/medai-tianqi-$GITHUB_SHA.tar.gz" \
+            "$RUNNER_TEMP/compute-package/deploy-medai-tianqi.sh"
+      - name: Upload the verified compute release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: medai-tianqi-release-${{ github.sha }}
+          path: ${{ runner.temp }}/compute-package/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
