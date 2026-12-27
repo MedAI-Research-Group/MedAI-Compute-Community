@@ -259,7 +259,7 @@ async function submit(action, item, fields = {}) {
   try {
     const result = await service.post(url, {
       action, requestId: newCreationRequestId(), id: item?.id, version: item?.version, ...fields
-    }, { quiet: true })
+    }, { quiet: true, ...(action === 'claim' ? { timeout: 600_000 } : {}) })
     if (result?.code !== 0) {
       error.value = result?.msg || '操作失败，请核对队列后重试'
     } else {

@@ -18,15 +18,16 @@ import (
 
 var errSwitchLayer = errors.New("系统盘包含无法安全迁移的删除、特殊文件或权限变更，已保留原环境")
 
-// Filter the stopped filesystem against Docker's writable-layer diff. No
+// Filter the exported filesystem against Docker's writable-layer diff. No
 // archive is extracted on the host, and bind mounts are never replayed.
 func copySwitchLayer(src io.Reader, dst io.Writer, changes []container.FilesystemChange, uid int) error {
 	return streamSwitchLayer(src, dst, changes, uid, make(map[string]layerEntry), false)
 }
 
 var (
-	driverLibrary  = regexp.MustCompile(`^(libcuda|libcudadebugger|libnvidia-(cfg|ml|nvvm|opencl|pkcs11(-openssl3)?|ptxjitcompiler|tileiras))\.so(\.[0-9]+)*$`)
-	driverFirmware = regexp.MustCompile(`^usr/lib/firmware/nvidia/[0-9]+(\.[0-9]+)+/gsp_[a-z0-9]+\.bin$`)
+	driverLibrary      = regexp.MustCompile(`^(libcuda|libcudadebugger|libnvidia-(cfg|fmdrv|imex|ml|nvvm|nvvm70|opencl|pkcs11(-openssl3)?|ptxjitcompiler|tileiras))\.so(\.[0-9]+)*$`)
+	driverFirmware     = regexp.MustCompile(`^usr/lib/firmware/nvidia/[0-9]+(\.[0-9]+)+/(gsp_[a-z0-9]+|ucodes_(ga10x|tu10x))\.bin$`)
+	driverLoaderConfig = regexp.MustCompile(`^etc/ld\.so\.conf\.d/zz-nvcr-[0-9]{1,10}\.conf$`)
 )
 
 // NVIDIA's runtime leaves empty mount points, library aliases and ldconfig
@@ -42,8 +43,10 @@ func gpuRuntimeArtifact(name string, h *tar.Header, kind container.ChangeType) b
 		return false
 	}
 	switch name {
-	case "usr/bin/nvidia-smi", "usr/bin/nvidia-debugdump", "usr/bin/nvidia-persistenced", "usr/bin/nvidia-cuda-mps-control", "usr/bin/nvidia-cuda-mps-server":
-		return h.Typeflag == tar.TypeReg && h.Mode == 0755
+	case "usr/bin/nvidia-smi", "usr/bin/nvidia-debugdump", "usr/bin/nvidia-persistenced", "usr/bin/nvidia-cuda-mps-control", "usr/bin/nvidia-cuda-mps-server", "usr/bin/nvidia-xconfig":
+		return h.Typeflag == tar.TypeReg && (h.Mode == 0755 || h.Mode == 0644)
+	case "etc/OpenCL/vendors/nvidia.icd", "run/nvidia-persistenced/socket":
+		return h.Typeflag == tar.TypeReg && h.Mode == 0644
 	}
 	if driverFirmware.MatchString(name) {
 		return h.Typeflag == tar.TypeReg && h.Mode == 0644
@@ -58,26 +61,61 @@ func gpuRuntimeArtifact(name string, h *tar.Header, kind container.ChangeType) b
 	return h.Typeflag == tar.TypeReg && h.Mode == 0644
 }
 
+// These two nonempty NVIDIA-generated configs must match the known payload
+// exactly. In particular, never ignore arbitrary loader paths by filename.
+func gpuRuntimeConfig(name string, h *tar.Header, kind container.ChangeType, src io.Reader) bool {
+	if kind != container.ChangeAdd || h.Typeflag != tar.TypeReg || h.Uid != 0 || h.Gid != 0 || len(h.Xattrs) != 0 {
+		return false
+	}
+	var want string
+	switch {
+	case h.Mode == 0644 && driverLoaderConfig.MatchString(name):
+		want = "/lib/x86_64-linux-gnu\n/usr/lib/x86_64-linux-gnu\n/lib\n/usr/lib\n"
+	case h.Mode == 0444 && name == "etc/nvidia/nvidia-application-profiles-rc.d/10-container.conf":
+		want = `{"profiles":[{"name":"_container_","settings":["EGLVisibleDGPUDevices",0x80]}],"rules":[{"pattern":[],"profile":"_container_"}]}`
+	default:
+		return false
+	}
+	if h.Size != int64(len(want)) {
+		return false
+	}
+	buf := make([]byte, len(want))
+	_, err := io.ReadFull(src, buf)
+	return err == nil && string(buf) == want
+}
+
 type layerEntry struct {
 	Kind         byte
 	Mode         int64
 	Link, Digest string
 }
 
-// Compare content and permissions independent of archive order and timestamps.
-func streamSwitchLayer(src io.Reader, dst io.Writer, changes []container.FilesystemChange, uid int, manifest map[string]layerEntry, gpuSource bool) error {
+func switchLayerChanges(changes []container.FilesystemChange) (map[string]container.ChangeType, error) {
 	pending := make(map[string]container.ChangeType, len(changes))
 	for _, d := range changes {
 		name := strings.TrimPrefix(d.Path, "/")
 		if name == "" || path.Clean(name) != name || path.IsAbs(name) || name == "." || name == ".." || strings.HasPrefix(name, "../") ||
 			d.Kind != container.ChangeAdd && d.Kind != container.ChangeModify {
-			return errSwitchLayer
+			return nil, errSwitchLayer
 		}
 		if name == "data" || name == "datasets" || strings.HasPrefix(name, "data/") || strings.HasPrefix(name, "datasets/") {
 			continue
 		}
 		pending[name] = d.Kind
 	}
+	return pending, nil
+}
+
+// Compare content and permissions independent of archive order and timestamps.
+func streamSwitchLayer(src io.Reader, dst io.Writer, changes []container.FilesystemChange, uid int, manifest map[string]layerEntry, gpuSource bool) error {
+	pending, err := switchLayerChanges(changes)
+	if err != nil {
+		return err
+	}
+	return filterSwitchLayer(src, dst, pending, uid, manifest, gpuSource)
+}
+
+func filterSwitchLayer(src io.Reader, dst io.Writer, pending map[string]container.ChangeType, uid int, manifest map[string]layerEntry, gpuSource bool) error {
 	tr, tw := tar.NewReader(src), tar.NewWriter(dst)
 	for len(pending) > 0 {
 		h, err := tr.Next()
@@ -90,7 +128,7 @@ func streamSwitchLayer(src io.Reader, dst io.Writer, changes []container.Filesys
 			continue
 		}
 		delete(pending, name)
-		if gpuSource && gpuRuntimeArtifact(name, h, kind) {
+		if gpuSource && (gpuRuntimeArtifact(name, h, kind) || gpuRuntimeConfig(name, h, kind, tr)) {
 			continue
 		}
 		if h.Uid == 0 && (h.Typeflag == tar.TypeDir || name == "usr/sbin/docker-init" && h.Typeflag == tar.TypeReg) {
@@ -117,6 +155,11 @@ func streamSwitchLayer(src io.Reader, dst io.Writer, changes []container.Filesys
 		default:
 			return errSwitchLayer
 		}
+		if manifest == nil {
+			// Preflight validates the same metadata without hashing or copying
+			// the live filesystem. Next skips the rest of this entry.
+			continue
+		}
 		if err := tw.WriteHeader(entry); err != nil {
 			return err
 		}
@@ -127,6 +170,35 @@ func streamSwitchLayer(src io.Reader, dst io.Writer, changes []container.Filesys
 		manifest[name] = layerEntry{entry.Typeflag, entry.Mode, entry.Linkname, string(digest.Sum(nil))}
 	}
 	return tw.Close()
+}
+
+// Docker export excludes bind mounts. Always inspect the writable layer
+// again after stopping: it can change while the application is still live.
+func preflightSwitchLayer(ctx context.Context, cli *engine.Client, id string, uid int, gpuSource bool) error {
+	diff, err := cli.ContainerDiff(ctx, id, client.ContainerDiffOptions{})
+	if err != nil {
+		return errors.New("无法读取系统盘变更，原实例未停机，请稍后重试")
+	}
+	pending, err := switchLayerChanges(diff.Changes)
+	if err != nil {
+		return errors.New("系统盘存在无法迁移的删除或路径变更，原实例未停机")
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	src, err := cli.ContainerExport(ctx, id, client.ContainerExportOptions{})
+	if err != nil {
+		return errors.New("无法预检系统盘，原实例未停机，请稍后重试")
+	}
+	defer src.Close()
+	err = filterSwitchLayer(src, io.Discard, pending, uid, nil, gpuSource)
+	if ctx.Err() != nil {
+		return errors.New("系统盘预检超时或已取消，原实例未停机，请重新检查资源")
+	}
+	if err != nil {
+		return errors.New("系统盘预检未通过，原实例未停机。请核对特殊文件和权限变更，或联系管理员")
+	}
+	return nil
 }
 
 func transferSwitchLayer(ctx context.Context, cli *engine.Client, old, next string, uid int, gpuSource bool) error {

@@ -63,6 +63,22 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if host.Privileged || len(host.Devices) > 0 || len(host.DeviceCgroupRules) > 0 || host.Runtime == "nvidia" || host.AutoRemove || len(host.VolumesFrom) > 0 || len(host.Binds) > 0 || len(host.Mounts) != len(old.Mounts) {
 		return errMemberMounts
 	}
+	gpuSource := len(inst.GPUDeviceIDs) > 0 && verifiedSwitchDevices(old.HostConfig.DeviceRequests, inst.GPUDeviceIDs)
+	uid := runtimeIDBase + int(value(inst.UserId))
+	if run != "" {
+		// Run before creating a candidate or stopping any user process. The
+		// admission and activity checks below must still run after preflight.
+		deadline := hold.Expires
+		if deadline.IsZero() {
+			deadline = time.Now().Add(time.Minute)
+		}
+		check, cancel := context.WithDeadline(ctx, deadline)
+		err = preflightSwitchLayer(check, cli, oldID, uid, gpuSource)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
 	cfg.Image = old.Image
 	if cfg.Labels == nil {
 		cfg.Labels = map[string]string{}
@@ -171,8 +187,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if err != nil || !computeReleased(before) {
 		return errSwitchChanged
 	}
-	gpuSource := len(inst.GPUDeviceIDs) > 0 && verifiedSwitchDevices(old.HostConfig.DeviceRequests, inst.GPUDeviceIDs)
-	if err = transferSwitchLayer(ctx, cli, oldID, candidate, runtimeIDBase+int(value(inst.UserId)), gpuSource); err != nil {
+	if err = transferSwitchLayer(ctx, cli, oldID, candidate, uid, gpuSource); err != nil {
 		return err
 	}
 	if err = checkSwitchUser(ctx, uint(value(inst.UserId)), 0); err != nil {

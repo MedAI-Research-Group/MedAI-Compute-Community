@@ -4,13 +4,19 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -50,6 +56,7 @@ func TestSwitchLayerPreservesMemberFiles(t *testing.T) {
 func TestSwitchLayerSkipsOnlyGPUGeneratedEntries(t *testing.T) {
 	const uid = 1000002
 	const lib = "usr/lib/x86_64-linux-gnu/libcuda.so"
+	const loader = "/lib/x86_64-linux-gnu\n/usr/lib/x86_64-linux-gnu\n/lib\n/usr/lib\n"
 	var src, dst bytes.Buffer
 	tw := tar.NewWriter(&src)
 	var changes []container.FilesystemChange
@@ -60,6 +67,7 @@ func TestSwitchLayerSkipsOnlyGPUGeneratedEntries(t *testing.T) {
 		{Name: "usr/lib/firmware/nvidia/620.70.06/gsp_ga10x.bin", Mode: 0644},
 		{Name: lib + ".620.70.06", Mode: 0644},
 		{Name: lib + ".1", Mode: 0777, Typeflag: tar.TypeSymlink, Linkname: "libcuda.so.620.70.06"},
+		{Name: "etc/ld.so.conf.d/zz-nvcr-123.conf", Mode: 0644, Size: int64(len(loader))},
 		{Name: "home/member/run", Mode: 0700, Uid: uid, Gid: uid, Size: 3},
 	} {
 		kind := container.ChangeAdd
@@ -71,7 +79,11 @@ func TestSwitchLayerSkipsOnlyGPUGeneratedEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 		if h.Size > 0 {
-			if _, err := tw.Write([]byte("run")); err != nil {
+			body := "run"
+			if strings.HasSuffix(h.Name, ".conf") {
+				body = loader
+			}
+			if _, err := io.WriteString(tw, body); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -88,7 +100,7 @@ func TestSwitchLayerSkipsOnlyGPUGeneratedEntries(t *testing.T) {
 	}
 	tr := tar.NewReader(&dst)
 	h, err := tr.Next()
-	if err != nil || h.Name != "home/member/run" || h.Uid != uid || len(manifest) != 1 {
+	if err != nil || h.Name != "home/member/run" || h.Mode != 0700 || h.Uid != uid || h.Gid != uid || len(manifest) != 1 {
 		t.Fatal(h, err, manifest)
 	}
 	if data, err := io.ReadAll(tr); err != nil || string(data) != "run" {
@@ -112,10 +124,68 @@ func TestSwitchLayerRejectsUnexpectedDriverFiles(t *testing.T) {
 		{Name: "etc/ld.so.cache", Typeflag: tar.TypeSymlink, Linkname: "config"},
 		{Name: "etc/ld.so.preload", Typeflag: tar.TypeReg, Mode: 0644},
 		{Name: "usr/bin/nvidia-smi", Typeflag: tar.TypeChar, Mode: 0755},
+		{Name: "usr/bin/nvidia-xconfig", Typeflag: tar.TypeReg, Mode: 0644, Size: 1},
+		{Name: "run/nvidia-persistenced/socket", Typeflag: tar.TypeFifo, Mode: 0644},
+		{Name: "etc/OpenCL/vendors/nvidia.icd", Typeflag: tar.TypeReg, Mode: 0666},
+		{Name: "usr/lib/firmware/nvidia/620.70.06/ucodes_other.bin", Typeflag: tar.TypeReg, Mode: 0644},
+		{Name: "usr/lib/x86_64-linux-gnu/libnvidia-imex.so.1", Typeflag: tar.TypeSymlink, Mode: 0777, Linkname: "libnvidia-cfg.so.1"},
 	} {
 		for _, kind := range []container.ChangeType{container.ChangeAdd, container.ChangeModify} {
 			if gpuRuntimeArtifact(h.Name, &h, kind) {
 				t.Fatalf("accepted unexpected entry %+v", h)
+			}
+		}
+	}
+}
+
+func TestSwitchLayerNvidia620(t *testing.T) {
+	const ldPaths = "/lib/x86_64-linux-gnu\n/usr/lib/x86_64-linux-gnu\n/lib\n/usr/lib\n"
+	const profile = `{"profiles":[{"name":"_container_","settings":["EGLVisibleDGPUDevices",0x80]}],"rules":[{"pattern":[],"profile":"_container_"}]}`
+	const conf = "etc/ld.so.conf.d/zz-nvcr-2199776590.conf"
+	const app = "etc/nvidia/nvidia-application-profiles-rc.d/10-container.conf"
+	for _, tc := range []struct {
+		name, body string
+		mode       int64
+		allowed    bool
+	}{
+		{"usr/bin/nvidia-smi", "", 0644, true},
+		{"usr/bin/nvidia-xconfig", "", 0644, true},
+		{"etc/OpenCL/vendors/nvidia.icd", "", 0644, true},
+		{"run/nvidia-persistenced/socket", "", 0644, true},
+		{"usr/lib/firmware/nvidia/620.70.06/ucodes_ga10x.bin", "", 0644, true},
+		{"usr/lib/x86_64-linux-gnu/libnvidia-fmdrv.so.620.70.06", "", 0644, true},
+		{"usr/lib/x86_64-linux-gnu/libnvidia-imex.so.620.70.06", "", 0644, true},
+		{"usr/lib/x86_64-linux-gnu/libnvidia-nvvm70.so.620.70.06", "", 0644, true},
+		{conf, ldPaths, 0644, true}, {app, profile, 0444, true},
+		{conf, strings.ReplaceAll(ldPaths, "/lib", "/tmp"), 0644, false},
+		{conf, ldPaths, 0664, false}, {conf + ".bak", ldPaths, 0644, false},
+		{app, strings.Replace(profile, "0x80", "0x81", 1), 0444, false},
+		{app, profile, 0644, false},
+	} {
+		var src bytes.Buffer
+		tw := tar.NewWriter(&src)
+		if err := tw.WriteHeader(&tar.Header{Name: tc.name, Mode: tc.mode, Size: int64(len(tc.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(tw, tc.body); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, gpu := range []bool{true, false} {
+			for _, kind := range []container.ChangeType{container.ChangeAdd, container.ChangeModify} {
+				var dst bytes.Buffer
+				changes := []container.FilesystemChange{{Path: "/" + tc.name, Kind: kind}}
+				err := streamSwitchLayer(bytes.NewReader(src.Bytes()), &dst, changes, 1000007, make(map[string]layerEntry), gpu)
+				if (err == nil) != (tc.allowed && gpu && kind == container.ChangeAdd) {
+					t.Errorf("entry %s gpu=%v kind=%v err=%v", tc.name, gpu, kind, err)
+				}
+				if err == nil {
+					if _, e := tar.NewReader(&dst).Next(); e != io.EOF {
+						t.Fatal("runtime artifact was copied")
+					}
+				}
 			}
 		}
 	}
@@ -143,6 +213,62 @@ func TestSwitchLayerRejectsUnrecoverableDiff(t *testing.T) {
 		if err := copySwitchLayer(&buf, io.Discard, []container.FilesystemChange{{Path: tc.name, Kind: tc.kind}}, 1000001); err == nil {
 			t.Fatal("accepted unsafe change", tc)
 		}
+	}
+}
+
+func TestSwitchLayerPreflightBeforeStop(t *testing.T) {
+	for _, reason := range []string{"delete", "permission", "export error"} {
+		t.Run(reason, func(t *testing.T) {
+			socket := filepath.Join(t.TempDir(), "docker.sock")
+			ln, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MEDAI_ENGINE_SOCKET", socket)
+			var writes, exports atomic.Int32
+			daemon := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					writes.Add(1)
+					http.Error(w, "unexpected write", 500)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/_ping"):
+					w.Header().Set("API-Version", "1.45")
+				case strings.HasSuffix(r.URL.Path, "/old/json"):
+					fmt.Fprintf(w, `{"Id":"old","Image":"sha256:%s","State":{"Running":true,"Status":"running","StartedAt":"boot"},"Config":{},"HostConfig":{"DeviceRequests":[{"Driver":"nvidia","DeviceIDs":["GPU-1"]}]}}`, strings.Repeat("a", 64))
+				case strings.HasSuffix(r.URL.Path, "/old/changes"):
+					if reason == "delete" {
+						io.WriteString(w, `[{"Path":"/opt/removed","Kind":2}]`)
+						return
+					}
+					io.WriteString(w, `[{"Path":"/usr/bin/nvidia-smi","Kind":1}]`)
+				case strings.HasSuffix(r.URL.Path, "/old/export"):
+					exports.Add(1)
+					if reason == "export error" {
+						http.Error(w, "unavailable", 500)
+						return
+					}
+					w.Header().Set("Content-Type", "application/x-tar")
+					tw := tar.NewWriter(w)
+					tw.WriteHeader(&tar.Header{Name: "usr/bin/nvidia-smi", Mode: 04644})
+					tw.Close()
+				default:
+					http.NotFound(w, r)
+				}
+			})}
+			go daemon.Serve(ln)
+			t.Cleanup(func() { daemon.Close() })
+			node := computenode.ComputeNode{DockerAddress: ptr(localDockerAddress)}
+			userID, workID := int64(7), uint(3)
+			inst := model.Instance{ContainerId: ptr("old"), UserId: &userID, WorkDirectoryID: &workID, ProvisionedSpec: &model.ResourceSpec{GpuCount: 1}, GPUDeviceIDs: []string{"GPU-1"}}
+			spec := instanceSpec{ResourceSpec: model.ResourceSpec{SystemDiskGb: 20}}
+			err = replaceContainer(t.Context(), &inst, &node, spec, nil, "boot", switchHold{})
+			if err == nil || !strings.Contains(err.Error(), "原实例未停机") || writes.Load() != 0 || (exports.Load() == 0) != (reason == "delete") {
+				t.Fatalf("preflight err=%v, writes=%d, exports=%d", err, writes.Load(), exports.Load())
+			}
+		})
 	}
 }
 
