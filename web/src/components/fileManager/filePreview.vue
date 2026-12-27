@@ -9,7 +9,7 @@
         <div class="tools">
           <el-button v-if="meta?.writable && writable" type="primary" size="small" :disabled="!dirty" :loading="saving" @click="save">保存</el-button>
           <el-button size="small" :disabled="loading" @click="reload">重新加载</el-button>
-          <a class="download" :href="client.rawURL(entry.path, true)">下载文件</a>
+          <a v-if="!reviewOnly" class="download" :href="client.rawURL(entry.path, true)">下载文件</a>
         </div>
       </header>
 
@@ -104,7 +104,7 @@ import '@vue-office/excel/lib/index.css'
 import { displayBytes, localDateTime, number } from '@/utils/hostFormat'
 import { parseTable, renderMarkdown } from './fileFormats'
 
-const props = defineProps({ entry: Object, client: { type: Object, required: true }, writable: Boolean })
+const props = defineProps({ entry: Object, client: { type: Object, required: true }, writable: Boolean, reviewOnly: Boolean })
 const emit = defineEmits(['saved'])
 const office = {
   pdf: defineAsyncComponent(() => import('@vue-office/pdf')),
@@ -214,7 +214,7 @@ async function load() {
 }
 
 function viewerError() {
-  error.value = '无法预览此文件，可下载后查看'
+  error.value = props.reviewOnly ? '无法预览此文件' : '无法预览此文件，可下载后查看'
 }
 
 async function save() {

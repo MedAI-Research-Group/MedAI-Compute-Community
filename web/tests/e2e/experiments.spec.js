@@ -30,7 +30,7 @@ for (const width of [1440, 390]) {
   test('实验档案保留重试前后的版本与来源 ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.route('**/api/instance/training?archive=1*', route => route.fulfill({ json: { code: 0, data: [
-      { id: 10, run: 'retry', experiment: '分割', source: 'submit', accountId: 8, instanceId: 7, status: 'success', result: '已释放', image: 'sha256:abc', metadata: { commit: 'abcdef1', dirty: false, parameters: { epochs: 20 }, datasets: [{ visibility: 'private', reference: 'liver' }] } },
+      { id: 10, run: 'retry', experiment: '分割', source: 'submit', accountId: 8, instanceId: 7, status: 'success', result: '已释放', image: 'sha256:abc', metadata: { commit: 'abcdef1', dirty: false, parameters: { epochs: 20 }, datasets: [{ visibility: 'private', reference: 'liver' }, { visibility: 'public', reference: '@v/123', version: 'v1' }] } },
       { id: 9, run: 'original', experiment: '分割', source: 'manual', accountId: 8, instanceId: 2, status: 'failed', metadata: { commit: 'abcdef0', dirty: true } },
       { id: 8, run: 'other', experiment: '对照', status: 'failed' }
     ] } }))
@@ -53,7 +53,7 @@ for (const width of [1440, 390]) {
     await page.route('**/api/instance/training?export=json', route => route.fulfill({ json: { code: 7 } }))
     await archive.getByRole('button', { name: '导出 JSON' }).click()
     await expect(archive).toContainText('导出失败')
-    for (const label of ['手工登记', 'abcdef0', '有未提交修改', 'abcdef1', 'epochs', '私有', 'liver', '版本未知', '未归类', '已释放', 'sha256:abc']) await expect(archive).toContainText(label)
+    for (const label of ['手工登记', 'abcdef0', '有未提交修改', 'abcdef1', 'epochs', '私有 · liver · 版本未知', '公开 · @v/123 · v1', '未归类', '已释放', 'sha256:abc']) await expect(archive).toContainText(label)
     expect(await archive.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 }

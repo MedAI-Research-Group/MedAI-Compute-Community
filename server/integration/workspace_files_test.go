@@ -143,6 +143,7 @@ func TestWorkspaceFiles(t *testing.T) {
 	t.Run("live host operations and dashboard metrics", f.testHostOperations)
 	t.Run("dataset tree and admin menu", f.testDatasetTree)
 	t.Run("dataset files, audit and role isolation", f.testDatasetFiles)
+	t.Run("dataset library", f.testDatasetLibrary)
 	t.Run("enforce the dataset file size without counting multipart framing", f.testDatasetUploadLimit)
 	t.Run("compute release", f.testComputeAdmission)
 	t.Run("concurrent admission", f.testConcurrentAdmission)

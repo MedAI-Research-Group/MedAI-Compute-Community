@@ -1,0 +1,192 @@
+package datasetlibrary
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
+	"gorm.io/gorm"
+)
+
+var (
+	openReviews    = []string{"pending", "failed"}
+	reviewLocks    [127]sync.Mutex
+	errReviewState = errors.New("申请状态已变化，请刷新后重试")
+)
+
+type Application struct {
+	VersionID                              uint
+	Source, License, Purpose, Restrictions string
+}
+
+func (v Viewer) Apply(ctx context.Context, a Application) (model.DatasetReview, error) {
+	var review model.DatasetReview
+	for _, field := range []*string{&a.Source, &a.License, &a.Purpose, &a.Restrictions} {
+		*field = strings.TrimSpace(*field)
+		if *field == "" || len(*field) > 6000 {
+			return review, errors.New("请填写来源、授权、用途和限制")
+		}
+	}
+	if v.ID == 0 || a.VersionID == 0 {
+		return review, ErrAccess
+	}
+	err := filemanager.WithDatasetMutation(func() error {
+		db := global.GVA_DB.WithContext(ctx)
+		var version model.DatasetVersion
+		var d model.Dataset
+		if db.Omit("Manifest").Where("visibility = ? AND owner_id = ?", model.DatasetPrivate, v.ID).First(&version, a.VersionID).Error != nil ||
+			db.Where("visibility = ? AND owner_id = ?", model.DatasetPrivate, v.ID).First(&d, version.DatasetID).Error != nil {
+			return ErrAccess
+		}
+		var count int64
+		if db.Model(&review).Where("version_id = ? AND status IN ?", a.VersionID, []string{"pending", "failed", "approved"}).Count(&count).Error != nil {
+			return errUnavailable
+		}
+		if count != 0 {
+			return errors.New("该版本已申请公开或已经发布")
+		}
+		review = model.DatasetReview{OwnerID: v.ID, DatasetID: d.ID, VersionID: a.VersionID, Name: d.Name, Number: version.Number,
+			Source: a.Source, License: a.License, Purpose: a.Purpose, Restrictions: a.Restrictions, Status: "pending"}
+		if db.Create(&review).Error != nil {
+			return errUnavailable
+		}
+		return nil
+	})
+	return review, err
+}
+
+func (v Viewer) Decide(ctx context.Context, id uint, action, reason string) (model.DatasetReview, error) {
+	var review model.DatasetReview
+	if !v.Admin || v.ID == 0 || id == 0 {
+		return review, ErrAccess
+	}
+	lock := &reviewLocks[id%uint(len(reviewLocks))]
+	lock.Lock()
+	defer lock.Unlock()
+	db := global.GVA_DB.WithContext(ctx)
+	if db.First(&review, id).Error != nil {
+		return review, ErrAccess
+	}
+	review.ReviewerID = v.ID
+	switch action {
+	case "reject", "cancel":
+		if (action == "reject" && review.Status != "pending") || (action == "cancel" && review.Status != "failed") {
+			return review, errReviewState
+		}
+		reason = strings.TrimSpace(reason)
+		if reason == "" || len(reason) > 2000 {
+			return review, errors.New("请填写驳回或终止原因")
+		}
+		review.Status, review.Reason = "rejected", reason
+		if action == "cancel" {
+			review.Status = "cancelled"
+		}
+		// A process may have exited between copying and committing the receipt.
+		if err := discardCopy(review.ID); err != nil {
+			return review, err
+		}
+	case "approve", "retry":
+		if review.Status == "approved" {
+			return review, nil
+		}
+		if action == "approve" && review.Status != "pending" || action == "retry" && review.Status != "failed" {
+			return review, errReviewState
+		}
+		if err := publish(ctx, &review); err == nil {
+			return review, nil
+		} else {
+			review.Status, review.Reason, review.PublicVersionID = "failed", err.Error(), 0
+		}
+	default:
+		return review, errReviewState
+	}
+	// A failed attempt keeps the original version pinned until retry or cancellation.
+	if global.GVA_DB.WithContext(context.WithoutCancel(ctx)).Save(&review).Error != nil {
+		return review, errUnavailable
+	}
+	if review.Status == "failed" {
+		return review, errors.New(review.Reason)
+	}
+	return review, nil
+}
+
+func discardCopy(reviewID uint) error {
+	dst, err := filemanager.OpenDatasets(model.DatasetPublic, 0, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errUnavailable
+	}
+	defer dst.Close()
+	if dst.RemoveDatasetVersion(publicationID(reviewID)) != nil {
+		return errUnavailable
+	}
+	return nil
+}
+
+func publish(ctx context.Context, r *model.DatasetReview) error {
+	db := global.GVA_DB.WithContext(ctx)
+	var original model.DatasetVersion
+	var dataset model.Dataset
+	if db.Where("owner_id = ? AND visibility = ? AND dataset_id = ? AND number = ?", r.OwnerID, model.DatasetPrivate, r.DatasetID, r.Number).First(&original, r.VersionID).Error != nil ||
+		db.Where("owner_id = ? AND visibility = ?", r.OwnerID, model.DatasetPrivate).First(&dataset, r.DatasetID).Error != nil {
+		return ErrAccess
+	}
+	source, err := filemanager.OpenDatasets(model.DatasetPrivate, r.OwnerID, false)
+	if err != nil {
+		return errUnavailable
+	}
+	defer source.Close()
+	destination, err := instance.TransferTarget(ctx, "public", 0, 0)
+	if err != nil {
+		return instance.ErrStorageQuota
+	}
+	defer destination.Close()
+	id := publicationID(r.ID)
+	required := original.Size
+	if existing, err := destination.OpenDatasetVersion(id); err == nil {
+		existing.Close()
+		required = 0 // CopyDatasetVersion verifies a previous, complete copy on replay.
+	}
+	err = transfer.WithPublicSpace(ctx, required, func() error {
+		return destination.CopyDatasetVersion(ctx, source, original.ID, id, original.Manifest)
+	})
+	if err != nil {
+		return errors.New("发布失败，请核对公开库容量、硬配额与版本完整性后重试")
+	}
+	err = filemanager.WithDatasetMutation(func() error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			var d model.Dataset
+			err := tx.Where("owner_id = 0 AND visibility = ? AND name = ?", model.DatasetPublic, r.Name).Take(&d).Error
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				d = model.Dataset{Visibility: model.DatasetPublic, Name: r.Name, OriginID: r.DatasetID}
+			case err != nil:
+				return errUnavailable
+			case d.OriginID != r.DatasetID:
+				return errConflict
+			}
+			copy := newVersion(id, original.Number, original.Manifest)
+			if err := register(tx, &d, &copy); err != nil {
+				return err
+			}
+			r.Status, r.Reason, r.PublicVersionID = "approved", "", id
+			if tx.Save(r).Error != nil {
+				return errUnavailable
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		_ = destination.RemoveDatasetVersion(id)
+	}
+	return err
+}

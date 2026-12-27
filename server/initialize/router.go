@@ -37,6 +37,7 @@ func Routers() *gin.Engine {
 	system.InitSystemRouter(private)
 	system.InitHostSystemRouter(private)
 	system.InitDatasetsRouter(authenticated)
+	router.RouterGroupApp.Instance.InitDatasetLibrary(authenticated)
 	system.InitCasbinRouter(private)
 	system.InitAuthorityRouter(private)
 	system.InitAuthorityBtnRouterRouter(private)

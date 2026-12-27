@@ -65,13 +65,16 @@ func TestExperimentLaunchSnapshot(t *testing.T) {
 	r := model.TrainingRun{OwnerID: owner, OwnerUUID: user.UUID.String(), OwnerSubject: *user.ExternalSub, SessionVersion: user.SessionVersion, Project: "/data", Run: uuid.NewString()}
 	inst := model.Instance{UserId: ptr(int64(owner)), ProvisionedSpec: &model.ResourceSpec{CpuCores: 4, MemoryGb: 16}, GPUDeviceIDs: []string{"GPU-01234567-1234-1234-1234-123456789abc"}, DatasetMounts: []model.DatasetMount{
 		{Reference: "set-one", Visibility: model.DatasetPublic, Source: "/host/private", Target: "/a"},
-		{Reference: "set-two", Visibility: model.DatasetPrivate, Source: "/host/member", Target: "/b"},
+		{Reference: "private:@v/123", Visibility: model.DatasetPrivate, Source: "/host/member", Target: "/datasets/private/21/v3", Version: "v3"},
 	}}
 	service.CaptureTrainingMetadata(context.Background(), f.db, &r, inst, nil, "")
 	if r.Metadata.DirectionID != "fresh" || r.Metadata.Direction != "文本" || r.Metadata.WorkspaceID != "1" || len(r.Metadata.Datasets) != 2 || r.Metadata.Datasets[1].Visibility != model.DatasetPrivate || r.Metadata.Commit != "" || r.Metadata.Dirty != nil {
 		t.Fatalf("unexpected snapshot: %+v", r.Metadata)
 	}
 	raw, _ := json.Marshal(r)
+	if r.Metadata.Datasets[0].Version != "" || r.Metadata.Datasets[1].Version != "v3" || r.Metadata.Datasets[1].Reference != "private:@v/123" {
+		t.Fatalf("lost version or inferred a legacy version: %+v", r.Metadata.Datasets)
+	}
 	if strings.Contains(string(raw), "/host/") || r.Cards != 1 || r.Metadata.CPU != 4 || r.Metadata.Memory != 16 {
 		t.Fatal("wrong resource snapshot or host path disclosed")
 	}

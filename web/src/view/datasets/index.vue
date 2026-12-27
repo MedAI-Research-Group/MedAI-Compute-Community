@@ -1,31 +1,263 @@
 <template>
-  <section>
-    <header><h1>数据集库</h1><StorageQuota /></header>
-    <el-tabs v-model="visibility" :before-leave="confirmCategoryChange">
-      <el-tab-pane v-for="category in datasetCategories" :key="category.value" :label="category.label" :name="category.value" />
+  <section class="library">
+    <header class="bar">
+      <h1>数据集库</h1>
+      <div class="actions">
+        <StorageQuota />
+        <el-button @click="refresh">刷新</el-button>
+        <el-button @click="transfer()">传输中心</el-button>
+        <el-button v-if="manage" type="primary" @click="start('create')">创建数据集</el-button>
+      </div>
+    </header>
+    <el-tabs v-model="visibility">
+      <el-tab-pane label="我的数据集" name="private" />
+      <el-tab-pane label="公开数据集" name="public" />
     </el-tabs>
-    <FileManager :key="visibility" ref="manager" datasets :dataset-visibility="visibility"
-      :writable="visibility === 'private' || user.isAdmin" />
+    <div v-if="quota" class="quota medai-card">
+      <strong>{{ personal ? '私有库' : '公开库' }} · 数据集与模型共用</strong>
+      <span v-if="quota.enforced === false">硬配额未生效，用量为估算值</span>
+      <span>总额 {{ displayBytes(quota.total) }}</span>
+      <span>已用 {{ displayBytes(quota.used) }}</span>
+      <span>预留 {{ displayBytes(quota.reserved) }}</span>
+      <strong>剩余 {{ displayBytes(quota.remaining) }}</strong>
+      <span v-if="quota.reason">{{ quota.reason }}</span>
+      <div v-if="quota.total > 0" class="meter">
+        <i :style="{ width: quota.used / quota.total * 100 + '%' }"></i>
+        <i :style="{ width: quota.reserved / quota.total * 100 + '%' }"></i>
+      </div>
+    </div>
+    <div v-if="manage" class="bar intro">
+      <div>
+        <strong>通过传输中心导入数据</strong>
+        <p>{{ personal ? '每次传输前均须管理员批准。' : '' }}校验通过后生成只读版本，已有实例继续使用原版本。</p>
+      </div>
+      <el-button @click="start('import')">从工作目录导入</el-button>
+    </div>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <div class="bar">
+      <el-input v-model="query" class="search" clearable aria-label="搜索数据集" placeholder="搜索数据集名称" />
+      <div class="actions">
+        <select v-model="status" aria-label="按状态筛选">
+          <option value="">全部状态</option>
+          <option value="ready">已就绪</option>
+          <option v-for="state in states" :key="state" :value="state">{{ label(state) }}</option>
+        </select>
+        <select v-model="sort" aria-label="排序">
+          <option value="date">最近更新</option>
+          <option value="size">容量优先</option>
+          <option value="name">名称排序</option>
+        </select>
+      </div>
+    </div>
+    <div v-if="visibleTasks.length" class="panel medai-card">
+      <h2>关联传输任务</h2>
+      <div v-for="task in visibleTasks" :key="task.id" class="bar row">
+        <div>{{ task.name }} {{ task.number ? 'v' + task.number : '' }} · {{ label(task.status) }}
+          <p v-if="task.reason">{{ task.reason }}</p>
+        </div>
+        <el-button link type="primary" @click="router.push({ name: 'transfers', query: { id: task.id } })">查看任务</el-button>
+      </div>
+    </div>
+    <div class="medai-card panel">
+      <p v-if="!library && !error" role="status">正在读取数据集…</p>
+      <p v-else-if="!rows.length && !error">{{ query || status ? '没有符合条件的数据集' : '暂无就绪版本' }}</p>
+      <article v-for="{ item, latest, count } in rows" :key="item.id" class="row entry">
+        <div>
+          <button class="name" @click="select(item)">{{ item.name }}</button>
+          <p>{{ item.description || '暂无简介' }}</p>
+        </div>
+        <div><strong>v{{ latest.number }}</strong> · <span class="ready">已就绪</span>
+          <p>{{ localDateTime(latest.readyAt) }}</p>
+        </div>
+        <div>{{ displayBytes(latest.size) }} · {{ latest.fileCount }} 个文件<p>共 {{ item.versions.length }} 个版本</p></div>
+        <span>{{ count }} 个挂载实例</span>
+        <el-button @click="select(item)">查看详情</el-button>
+      </article>
+    </div>
+    <PublicationReviews v-if="reviews.length" :key="visibility" :reviews="reviews" :admin="!personal && user.isAdmin" @changed="refresh" />
+    <div>
+      <el-button :aria-expanded="legacy" @click="legacy = !legacy">旧目录（版本未知）</el-button>
+    </div>
+    <FileManager v-if="legacy" :key="visibility" datasets :dataset-visibility="visibility" :writable="false" />
+    <el-dialog v-model="creating" :title="action === 'import' ? '从工作目录导入' : '创建数据集'" width="min(440px, 94vw)">
+      <el-form label-position="top" @submit.prevent="continueTransfer">
+        <el-form-item label="数据集名称"><el-input v-model="name" /></el-form-item>
+        <el-form-item label="简介（可选）"><el-input v-model="description" type="textarea" /></el-form-item>
+        <p v-if="duplicate">已有同名数据集，请更名或追加版本。原版本会保留。</p>
+        <p v-if="personal">请在传输中心确认已脱敏并取得使用授权，待管理员批准后再传输。</p>
+        <el-button type="primary" native-type="submit" :disabled="!name.trim() || !library">
+          {{ duplicate ? '追加版本' : '前往传输中心' }}
+        </el-button>
+      </el-form>
+    </el-dialog>
+    <el-drawer v-model="details" title="数据集详情" size="min(1080px, 100vw)" destroy-on-close>
+      <DatasetDetail v-if="selected" :key="initialVersion" :initial-version="initialVersion" :item="selected" :manage="manage" :reviews="reviews"
+        @append="version => append(selected, version)" @changed="refresh" @deleted="details = false; refresh()" />
+    </el-drawer>
   </section>
 </template>
 
 <script setup>
-import StorageQuota from '../workDirectories/StorageQuota.vue'
-import { ref } from 'vue'
-import FileManager from '@/components/fileManager/index.vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { getDatasetLibrary } from '@/api/instance/datasetLibrary'
+import { displayBytes, localDateTime } from '@/utils/hostFormat'
 import { useUserStore } from '@/pinia/modules/user'
-import { datasetCategories } from '@/utils/datasetMount'
+import FileManager from '@/components/fileManager/index.vue'
+import StorageQuota from '@/view/workDirectories/StorageQuota.vue'
+import DatasetDetail from './DatasetDetail.vue'
+import PublicationReviews from './PublicationReviews.vue'
 
+const router = useRouter()
+const route = useRoute()
 const user = useUserStore()
-const visibility = ref('public')
-const manager = ref()
+const visibility = ref('private')
+const personal = computed(() => visibility.value === 'private')
+const manage = computed(() => personal.value || user.isAdmin)
+const library = shallowRef()
+const quota = computed(() => library.value?.quota)
+const datasets = computed(() => library.value?.datasets || [])
+const tasks = computed(() => library.value?.tasks || [])
+const reviews = computed(() => library.value?.reviews || [])
+const legacy = ref(false)
+const error = ref('')
+const query = ref('')
+const status = ref('')
+const sort = ref('date')
+const details = ref(false)
+const selectedId = ref()
+const initialVersion = ref()
+const selected = computed(() => datasets.value.find(item => item.id === selectedId.value))
+const creating = ref(false)
+const name = ref('')
+const description = ref('')
+const action = ref('')
+const duplicate = computed(() => datasets.value.find(item => item.name === name.value.trim()))
+const states = computed(() => [...new Set(tasks.value.map(task => task.status))].filter(state => state !== 'ready'))
+const labels = {
+  pending: '待审批', approved: '已批准', rejected: '已驳回', queued: '排队中', transferring: '传输中',
+  uploading: '上传中', paused: '已暂停', verifying: '校验中', failed: '失败', cancelled: '已取消',
+  withdrawn: '已撤回', waiting: '等待传输', running: '传输中', done: '已完成', expired: '已过期'
+}
+const label = state => labels[state] || state
+const matches = item => item.name.toLowerCase().includes(query.value.trim().toLowerCase())
+const visibleTasks = computed(() => tasks.value.filter(task => matches(task) && (!status.value || task.status === status.value)))
+const rows = computed(() => {
+  const related = new Set(visibleTasks.value.map(task => task.datasetId))
+  return datasets.value.filter(item => item.versions?.length && matches(item) &&
+    (!status.value || status.value === 'ready' || related.has(item.id))).map(item => ({
+    item, latest: item.versions[0],
+    count: new Set(item.versions.flatMap(version => (version.mounts || []).map(mount => mount.id))).size
+  })).sort((a, b) => {
+    if (sort.value === 'name') return a.item.name.localeCompare(b.item.name, 'zh-CN')
+    if (sort.value === 'size') return b.latest.size - a.latest.size
+    return Date.parse(b.latest.readyAt) - Date.parse(a.latest.readyAt)
+  })
+})
 
-function confirmCategoryChange() {
-  return manager.value?.confirmDiscard() ?? true
+let request
+let locating
+async function refresh() {
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
+  try {
+    const response = await getDatasetLibrary(visibility.value, signal)
+    if (signal.aborted) return
+    error.value = response.code === 0 ? '' : response.msg || '读取失败，请刷新重试'
+    library.value = response.code === 0 ? response.data : undefined
+    if (locating && library.value) {
+      const item = datasets.value.find(item => item.versions?.some(v => v.id === locating))
+      if (!item && personal.value) {
+        visibility.value = 'public'
+        return
+      }
+      if (item) select(item, locating)
+      else error.value = '指定版本不存在或无权访问'
+      locating = undefined
+    }
+    if (!selected.value) details.value = false
+    if (status.value !== 'ready' && !states.value.includes(status.value)) status.value = ''
+  } catch (err) {
+    if (!signal.aborted) throw err
+  }
+}
+watch(() => route.query.versionId, id => {
+  locating = Number(id) || undefined
+  if (locating) {
+    if (personal.value) refresh()
+    else visibility.value = 'private'
+  }
+})
+locating = Number(route.query.versionId) || undefined
+watch(visibility, () => {
+  query.value = status.value = ''
+  sort.value = 'date'
+  library.value = undefined
+  legacy.value = details.value = false
+  refresh()
+}, { immediate: true })
+const timer = setInterval(() => {
+  if (!document.hidden && !creating.value && !details.value) refresh()
+}, 15000)
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  request?.abort()
+})
+
+function select(item, id = item.versions[0].id) {
+  initialVersion.value = id
+  selectedId.value = item.id
+  details.value = true
+}
+function start(mode) {
+  action.value = mode
+  name.value = description.value = ''
+  creating.value = true
+}
+function transfer(fields = {}) {
+  router.push({ name: 'transfers', query: { kind: 'dataset', visibility: visibility.value, ...fields } })
+}
+function append(item, version, source) {
+  transfer({ resourceId: item.id, versionId: version.id, version: (item.lastNumber || item.versions[0].number) + 1,
+    name: item.name, description: item.description, source })
+}
+function continueTransfer() {
+  if (!name.value.trim() || !library.value) return
+  const source = action.value === 'import' ? 'workspace' : undefined
+  if (duplicate.value) return append(duplicate.value, duplicate.value.versions[0], source)
+  transfer({ version: 1, name: name.value.trim(), description: description.value.trim(), source })
 }
 </script>
 
 <style scoped>
-header { display: flex; justify-content: space-between; gap: 12px; }
-h1 { font-size: var(--medai-title-size); margin: 0 0 12px; letter-spacing: -.04em; }
+.library { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; overflow-wrap: anywhere; }
+.bar, .actions, .quota { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bar { justify-content: space-between; }
+.actions .el-button { margin: 0; }
+h1, h2 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; }
+h2 { font-size: 16px; }
+p { color: var(--medai-muted); font-size: 13px; margin: 5px 0; }
+.quota, .intro, .panel { padding: 16px 18px; }
+.quota { gap: 10px 22px; font-size: 13px; }
+.meter { display: flex; width: 100%; height: 6px; border-radius: 4px; overflow: hidden; background: var(--medai-secondary); }
+.meter i:first-child { background: var(--medai-primary); }
+.meter i + i { background: var(--medai-ring); }
+.intro { background: var(--medai-soft); border-radius: var(--medai-radius); }
+.library :deep(.el-tabs__header) { margin: 0; }
+.search { width: min(340px, 100%); }
+select { background: var(--medai-surface); color: inherit; border: 1px solid var(--medai-border); border-radius: 6px; padding: 6px 10px; }
+.row { padding: 14px 0; }
+.row + .row { border-top: 1px solid var(--medai-border); }
+.row:first-child { padding-top: 0; }
+.row:last-child { padding-bottom: 0; }
+.entry { display: grid; grid-template-columns: 2fr 1.5fr 1.3fr 1fr auto; align-items: center; gap: 12px; font-size: 14px; }
+.name { color: var(--medai-primary); font-weight: 600; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
+.ready { color: var(--medai-success); }
+@media (max-width: 920px) {
+  .entry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .entry > div:first-child { grid-column: 1 / -1; }
+  .entry .el-button { justify-self: end; }
+  .quota, .intro, .panel { padding: 12px; }
+}
 </style>

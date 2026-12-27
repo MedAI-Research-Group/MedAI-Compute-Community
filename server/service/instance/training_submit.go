@@ -255,7 +255,7 @@ func checkSubmission(ctx context.Context, r *model.TrainingRun, p *TrainingPrevi
 		return errors.New("无法核实本人运行身份和 /data 挂载")
 	}
 	p.Mounts = []string{}
-	err = filemanager.WithDatasetDirectories(r.OwnerID, false, inst.MountedDatasets, func(mounts []model.DatasetMount) error {
+	err = filemanager.WithStoredDatasetDirectories(r.OwnerID, inst.MigratedLegacy, inst.MountedDatasets, inst.DatasetMounts, func(mounts []model.DatasetMount) error {
 		if !slices.Equal(mounts, inst.DatasetMounts) || len(info.Mounts) != len(mounts)+1 {
 			return errTraining
 		}

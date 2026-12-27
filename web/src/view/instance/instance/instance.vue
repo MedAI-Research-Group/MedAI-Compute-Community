@@ -544,7 +544,7 @@
             <span class="step-title">挂载数据集（可选）</span>
           </div>
           <div class="step-content">
-            <DatasetMountPicker v-if="createDialogVisible" v-model="createForm.mountedDatasets" />
+            <DatasetMountPicker v-if="createDialogVisible" ref="datasetPicker" v-model="createForm.mountedDatasets" />
           </div>
         </div>
 
@@ -766,9 +766,9 @@
                 </template>
                 <span v-else>{{ getSpecName(detailForm.specId) }}</span>
               </el-descriptions-item>
-              <el-descriptions-item v-if="detailForm.mountedDatasets?.length" label="挂载数据集">
-                <div v-for="path in detailForm.mountedDatasets" :key="path" class="dataset-path">
-                  <code>{{ datasetMountPath(path) }}</code> · 只读
+              <el-descriptions-item v-if="detailDatasets.length" label="挂载数据集">
+                <div v-for="binding in detailDatasets" :key="binding.reference" class="dataset-path">
+                  <code>{{ binding.target || '挂载路径未知' }}</code> · {{ binding.version || '版本未知' }} · 只读
                 </div>
               </el-descriptions-item>
                     <el-descriptions-item label="算力节点">
@@ -1332,6 +1332,11 @@ const enterDialog = async () => {
 }
 
 const detailForm = ref({})
+const detailDatasets = computed(() => {
+  const bindings = new Map((detailForm.value.datasetBindings || []).map(item => [item.reference, item]))
+  return (detailForm.value.mountedDatasets || []).map(reference =>
+    bindings.get(reference) || { reference, target: datasetMountPath(reference) })
+})
 
 // 查看详情控制标记
 const detailShow = ref(false)
@@ -1411,6 +1416,7 @@ const closeDetailShow = () => {
 
 // ============== 新建容器弹窗相关 ==============
 const createDialogVisible = ref(false)
+const datasetPicker = ref()
 const FileManager = defineAsyncComponent(() => import('@/components/fileManager/index.vue'))
 const workspaceInstance = ref(null)
 const workspaceManager = ref(null)
@@ -1684,6 +1690,7 @@ const getRowClassName = ({ row }) => {
 // 是否可以提交
 const canSubmit = computed(() => {
   return userStore.canCreateInstances && !btnLoading.value && !nodesLoading.value && nodeQuery.value &&
+         (!createForm.value.mountedDatasets.length || datasetPicker.value?.valid) &&
          (!userStore.isSelfServiceMember || (systemDiskQuota.value && diskPolicy.value.configured && personalQuota.value?.available)) &&
          availableNodes.value.some((node) => node.id === createForm.value.nodeId) &&
          createForm.value.name &&
@@ -2282,7 +2289,10 @@ const closeTerminal = () => {
 onMounted(() => {
   if (route.query.create === '1') {
     openCreateDialog()
-    const { create, ...query } = route.query
+    const { create, datasetReference, ...query } = route.query
+    if (datasetReference !== undefined) {
+      createForm.value.mountedDatasets = [typeof datasetReference === 'string' ? datasetReference : '']
+    }
     router.replace({ name: 'instance', query })
   }
 })

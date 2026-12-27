@@ -103,6 +103,9 @@ function apiResponse(url, role) {
     case '/api/instance/idle': return { instances: [] }
     case '/api/instance/computeQuota': return { accounts: [{ used: {}, reserved: {} }] }
     case '/api/instance/getAvailableNodes': return []
+    case '/api/instance/datasetLibrary': return {
+      datasets: [], tasks: [], reviews: [], quota: { total: GiB, used: 0, reserved: 0, remaining: GiB }
+    }
     case '/api/datasets/tree': return {
       path, parent: '', folders: [{ path: dataset, name: dataset, hasChildren: false }], nextOffset: null
     }

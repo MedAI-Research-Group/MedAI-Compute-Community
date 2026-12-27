@@ -74,7 +74,7 @@
           </tbody>
         </table>
       </div>
-      <FilePreview ref="preview" :entry="selected" :client="client" :writable="canWrite" @saved="patchEntry" />
+      <FilePreview ref="preview" :entry="selected" :client="client" :writable="canWrite" :review-only="!!reviewId" @saved="patchEntry" />
     </div>
   </section>
 </template>
@@ -92,6 +92,9 @@ const props = defineProps({
   workDirectoryId: Number,
   datasets: Boolean,
   datasetVisibility: String,
+  versionId: Number,
+  reviewId: Number,
+  versionLabel: String,
   writable: Boolean,
   initialPath: { type: String, default: '' },
   bookmarks: { type: Array, default: () => [] }
@@ -115,7 +118,7 @@ let request
 let uploadRequest
 
 const rootPath = host ? '/' : ''
-const rootLabel = props.datasets ? ['/datasets', props.datasetVisibility].filter(Boolean).join('/') : host ? '/' : '/data'
+const rootLabel = props.versionLabel || (props.datasets ? ['/datasets', props.datasetVisibility].filter(Boolean).join('/') : host ? '/' : '/data')
 const atRoot = computed(() => path.value === rootPath)
 const parentPath = computed(() => listing.value?.parent ?? (path.value.split('/').slice(0, -1).join('/') || rootPath))
 const currentDirectoryFailed = computed(() => listError.value?.directory === path.value)

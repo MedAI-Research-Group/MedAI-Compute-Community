@@ -82,6 +82,10 @@ func auditAction(route, method string) string {
 		return "idle.policy"
 	case (route == "/instance/systemDisk" || route == "/instance/storageQuota" || route == "/instance/computeQuota") && method == "PUT":
 		return "quota.update"
+	case route == "/instance/datasetLibrary" && method == "DELETE":
+		return "dataset.delete"
+	case route == "/instance/datasetReview":
+		return "dataset.review"
 	case strings.HasPrefix(route, "/datasets/") && method == "GET":
 		return "dataset.access"
 	case route == "/instance/files/raw" || route == "/workDirectories/files/raw":
@@ -224,6 +228,17 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 		id = auditID(c.Query("id"))
 	}
 	switch {
+	case route == "/instance/datasetReview" || route == "/instance/datasetLibrary" || route == "/instance/datasetImpact":
+		e.OwnerID = c.GetUint("auditOwnerID")
+		if target := c.GetString("datasetTarget"); target != "" {
+			e.Target = target
+		}
+		if decision := c.GetString("datasetDecision"); decision != "" {
+			e.Policy = decision
+			if decision == "approve" || decision == "retry" {
+				e.Action = "dataset.publish"
+			}
+		}
 	case route == "/instance/gpuInventory" && e.Action == "gpu.control":
 		node, device := c.GetUint("gpuNode"), c.GetString("gpuDevice")
 		if e.Result == "denied" && e.ActorID != 0 && node == 0 {
@@ -370,6 +385,13 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 		case "public":
 			e.Target = "dataset/public"
 		}
+		if version := auditID(c.Query("versionId")); version != 0 {
+			e.Target += fmt.Sprintf("/version/%d", version)
+			if review := auditID(c.Query("reviewId")); review != 0 {
+				e.OwnerID = c.GetUint("auditOwnerID")
+				e.Target += fmt.Sprintf("/review/%d", review)
+			}
+		}
 	}
 	saveAudit(c, e)
 }
@@ -414,6 +436,9 @@ func recordInstance(c *gin.Context, e system.ComputeEvent, id uint) {
 			visibility = "private"
 		}
 		child.Target = "dataset/" + visibility + "/" + fingerprint(mount)
+		if id, ok := instance.DatasetVersionID(mount); ok {
+			child.Target = fmt.Sprintf("dataset/%s/version/%d", visibility, id)
+		}
 		saveAudit(c, child)
 	}
 }

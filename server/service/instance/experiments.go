@@ -85,7 +85,7 @@ func CaptureTrainingMetadata(ctx context.Context, db *gorm.DB, r *model.Training
 	if len(inst.MountedDatasets) == 0 || len(inst.DatasetMounts) > 0 {
 		m.Datasets = []model.RunDataset{}
 		for _, d := range inst.DatasetMounts {
-			m.Datasets = append(m.Datasets, model.RunDataset{Reference: d.Reference, Visibility: d.Visibility})
+			m.Datasets = append(m.Datasets, model.RunDataset{Reference: d.Reference, Visibility: d.Visibility, Version: d.Version})
 		}
 	}
 	if cli != nil && user != "" && !strings.HasPrefix(user, "0:") {

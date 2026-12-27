@@ -13,6 +13,7 @@ import (
 	instanceModel "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	instanceReq "github.com/flipped-aurora/gin-vue-admin/server/model/instance/request"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/datasetlibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/hostmetrics"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/hostsystem"
@@ -81,9 +82,38 @@ func (s *SystemApi) OpenDatasetFiles(c *gin.Context, write bool) (*filemanager.S
 		return nil, false
 	}
 	c.Header("Cache-Control", "private, no-store")
+	if c.QueryArray("versionId") != nil || c.QueryArray("reviewId") != nil {
+		version, err := utils.ParseComputeID(c.Query("versionId"))
+		review, reviewErr := utils.ParseComputeID(c.DefaultQuery("reviewId", "0"))
+		download, _ := strconv.ParseBool(c.Query("download"))
+		if write || err != nil || version == 0 || reviewErr != nil || len(c.QueryArray("versionId")) != 1 ||
+			len(c.QueryArray("reviewId")) > 1 || (review != 0 && download) {
+			response.NoPermission(c)
+			return nil, false
+		}
+		scope, actualOwner, err := (datasetlibrary.Viewer{ID: ownerID, Admin: admin}).Open(c.Request.Context(), visibility, version, review)
+		c.Set("auditOwnerID", actualOwner)
+		if err != nil {
+			response.NoPermission(c)
+			return nil, false
+		}
+		return scope, false
+	}
 	scope, err := filemanager.OpenDatasets(visibility, ownerID, true)
 	if err != nil {
 		response.FailWithMessage("无法打开数据集库，请检查目录配置和权限", c)
+		return nil, false
+	}
+	// Only unversioned private leftovers can still be removed. No legacy
+	// operation can add content to a member's library without approval.
+	if visibility == instanceModel.DatasetPrivate && write && c.Request.Method != "DELETE" {
+		message := "请通过传输中心申请审批后入库"
+		if err := instance.RequireDatasetWrite(c.Request.Context(), scope, visibility, ownerID, admin); err != nil {
+			c.Set("auditReason", "storage_quota_unavailable")
+			message += "。" + err.Error()
+		}
+		scope.Close()
+		response.FailWithMessage(message, c)
 		return nil, false
 	}
 	if write && visibility != instanceModel.DatasetLegacy && c.Request.Method != "DELETE" && !strings.HasSuffix(c.FullPath(), "/files/rename") {
@@ -99,7 +129,7 @@ func (s *SystemApi) OpenDatasetFiles(c *gin.Context, write bool) (*filemanager.S
 			return instance.CheckDatasetDirectory(c.Request.Context(), directory)
 		})
 	}
-	return scope, writable
+	return scope, admin && visibility != instanceModel.DatasetPrivate
 }
 
 func (s *SystemApi) DatasetTree(c *gin.Context) {

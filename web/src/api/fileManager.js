@@ -8,7 +8,7 @@ export function getDatasetFolders(visibility, path, q, offset, signal) {
   })
 }
 
-export function fileManagerClient({ instanceId, workDirectoryId, datasets, datasetVisibility }) {
+export function fileManagerClient({ instanceId, workDirectoryId, datasets, datasetVisibility, versionId, reviewId }) {
   let scope = '/hostSystem/files'
   if (datasets) scope = '/datasets/files'
   else if (workDirectoryId != null) scope = '/workDirectories/files'
@@ -17,6 +17,8 @@ export function fileManagerClient({ instanceId, workDirectoryId, datasets, datas
   const identity = {}
   if (id != null) identity.id = id
   if (datasets && datasetVisibility) identity.visibility = datasetVisibility
+  if (datasets && versionId) identity.versionId = versionId
+  if (datasets && reviewId) identity.reviewId = reviewId
   const query = (path, fields = {}) => ({ ...identity, path, ...fields })
   return {
     list: (path, showHidden, signal) =>

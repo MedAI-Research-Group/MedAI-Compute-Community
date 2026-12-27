@@ -147,7 +147,7 @@ func (f fileFixture) testScopedDatasetFiles(t *testing.T) {
 			continue
 		}
 		message := change("POST", "rename", "private", token, map[string]string{"path": privateName, "target": "renamed"}, 7)
-		if !strings.Contains(message, "正在引用") {
+		if !strings.Contains(message, "传输中心") {
 			t.Fatalf("private mount guard returned %q", message)
 		}
 	}

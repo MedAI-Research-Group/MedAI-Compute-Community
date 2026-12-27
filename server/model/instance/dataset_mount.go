@@ -1,5 +1,19 @@
 package instance
 
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+func (v DatasetVersion) Reference() string {
+	return fmt.Sprintf("%s:@v/%d", v.Visibility, v.ID)
+}
+
+func (v DatasetVersion) Target() string {
+	return fmt.Sprintf("/datasets/%s/%d/v%d", v.Visibility, v.DatasetID, v.Number)
+}
+
 type DatasetVisibility string
 
 const (
@@ -15,6 +29,18 @@ type DatasetMount struct {
 	Visibility DatasetVisibility
 	Source     string
 	Target     string
+	// Omit empty versions to preserve the authenticated JSON of queued legacy jobs.
+	Version string `json:",omitempty"`
+}
+
+// DatasetVersionID accepts only canonical references, including for audit targets.
+func DatasetVersionID(reference string) (uint, bool) {
+	scope, number, found := strings.Cut(reference, ":@v/")
+	if !found || (scope != string(DatasetPublic) && scope != string(DatasetPrivate)) {
+		return 0, false
+	}
+	id, err := strconv.ParseUint(number, 10, strconv.IntSize)
+	return uint(id), err == nil && id != 0 && number == strconv.FormatUint(id, 10)
 }
 
 func (inst Instance) HasPrivateDatasets() bool {

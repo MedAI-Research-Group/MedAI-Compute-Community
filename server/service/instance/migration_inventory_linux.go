@@ -283,7 +283,7 @@ func (r *MigrationItem) inspectLegacy(ctx context.Context) string {
 			refs[i] = "./" + ref
 		}
 	}
-	err = filemanager.WithDatasetDirectories(r.Owner, true, refs, func(m []model.DatasetMount) error {
+	err = filemanager.WithStoredDatasetDirectories(r.Owner, true, refs, r.Mounts, func(m []model.DatasetMount) error {
 		if len(r.Mounts) > 0 && !slices.Equal(r.Mounts, m) {
 			return errMemberMounts
 		}

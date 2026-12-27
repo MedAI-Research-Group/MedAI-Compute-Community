@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"golang.org/x/sys/unix"
 )
@@ -299,12 +300,25 @@ func splitDatasetReference(reference string) (instance.DatasetVisibility, string
 // WithDatasetDirectories holds off file-manager renames and deletions until
 // Docker has opened the validated host paths.
 func WithDatasetDirectories(ownerID uint, allowLegacy bool, names []string, use func([]instance.DatasetMount) error) error {
+	return WithStoredDatasetDirectories(ownerID, allowLegacy, names, nil, use)
+}
+
+// WithStoredDatasetDirectories preserves pre-version directories literally named
+// @v/123. Only an existing, unversioned binding can select that interpretation.
+// The caller still compares every resolved source and target with Docker.
+func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string, stored []instance.DatasetMount, use func([]instance.DatasetMount) error) error {
 	if len(names) == 0 {
 		return use(nil)
 	}
 	mutation.Lock()
 	defer mutation.Unlock()
 
+	unversioned := make(map[string]bool)
+	for _, m := range stored {
+		if m.Version == "" {
+			unversioned[m.Reference] = true
+		}
+	}
 	type selection struct {
 		visibility instance.DatasetVisibility
 		name       string
@@ -326,26 +340,43 @@ func WithDatasetDirectories(ownerID uint, allowLegacy bool, names []string, use 
 			defer scope.Close()
 			scopes[visibility] = scope
 		}
-		name, err := scope.normalize(name)
-		if err != nil || name == "." || scope.allowed(name) != nil {
-			return fmt.Errorf("数据集路径无效: %q", raw)
+		normalized, err := scope.normalize(name)
+		if err != nil || normalized == "." || scope.allowed(normalized) != nil {
+			return fmt.Errorf("数据集路径无效")
 		}
+		var version instance.DatasetVersion
+		if visibility != instance.DatasetLegacy && strings.HasPrefix(normalized, "@v/") && !unversioned[raw] {
+			id, ok := instance.DatasetVersionID(raw)
+			expectedOwner := ownerID
+			if visibility == instance.DatasetPublic {
+				expectedOwner = 0
+			}
+			if !ok || ownerID == 0 || global.GVA_DB.Omit("Manifest").Where("id = ? AND visibility = ? AND owner_id = ?", id, visibility, expectedOwner).First(&version).Error != nil ||
+				version.DatasetID == 0 || version.Number == 0 || version.Reference() != raw {
+				return fmt.Errorf("数据集版本不可用")
+			}
+			normalized = DatasetVersionDirectory(id)
+		}
+		name = normalized
 		key := selection{visibility, name}
 		if _, exists := selected[key]; exists {
 			continue
 		}
 		dir, err := scope.openPinned(name)
 		if err != nil {
-			return fmt.Errorf("数据集目录不可访问: %q", name)
+			return fmt.Errorf("数据集目录不可访问")
 		}
 		info, err := dir.Stat()
 		readable := canAccess(dir, unix.R_OK|unix.X_OK)
 		dir.Close()
 		if err != nil || !info.IsDir() || !readable {
-			return fmt.Errorf("数据集目录不可访问: %q", name)
+			return fmt.Errorf("数据集目录不可访问")
 		}
 		reference, target := name, "/datasets/"+name
-		if visibility != instance.DatasetLegacy {
+		var label string
+		if version.ID != 0 {
+			reference, target, label = version.Reference(), version.Target(), fmt.Sprintf("v%d", version.Number)
+		} else if visibility != instance.DatasetLegacy {
 			reference = string(visibility) + ":" + name
 			target = "/datasets/" + string(visibility) + "/" + name
 		} else if prefix, _ := splitDatasetReference(name); prefix != instance.DatasetLegacy {
@@ -353,7 +384,7 @@ func WithDatasetDirectories(ownerID uint, allowLegacy bool, names []string, use 
 			reference = "./" + name
 		}
 		selected[key] = instance.DatasetMount{
-			Reference: reference, Visibility: visibility,
+			Reference: reference, Visibility: visibility, Version: label,
 			Source: filepath.Join(scope.datasetPath, filepath.FromSlash(name)), Target: target,
 		}
 	}

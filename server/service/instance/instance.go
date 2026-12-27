@@ -23,10 +23,17 @@ import (
 	"gorm.io/gorm"
 )
 
+type DatasetBinding struct {
+	Reference string `json:"reference"`
+	Target    string `json:"target"`
+	Version   string `json:"version"`
+}
+
 // InstanceWithUser 包含用户信息的实例结构体
 type InstanceWithUser struct {
-	ActualGPUDeviceIDs []string `json:"actualGpuDeviceIds,omitempty" gorm:"-"`
-	RecoveryReason     string   `json:"recoveryReason,omitempty" gorm:"-"`
+	DatasetBindings    []DatasetBinding `json:"datasetBindings" gorm:"-"`
+	ActualGPUDeviceIDs []string         `json:"actualGpuDeviceIds,omitempty" gorm:"-"`
+	RecoveryReason     string           `json:"recoveryReason,omitempty" gorm:"-"`
 	instanceModel.Instance
 	UserName             string        `json:"userName"` // 创建用户名
 	HasSshPassword       bool          `json:"hasSshPassword"`
@@ -478,21 +485,24 @@ func (inst *InstanceWithUser) ShowDatasetsTo(userID uint) {
 	if value(inst.ContainerStatus) == "creating" {
 		inst.RecoveryReason = errProvisionUnknown.Error()
 	}
+	inst.DatasetBindings = make([]DatasetBinding, 0, len(inst.DatasetMounts))
 	if len(inst.DatasetMounts) == 0 {
 		for i, reference := range inst.MountedDatasets {
 			if strings.HasPrefix(reference, "public:") || strings.HasPrefix(reference, "private:") {
 				inst.MountedDatasets[i] = "./" + reference
 			}
+			inst.DatasetBindings = append(inst.DatasetBindings, DatasetBinding{Reference: inst.MountedDatasets[i], Target: "/datasets/" + reference})
 		}
 	}
 	inst.HasPrivateDatasets = inst.Instance.HasPrivateDatasets()
-	if !inst.HasPrivateDatasets || inst.Instance.CanReadContainer(userID, false) {
-		return
-	}
-	inst.MountedDatasets = nil
-	for _, mount := range inst.DatasetMounts {
-		if mount.Visibility != instanceModel.DatasetPrivate {
+	if len(inst.DatasetMounts) != 0 {
+		inst.MountedDatasets = nil
+		for _, mount := range inst.DatasetMounts {
+			if mount.Visibility == instanceModel.DatasetPrivate && !inst.Instance.CanReadContainer(userID, false) {
+				continue
+			}
 			inst.MountedDatasets = append(inst.MountedDatasets, mount.Reference)
+			inst.DatasetBindings = append(inst.DatasetBindings, DatasetBinding{Reference: mount.Reference, Target: mount.Target, Version: mount.Version})
 		}
 	}
 }

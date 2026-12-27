@@ -70,7 +70,7 @@ func withVerifiedActivation(ctx context.Context, inst *model.Instance, node *com
 		return errRuntimeIdentity
 	}
 	verified := false
-	err = filemanager.WithDatasetDirectories(owner, inst.MigratedLegacy || unmeteredAdmin, inst.MountedDatasets, func(mounts []model.DatasetMount) error {
+	err = filemanager.WithStoredDatasetDirectories(owner, inst.MigratedLegacy || unmeteredAdmin, inst.MountedDatasets, inst.DatasetMounts, func(mounts []model.DatasetMount) error {
 		if !slices.Equal(mounts, inst.DatasetMounts) {
 			return errMemberMounts
 		}

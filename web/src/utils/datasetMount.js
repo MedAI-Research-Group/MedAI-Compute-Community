@@ -8,6 +8,8 @@ export function datasetCategory(reference) {
 }
 
 export function datasetMountPath(reference) {
+  // A version ID alone cannot tell us the dataset ID or version number.
+  if (/^(public|private):@v\/\d+$/.test(reference)) return null
   const category = datasetCategory(reference)
   const path = category ? category + '/' + reference.slice(category.length + 1) : reference.replace(/^\.\//, '')
   return '/datasets/' + path

@@ -190,7 +190,7 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 	}
 	for _, api := range [][2]string{
 		{"GET", "/instance/findInstance"}, {"DELETE", "/instance/deleteInstance"},
-		{"POST", "/instance/startInstance"}, {"POST", "/instance/stopInstance"}, {"DELETE", "/instance/deleteInstanceByIds"},
+		{"POST", "/instance/startInstance"}, {"POST", "/instance/stopInstance"}, {"POST", "/instance/restartInstance"}, {"DELETE", "/instance/deleteInstanceByIds"},
 	} {
 		if _, err := utils.GetCasbin().AddPolicy("888", api[1], api[0]); err != nil {
 			t.Fatal(err)
@@ -201,29 +201,23 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 	adminID, scopedAdmin := f.tokenFor(t, system.MedAIAdminAuthority)
 	const publicName = "shared-study"
 	const privateName = "owner-study"
-	for _, fixture := range []struct{ token, visibility, name string }{
-		{f.admin, "public", publicName}, {scopedAdmin, "private", privateName},
+	// These pre-upgrade directories predate approved transfers.
+	publicSource := filepath.Join(root, collectionDirectory, "public", publicName)
+	privateSource := filepath.Join(root, collectionDirectory, "private", fmt.Sprint(ownerID), privateName)
+	for _, dir := range []string{publicSource, privateSource,
+		filepath.Join(root, collectionDirectory, "private", fmt.Sprint(otherID), privateName),
+		filepath.Join(root, collectionDirectory, "private", fmt.Sprint(adminID), privateName),
 	} {
-		expectFileResponse(t, f.json("POST", datasetScopeFiles("mkdir", fixture.visibility, ""), fixture.token,
-			map[string]string{"path": fixture.name}), 0, nil)
-		file := fixture.name + "/sample.txt"
-		expectFileResponse(t, f.json("POST", datasetScopeFiles("create", fixture.visibility, ""), fixture.token,
-			map[string]string{"path": file}), 0, nil)
-		expectFileResponse(t, f.json("PUT", datasetScopeFiles("content", fixture.visibility, ""), fixture.token,
-			map[string]string{"path": file, "content": fixtureContents}), 0, nil)
-	}
-	// Seed legacy private collections without granting unmetered member writes.
-	for _, uid := range []uint{ownerID, otherID} {
-		dir := filepath.Join(root, collectionDirectory, "private", fmt.Sprint(uid), privateName)
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "sample.txt"), []byte(fixtureContents), 0600); err != nil {
+		if err := os.Chmod(dir, 0750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sample.txt"), []byte(fixtureContents), 0640); err != nil {
 			t.Fatal(err)
 		}
 	}
-	privateSource := filepath.Join(root, collectionDirectory, "private", fmt.Sprint(ownerID), privateName)
-	publicSource := filepath.Join(root, collectionDirectory, "public", publicName)
 	if imageTag != "" {
 		for _, dir := range []string{publicSource, filepath.Join(root, collectionDirectory, "private", fmt.Sprint(adminID), privateName)} {
 			for _, name := range []string{dir, filepath.Join(dir, "sample.txt")} {
@@ -271,6 +265,7 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 	}
 	const create = "/instance/createInstance"
 	for _, bad := range [][]string{
+		{"public:@v/42"}, {"public:.medai-versions"}, {"private:@v/123"}, {"public:."},
 		{"."}, {""}, {"/ECG"}, {"ECG/../Imaging"}, {"ECG\\mimic"}, {"C:/ECG"},
 		{"ECG", "ECG/outside"}, {"ECG/alias"}, {"ECG/mimic/sample.txt"}, {"ECG/absent"},
 		{"public:" + publicName, "public/" + publicName}, {"public:" + publicName, "public"},
@@ -399,6 +394,43 @@ func (f fileFixture) testDatasetProvisioning(t *testing.T) {
 			})
 			return created
 		}
+		t.Run("restart shares the originally selected version", func(t *testing.T) {
+			seed := func(id, number uint, contents string) {
+				dir := filepath.Join(root, collectionDirectory, "private", fmt.Sprint(adminID), ".medai-versions", fmt.Sprint(id))
+				if err := os.MkdirAll(dir, 0750); err != nil {
+					t.Fatal(err)
+				}
+				file := filepath.Join(dir, "sample.txt")
+				if err := os.WriteFile(file, []byte(contents), 0640); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range []string{dir, file} {
+					if err := os.Chown(name, -1, 999999); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := f.db.Create(&instanceModel.DatasetVersion{ID: id, DatasetID: 91, Number: number, Visibility: instanceModel.DatasetPrivate, OwnerID: adminID}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			seed(9101, 1, "original")
+			refs := []string{"private:@v/9101", "public:" + publicName}
+			first := provision(scopedAdmin, presetPayload(refs))
+			second := provision(scopedAdmin, presetPayload(refs))
+			seed(9102, 2, "replacement")
+			const file = "/datasets/private/91/v1/sample.txt"
+			for _, c := range []createdInstance{first, second} {
+				expectFileResponse(t, f.call("POST", fmt.Sprintf("/instance/restartInstance?ID=%d", c.ID), scopedAdmin, "", nil, nil), 0, nil)
+				if got := dockerOutput(t, "exec", c.ContainerName, "cat", file); got != "original" {
+					t.Fatalf("restart read %q instead of v1", got)
+				}
+				if err := exec.Command("docker", "exec", c.ContainerName, "sh", "-c", `echo changed > "$1"`, "sh", file).Run(); err == nil {
+					t.Fatal("version was writable")
+				}
+				dockerOutput(t, "exec", c.ContainerName, "sh", "-c", "echo workspace > /data/result")
+				expectFileResponse(t, f.call("DELETE", fmt.Sprintf("/instance/deleteInstance?ID=%d", c.ID), scopedAdmin, "", nil, nil), 0, nil)
+			}
+		})
 		presetRequest := payload([]string{"ECG/mimic"})
 		delete(presetRequest, "specMode")
 		delete(presetRequest, "customCpuCores")

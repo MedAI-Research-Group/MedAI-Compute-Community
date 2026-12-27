@@ -8,6 +8,17 @@ import (
 
 type InstanceRouter struct{}
 
+// Like the dataset file routes, the library is available to every authenticated
+// account. The service enforces ownership, visibility and reviewer access.
+func (s *InstanceRouter) InitDatasetLibrary(router *gin.RouterGroup) {
+	group := router.Group("instance")
+	group.GET("datasetLibrary", instanceApi.DatasetLibrary)
+	group.DELETE("datasetLibrary", instanceApi.DeleteDataset)
+	group.GET("datasetImpact", instanceApi.DatasetImpact)
+	group.POST("datasetReview", instanceApi.DatasetReview)
+	group.PUT("datasetReview", instanceApi.DatasetReview)
+}
+
 // InitInstanceRouter 初始化 实例管理 路由信息
 func (s *InstanceRouter) InitInstanceRouter(Router *gin.RouterGroup, PublicRouter *gin.RouterGroup) {
 	instanceRouter := Router.Group("instance")

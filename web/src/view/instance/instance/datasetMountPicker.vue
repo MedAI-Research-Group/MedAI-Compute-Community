@@ -4,6 +4,20 @@
       {{ category.label }}
     </el-radio-button>
   </el-radio-group>
+  <p v-if="libraryError[visibility]" role="alert">
+    无法读取数据集版本
+    <el-button size="small" @click="loadVersions(visibility)">重试</el-button>
+  </p>
+  <p v-else-if="!libraries[visibility]" role="status">正在读取数据集版本…</p>
+  <div v-else-if="libraries[visibility].length" class="versions">
+    <label v-for="version in libraries[visibility]" :key="version.reference">
+      <input type="checkbox" :checked="model.includes(version.reference)"
+        :aria-label="'挂载 ' + version.name + ' v' + version.number"
+        @change="select(version.reference, $event.target.checked)">
+      {{ version.name }} · v{{ version.number }}
+    </label>
+  </div>
+  <p class="status">目录挂载 · 版本未知</p>
   <div class="dataset-path">
     <el-button :disabled="!directory || loading" @click="open(parent)">上一级</el-button>
     <el-input
@@ -53,19 +67,48 @@
   </el-button>
   <ul v-if="model.length" class="mount-preview" aria-label="容器挂载路径">
     <li v-for="path in model" :key="path">
-      <code>{{ datasetMountPath(path) }}</code> · 只读
+      <template v-if="versions.has(path)">
+        {{ versions.get(path).name }} · v{{ versions.get(path).number }}
+        <code>{{ versions.get(path).target }}</code> · 只读
+      </template>
+      <template v-else-if="legacy.has(path)">
+        <code>{{ datasetMountPath(path) }}</code> · 版本未知 · 只读
+      </template>
+      <span v-else-if="libraries[datasetCategory(path)] || !datasetCategory(path)" role="alert">预选数据集版本不可用，请移除后重新选择。</span>
+      <span v-else>预选数据集版本尚未核验</span>
       <el-button link @click="select(path, false)">移除</el-button>
     </li>
   </ul>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getDatasetFolders } from '@/api/fileManager'
-import { datasetCategories, datasetMountPath } from '@/utils/datasetMount'
+import { getDatasetLibrary } from '@/api/instance/datasetLibrary'
+import { datasetCategories, datasetCategory, datasetMountPath } from '@/utils/datasetMount'
 
 const model = defineModel({ type: Array, required: true })
-const visibility = ref('public')
+const visibility = ref(datasetCategory(model.value[0] || '') || 'public')
+const libraries = ref({})
+const libraryError = ref({})
+const legacy = ref(new Set())
+const versions = computed(() => new Map(Object.values(libraries.value).flat().map(v => [v.reference, v])))
+const valid = computed(() => model.value.every(path => versions.value.has(path) || legacy.value.has(path)))
+defineExpose({ valid })
+
+async function loadVersions(category) {
+  if (libraries.value[category]) return
+  libraryError.value[category] = false
+  try {
+    const result = await getDatasetLibrary(category)
+    if (result.code !== 0) throw new Error(result.msg)
+    libraries.value[category] = (result.data.datasets || []).flatMap(dataset =>
+      (dataset.versions || []).map(version => ({ ...version, name: dataset.name })))
+  } catch {
+    libraryError.value[category] = true
+  }
+}
+watch(visibility, loadVersions, { immediate: true })
 const directory = ref('')
 const parent = ref('')
 const address = ref('')
@@ -78,7 +121,7 @@ const error = ref('')
 let request
 let retry = () => load(directory.value)
 
-const inherited = (path) => model.value.some((selected) => path.startsWith(selected + '/'))
+const inherited = path => model.value.some(selected => legacy.value.has(selected) && path.startsWith(selected + '/'))
 
 function referenceFor(path) {
   return visibility.value + ':' + path
@@ -90,8 +133,12 @@ function selected(path) {
 }
 
 function select(path, checked) {
-  const references = model.value.filter((item) => item !== path && !(checked && item.startsWith(path + '/')))
-  if (checked && !inherited(path)) references.push(path)
+  const folder = !versions.value.has(path)
+  const references = model.value.filter(item => item !== path && !(checked && folder && legacy.value.has(item) && item.startsWith(path + '/')))
+  if (checked && (!folder || !inherited(path))) {
+    if (folder) legacy.value.add(path)
+    references.push(path)
+  }
   model.value = references.sort()
 }
 
@@ -140,6 +187,9 @@ onBeforeUnmount(() => request?.abort())
 
 <style scoped>
 .dataset-categories { margin-bottom: 8px; }
+.versions { max-height: 210px; overflow-y: auto; margin-bottom: 12px; }
+.versions label { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; overflow-wrap: anywhere; }
+.versions input { flex: none; accent-color: var(--el-color-primary); }
 .dataset-path { display: flex; gap: 8px; }
 .dataset-search { margin-top: 8px; }
 .dataset-folders { max-height: 210px; overflow-y: auto; list-style: none; margin: 4px 0; padding: 0; }
