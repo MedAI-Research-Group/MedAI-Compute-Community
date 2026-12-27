@@ -60,6 +60,30 @@ func mockGPUNode(t *testing.T, f fileFixture) uint {
 			fmt.Fprint(w, `{"ID":"test-engine","DefaultRuntime":"runc","Runtimes":{"nvidia":{}}}`)
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			fmt.Fprint(w, "[]")
+		case strings.Contains(r.URL.Path, "/containers/switch-shell"):
+			id := filepath.Base(filepath.Dir(r.URL.Path))
+			switch filepath.Base(r.URL.Path) {
+			case "json":
+				fmt.Fprintf(w, `{"Id":%q,"Image":"sha256:%s","Path":"sleep","Args":["infinity"],"State":{"Status":"running","Running":true,"Pid":42,"StartedAt":"fixture-boot"},"HostConfig":{"RestartPolicy":{"Name":"no"}}}`, id, digest)
+			case "top":
+				rows := [][]string{{"42", "1", "S", "sleep", "sleep infinity"}, {"43", "1", "Ss+", "bash", "/bin/bash -l"}}
+				if id == "switch-shell-busy" {
+					rows = append(rows, []string{"44", "1", "S+", "python3", "python3 private-marker.py"})
+				}
+				for i, row := range rows {
+					switch r.URL.Query().Get("ps_args") {
+					case "-eo pid,ppid,comm":
+						rows[i] = []string{row[0], row[1], row[3]}
+					case "-eo pid,ppid,comm,args":
+						rows[i] = []string{row[0], row[1], row[3], row[4]}
+					}
+				}
+				json.NewEncoder(w).Encode(map[string]any{"Processes": rows})
+			case "stats":
+				fmt.Fprint(w, `{"cpu_stats":{"cpu_usage":{"total_usage":1}},"blkio_stats":{"io_service_bytes_recursive":[]}}`)
+			default:
+				http.NotFound(w, r)
+			}
 		case strings.HasSuffix(r.URL.Path, "/containers/idle-cpu/json"):
 			fmt.Fprintf(w, `{"Id":"idle-cpu","Image":"sha256:%s","Path":"sleep","Args":["infinity"],"State":{"Status":"running","Running":true,"Pid":42,"StartedAt":"fixture-boot"},"HostConfig":{"RestartPolicy":{"Name":"no"}}}`, digest)
 		case strings.HasSuffix(r.URL.Path, "/containers/idle-cpu/top"):

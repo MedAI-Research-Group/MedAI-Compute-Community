@@ -14,6 +14,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	registry "github.com/flipped-aurora/gin-vue-admin/server/service/imageregistry"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
@@ -35,7 +36,7 @@ func checkSwitchImage(ctx context.Context, image string, nodeID uint) error {
 
 // Called under provisionMu with verified bind paths pinned. Create a stopped
 // candidate first, so an incompatible image or invalid limits cannot stop work.
-func replaceContainer(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, spec instanceSpec, ids []string, run string, expires time.Time) (err error) {
+func replaceContainer(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, spec instanceSpec, ids []string, run string, hold switchHold) (err error) {
 	if value(node.DockerAddress) != localDockerAddress || inst.ProvisionedSpec == nil || spec.SystemDiskGb <= 0 || inst.WorkDirectoryID == nil {
 		return errMemberMounts
 	}
@@ -132,11 +133,23 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 		if err = checkSwitchUser(ctx, uint(value(inst.UserId)), 0); err != nil {
 			return err
 		}
-		current, e := switchActivity(ctx, inst, node)
-		if e != nil || current != run {
-			return errSwitchBusy
+		var manual *switchProcesses
+		if hold.Actor != 0 {
+			manual = &switchProcesses{}
 		}
-		if !expires.IsZero() && !time.Now().Before(expires) {
+		current, e := inspectSwitchActivity(ctx, inst, node, manual)
+		if e != nil {
+			return e
+		}
+		if current != run || manual != nil && !slices.Equal(hold.Blockers, manual.blockers) {
+			return errSwitchChanged
+		}
+		if len(hold.Blockers) > 0 {
+			if err = checkSwitchUser(ctx, hold.Actor, system.MedAIAdminAuthority); err != nil {
+				return err
+			}
+		}
+		if !hold.Expires.IsZero() && !time.Now().Before(hold.Expires) {
 			return errSwitchChanged
 		}
 		if trainingRun != nil {

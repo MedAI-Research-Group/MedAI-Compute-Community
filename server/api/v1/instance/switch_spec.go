@@ -28,10 +28,17 @@ func (*InstanceApi) SwitchSpec(c *gin.Context) {
 		response.FailWithMessage("请指定实例、目标规格和切换操作", c)
 		return
 	}
+	if req.Force && req.Action == "confirm" {
+		c.Set("forceSwitch", true)
+	}
 	preview, err := instance.SwitchSpec(c.Request.Context(), claims.BaseClaims.ID, claims.AuthorityId, req)
 	if err != nil {
 		if errors.Is(err, instance.ErrQuota) || errors.Is(err, instance.ErrNodeCapacity) {
 			recordAdmissionDenial(c, err)
+		}
+		if req.Action == "preview" && len(preview.Processes) > 0 {
+			response.FailWithDetailed(preview, err.Error(), c)
+			return
 		}
 		response.FailWithMessage(err.Error(), c)
 		return

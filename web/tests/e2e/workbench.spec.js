@@ -19,8 +19,50 @@ async function enter(page, row = sample) {
   return page.getByRole('row', { name: /liver-seg/ })
 }
 
+test('administrator must acknowledge the exact busy preview before interrupting processes', async ({ page }) => {
+  const requests = []
+  await page.route('**/api/instance/switchSpec?ID=7', route => {
+    requests.push(route.request().postDataJSON())
+    return ok(route, { token: 'busy-hold', expires: new Date(Date.now() + 60000), running: true,
+      forceRequired: true, processes: [{ name: 'python3', count: 2 }], idleShells: 5,
+      terminals: 2, sshSessions: 1, delta: { cpu: -8, memoryGiB: -16, gpu: -1 } })
+  })
+  const card = await enter(page)
+  const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
+  for (const cancel of [true, false]) {
+    await card.getByRole('button', { name: '切换规格' }).click()
+    await dialog.getByRole('button', { name: '检查资源' }).click()
+    await expect(dialog).toContainText('python3 × 2')
+    await expect(dialog).toContainText('5 个空闲终端')
+    const force = dialog.getByRole('button', { name: '强制切换并开机' })
+    await expect(force).toBeDisabled()
+    await dialog.getByText('我已核对进程，确认可以中断任务').click()
+    await expect(dialog.getByRole('checkbox', { name: /确认可以中断任务/ })).toBeChecked()
+    await expect(force).toBeEnabled()
+    if (cancel) await dialog.getByRole('button', { name: '取消' }).click()
+    else await force.click()
+    await expect(dialog).toBeHidden()
+  }
+  expect(requests.map(({ action, force }) => [action, force])).toEqual([
+    ['preview', undefined], ['cancel', undefined], ['preview', undefined], ['confirm', true]
+  ])
+  expect(requests.at(-1).token).toBe('busy-hold')
+})
+
 test.describe('training protection', () => {
   test.use({ role: 'member' })
+  test('member sees blockers without a force option', async ({ page }) => {
+    await page.route('**/api/instance/training?ID=7', route => ok(route, []))
+    await page.route('**/api/instance/switchSpec?ID=7', route => route.fulfill({ json: {
+      code: 7, msg: '请先保存检查点', data: { idleShells: 1, processes: [{ name: 'python3', count: 1 }] }
+    } }))
+    const card = await enter(page)
+    await card.getByRole('button', { name: '释放显卡' }).click()
+    const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
+    await dialog.getByRole('button', { name: '检查资源' }).click()
+    await expect(dialog).toContainText('python3 × 1')
+    await expect(dialog.getByRole('button', { name: /强制|确认切换/ })).toHaveCount(0)
+  })
   test('identifies unfinished training before a blocked switch', async ({ page }) => {
     await page.route('**/api/instance/training?ID=7', route => ok(route, [
       { id: 81, status: 'running' }, { id: 73, status: 'success', finishedAt: '2026-01-01T08:00:00Z' }

@@ -16,6 +16,7 @@ import (
 )
 
 type SwitchRequest struct {
+	Force       bool   `json:"force"`
 	AllowBorrow bool   `json:"allowBorrow"`
 	InstanceID  uint   `json:"instanceId" binding:"required"`
 	GPUs        *int64 `json:"gpus" binding:"required,min=0,max=2"`
@@ -24,18 +25,22 @@ type SwitchRequest struct {
 }
 
 type SwitchPreview struct {
-	PublicGPUs   int                `json:"publicGPUs"`
-	BorrowedGPUs int                `json:"borrowedGPUs"`
-	Terminals    int                `json:"terminals"`
-	SSHSessions  int                `json:"sshSessions"`
-	Target       model.ResourceSpec `json:"target"`
-	Delta        amounts            `json:"delta"`
-	Running      bool               `json:"running"`
-	Token        string             `json:"token"`
-	Expires      time.Time          `json:"expires"`
+	IdleShells    int                `json:"idleShells"`
+	Processes     []SwitchProcess    `json:"processes,omitempty"`
+	ForceRequired bool               `json:"forceRequired,omitempty"`
+	PublicGPUs    int                `json:"publicGPUs"`
+	BorrowedGPUs  int                `json:"borrowedGPUs"`
+	Terminals     int                `json:"terminals"`
+	SSHSessions   int                `json:"sshSessions"`
+	Target        model.ResourceSpec `json:"target"`
+	Delta         amounts            `json:"delta"`
+	Running       bool               `json:"running"`
+	Token         string             `json:"token"`
+	Expires       time.Time          `json:"expires"`
 }
 
 type switchHold struct {
+	Blockers               []switchProcessID
 	BorrowedGPUs           int
 	Owner, Actor           uint
 	Node                   int64
@@ -153,6 +158,9 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 	if req.GPUs == nil || req.InstanceID == 0 || actor == 0 {
 		return out, errSwitchChanged
 	}
+	if req.Force && (authority != system.MedAIAdminAuthority || req.Action != "confirm") {
+		return out, errors.New("仅管理员可在检查资源后确认强制切换")
+	}
 	if req.Action != "preview" {
 		if !ok || h.Token != req.Token || h.Actor != actor || h.Target.GpuCount != *req.GPUs {
 			return out, errSwitchChanged
@@ -164,8 +172,13 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 		if req.Action != "confirm" {
 			return out, errSwitchChanged
 		}
+		if req.Force != (len(h.Blockers) > 0) {
+			return out, errors.New("请重新检查进程并确认中断风险")
+		}
 	} else if ok && h.Actor != actor {
 		return out, errors.New("该实例正在等待确认")
+	} else if ok {
+		delete(switchPreviews, req.InstanceID)
 	}
 	if err := checkSwitchUser(ctx, actor, authority); err != nil {
 		return out, err
@@ -237,10 +250,26 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 		}
 	}
 	run := ""
+	var processes switchProcesses
 	if running {
-		run, err = switchActivity(ctx, &inst, node)
+		if actor == 0 {
+			run, err = switchActivity(ctx, &inst, node)
+		} else {
+			run, err = inspectSwitchActivity(ctx, &inst, node, &processes)
+		}
 		if err != nil {
 			return out, err
+		}
+		if !preview && !slices.Equal(h.Blockers, processes.blockers) {
+			return out, errSwitchChanged
+		}
+		out.IdleShells = processes.idle
+		out.Processes = processes.summary()
+		if len(processes.blockers) > 0 {
+			if authority != system.MedAIAdminAuthority {
+				return out, errors.New("请保存检查点并结束下列进程，再重新检查资源")
+			}
+			out.ForceRequired = true
 		}
 	}
 	cid := *inst.ContainerId
@@ -258,14 +287,15 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 				extraIDs = append(extraIDs, d)
 			}
 		}
-		out = SwitchPreview{PublicGPUs: out.PublicGPUs, BorrowedGPUs: out.BorrowedGPUs, Target: spec.ResourceSpec, Delta: delta, Running: running, Token: uuid.NewString(), Expires: time.Now().Add(time.Minute)}
+		out.Target, out.Delta, out.Running = spec.ResourceSpec, delta, running
+		out.Token, out.Expires = uuid.NewString(), time.Now().Add(time.Minute)
 		if running {
 			activityMu.Lock()
 			out.Terminals = terminals[id]
 			out.SSHSessions = sessions[id] - terminals[id]
 			activityMu.Unlock()
 		}
-		switchPreviews[id] = switchHold{BorrowedGPUs: out.BorrowedGPUs, Owner: owner, Actor: actor, Node: int64(node.ID), Expires: out.Expires, Extra: amounts{CPU: max(0, delta.CPU), MemoryGiB: max(0, delta.MemoryGiB), GPU: max(0, delta.GPU), Running: delta.Running}, Devices: extraIDs, Token: out.Token, CID: cid, Run: run, State: state, Target: out.Target}
+		switchPreviews[id] = switchHold{Blockers: processes.blockers, BorrowedGPUs: out.BorrowedGPUs, Owner: owner, Actor: actor, Node: int64(node.ID), Expires: out.Expires, Extra: amounts{CPU: max(0, delta.CPU), MemoryGiB: max(0, delta.MemoryGiB), GPU: max(0, delta.GPU), Running: delta.Running}, Devices: extraIDs, Token: out.Token, CID: cid, Run: run, State: state, Target: out.Target}
 		return out, nil
 	}
 	if actor != 0 && (h.Owner != owner || h.CID != cid || h.State != state || h.Run != run || h.Node != int64(node.ID) || h.Target != spec.ResourceSpec || !time.Now().Before(h.Expires)) {
@@ -280,22 +310,38 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 				return errSwitchChanged
 			}
 		}
-		return replaceContainer(ctx, &inst, node, spec, ids, run, h.Expires)
+		return replaceContainer(ctx, &inst, node, spec, ids, run, h)
 	})
 	return out, err
 }
 
 func switchActivity(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode) (string, error) {
+	return inspectSwitchActivity(ctx, inst, node, nil)
+}
+
+func inspectSwitchActivity(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, manual *switchProcesses) (string, error) {
 	var pending int64
-	query := global.GVA_DB.WithContext(ctx).Model(&model.TrainingRun{}).Where("instance_id = ? AND finished_at IS NULL AND claimed = ?", inst.ID, false)
+	query := global.GVA_DB.WithContext(ctx).Model(&model.TrainingRun{}).Where("instance_id = ? AND finished_at IS NULL", inst.ID)
+	if manual == nil {
+		query = query.Where("claimed = ?", false)
+	}
 	if d := trainingDispatchFrom(ctx); d != nil && d.run.InstanceID == inst.ID {
 		query = query.Where("id <> ?", d.run.ID)
 	}
-	if query.Count(&pending).Error != nil || pending != 0 {
+	if query.Count(&pending).Error != nil {
 		return "", errSwitchBusy
 	}
-	sample := SampleActivity(ctx, node, *inst.ContainerId, inst.ProvisionedSpec.GpuCount, &ContainerStats{})
-	if sample.Run == "" || sample.CPUTime == nil || sample.IO == nil || sample.Tasks == nil || *sample.Tasks {
+	if pending != 0 {
+		if manual != nil {
+			return "", fmt.Errorf("有 %d 个未结束的登记任务，请在训练记录中核对并结束后重试", pending)
+		}
+		return "", errSwitchBusy
+	}
+	sample := sampleActivity(ctx, node, *inst.ContainerId, inst.ProvisionedSpec.GpuCount, &ContainerStats{}, manual)
+	if sample.Run == "" || sample.CPUTime == nil || sample.IO == nil || sample.Tasks == nil || *sample.Tasks && (manual == nil || len(manual.blockers) == 0) {
+		if manual != nil {
+			return "", errors.New("无法核实实例进程或资源读数，请稍后重新检查")
+		}
 		return "", errSwitchBusy
 	}
 	if d := trainingDispatchFrom(ctx); d != nil {

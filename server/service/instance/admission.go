@@ -148,7 +148,7 @@ func applyContainerState(ctx context.Context, inst *model.Instance, node *comput
 			if before == "running" {
 				return errors.New("运行中设备状态异常，请先保存检查点并停止实例")
 			}
-			return replaceContainer(ctx, inst, node, spec, ids, "", time.Time{})
+			return replaceContainer(ctx, inst, node, spec, ids, "", switchHold{})
 		}
 		next, want = "starting", "running"
 		if action == "restart" {

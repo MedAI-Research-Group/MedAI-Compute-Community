@@ -68,6 +68,7 @@ func TestGPUAuditHTTP(t *testing.T) {
 		{"training?ID=99", `{"id":42,"run":"secret-marker","action":"invalid"}`, "training.change", "instance/42", "failure", 2, 2, 42},
 		{"switchSpec?ID=99", `{"instanceId":42,"gpus":1,"action":"confirm","token":"secret-marker"}`, "spec.switch", "instance/42", "failure", 1, 2, 42},
 		{"switchSpec", `{"instanceId":42,"gpus":1,"action":"confirm","token":"secret-marker"}`, "spec.switch", "instance/42", "failure", 1, 2, 42},
+		{"switchSpec", `{"instanceId":42,"gpus":1,"action":"confirm","token":"secret-marker","force":true}`, "spec.force_switch", "instance/42", "failure", 1, 2, 42},
 		{"shutdownPlan?ID=42", `{"runKey":"secret-marker","ID":99}`, "shutdown.change", "instance/42", "failure", 3, 2, 42},
 		{"gpuUsage?ID=99", `{"ownerId":2,"viewerId":3,"grant":true}`, "gpu.report.grant", "viewer/3", "success", 1, 2, 0},
 		{"gpuUsage?ID=99", `{"ownerId":2,"viewerId":3,"grant":false}`, "gpu.report.revoke", "viewer/3", "success", 1, 2, 0},

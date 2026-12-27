@@ -29,6 +29,10 @@ func TrackSSHHelper(exec string, relay bool) func() {
 // SampleActivity returns partial observations on error. Recognize only a verified
 // keepalive and known resident editor processes. Never retain process arguments.
 func SampleActivity(ctx context.Context, node *computenode.ComputeNode, id string, gpus int64, stats *ContainerStats) model.ActivitySample {
+	return sampleActivity(ctx, node, id, gpus, stats, nil)
+}
+
+func sampleActivity(ctx context.Context, node *computenode.ComputeNode, id string, gpus int64, stats *ContainerStats, manual *switchProcesses) model.ActivitySample {
 	s := model.ActivitySample{At: time.Now(), GPUState: "missing"}
 	if gpus == 0 {
 		s.GPUState = "none"
@@ -60,7 +64,11 @@ func SampleActivity(ctx context.Context, node *computenode.ComputeNode, id strin
 		init := info.HostConfig != nil && value(info.HostConfig.Init)
 		busy := !keepalive || !onlyKeepalive(top.Processes, strconv.Itoa(info.State.Pid), cmd, init)
 		if busy && keepalive {
-			detail, topErr := cli.ContainerTop(ctx, id, client.ContainerTopOptions{Arguments: []string{"-eo", "pid,ppid,comm,args"}})
+			columns := "pid,ppid,comm,args"
+			if manual != nil {
+				columns = "pid,ppid,stat,comm,args"
+			}
+			detail, topErr := cli.ContainerTop(ctx, id, client.ContainerTopOptions{Arguments: []string{"-eo", columns}})
 			helpers := map[string]bool{}
 			labs := map[string]bool{}
 			for _, execID := range info.ExecIDs {
@@ -78,7 +86,12 @@ func SampleActivity(ctx context.Context, node *computenode.ComputeNode, id strin
 					}
 				}
 			}
-			if topErr == nil && len(detail.Processes) == len(top.Processes) && residentTools(detail.Processes, strconv.Itoa(info.State.Pid), cmd, init, helpers, labs) {
+			if manual != nil && topErr == nil {
+				if !manual.inspect(top.Processes, detail.Processes, strconv.Itoa(info.State.Pid), cmd, init, helpers, labs) {
+					return s
+				}
+				busy = len(manual.blockers) > 0
+			} else if topErr == nil && len(detail.Processes) == len(top.Processes) && residentTools(detail.Processes, strconv.Itoa(info.State.Pid), cmd, init, helpers, labs) {
 				s.Editor = true
 				busy = false
 			}

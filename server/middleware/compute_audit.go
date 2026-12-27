@@ -127,6 +127,9 @@ func ComputeAudit(c *gin.Context) {
 	if c.GetBool("snapshotRestore") {
 		e.Action = "snapshot.restore"
 	}
+	if c.GetBool("forceSwitch") {
+		e.Action = "spec.force_switch"
+	}
 	status := c.Writer.Status()
 	switch {
 	case c.GetString("auditReason") == "directory_unavailable" || c.GetString("auditReason") == "invalid_parameters" || c.GetString("auditReason") == "storage_full" || c.GetString("auditReason") == "storage_quota_unavailable":

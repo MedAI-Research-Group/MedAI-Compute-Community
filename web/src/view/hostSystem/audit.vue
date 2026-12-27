@@ -71,6 +71,7 @@ const actions = {
   'directory.bind': '绑定工作目录', 'directory.assign': '分配工作目录', 'directory.copy': '复制工作目录', 'directory.delete': '删除工作目录',
   'idle.policy': '变更闲置策略', 'idle.notify': '闲置提醒', 'idle.confirm': '确认继续使用',
   'queue.change': '变更 GPU 排队或预约', 'grant.change': '变更多卡申请或授权', 'spec.switch': '切换实例规格',
+  'spec.force_switch': '强制切换实例规格',
   'training.change': '变更训练任务', 'training.stop': '训练结束后停机', 'training.cpu': '训练结束后切换 CPU',
   'shutdown.change': '变更定时关机计划', 'shutdown.execute': '执行定时关机',
   'report.authorize': '变更报表权限', 'gpu.report.grant': '报表授权', 'gpu.report.revoke': '撤销报表授权',

@@ -38,20 +38,31 @@
       </p>
       <p>本次额度变化 · CPU {{ signed(preview.delta.cpu) }} 核 · 内存 {{ signed(preview.delta.memoryGiB) }} GiB · GPU {{ signed(preview.delta.gpu) }} 张</p>
       <p v-if="!busy">{{ remaining ? '目标资源保留 ' + remaining + ' 秒' : '预留已过期，请重新检查资源' }}</p>
-      <p v-if="preview.running">检查时未发现阻塞任务 · 网页终端 {{ preview.terminals ?? '未知' }} · 交互式 SSH 会话 {{ preview.sshSessions ?? '未知' }}。编辑器和转发连接也会断开。</p>
+      <p v-if="preview.running">网页终端 {{ preview.terminals ?? '未知' }} · 交互式 SSH 会话 {{ preview.sshSessions ?? '未知' }}。编辑器和转发连接也会断开。</p>
       <el-alert
-        v-if="preview.running"
+        v-if="preview.running && !preview.forceRequired"
         title="切换会中断进程及终端、SSH 会话。请先保存文件和训练检查点，切换后按原配置重连。"
         type="warning" :closable="false"
       />
     </template>
+    <p v-if="report?.idleShells">已识别 {{ report.idleShells }} 个空闲终端，不阻止切换。</p>
     <p>检查资源不会停机。切换后保留原工作目录 /data、环境和连接配置。</p>
     <el-alert v-if="failure" :title="failure" type="error" :closable="false" />
-    <p v-if="failure && gpus && !user.isAdmin">缺卡时请返回「GPU 排队与预约」，额度不足可通过「多卡额度」申请授权。</p>
+    <section v-if="report?.processes?.length" class="processes" aria-label="待核对进程">
+      <strong>切换将中断以下进程</strong>
+      <ul>
+        <li v-for="proc in report.processes" :key="proc.name"><code>{{ proc.name }}</code> × {{ proc.count }}</li>
+      </ul>
+    </section>
+    <template v-if="preview?.forceRequired && user.isAdmin">
+      <el-alert type="error" :closable="false" title="强制切换将终止运行中的任务，未保存的进度无法恢复。请先联系使用者并保存检查点。" />
+      <el-checkbox v-model="acknowledged" :disabled="busy">我已核对进程，确认可以中断任务</el-checkbox>
+    </template>
     <template #footer>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="busy" @click="submit">
-        {{ preview && remaining ? (preview.running ? '已保存，确认切换' : '确认开机') : '检查资源' }}
+      <el-button :type="preview?.forceRequired ? 'danger' : 'primary'" :loading="busy"
+        :disabled="!!preview?.forceRequired && (!user.isAdmin || !acknowledged)" @click="submit">
+        {{ preview?.forceRequired ? '强制切换并开机' : preview && remaining ? (preview.running ? '已保存，确认切换' : '确认开机') : '检查资源' }}
       </el-button>
     </template>
   </el-dialog>
@@ -74,6 +85,9 @@ const visible = ref(false)
 const gpus = ref(0)
 const allowBorrow = ref(false)
 const preview = ref(null)
+const blocked = ref(null)
+const report = computed(() => preview.value || blocked.value)
+const acknowledged = ref(false)
 const busy = ref(false)
 const failure = ref('')
 const remaining = ref(0)
@@ -118,7 +132,9 @@ function request(action, token) {
     method: 'post',
     params: { ID: instanceId },
     timeout: action === 'confirm' ? 600000 : 30000,
-    data: { instanceId, gpus: gpus.value, allowBorrow: allowBorrow.value, action, token }
+    quiet: action !== 'cancel',
+    data: { instanceId, gpus: gpus.value, allowBorrow: allowBorrow.value, action, token,
+      ...(action === 'confirm' && preview.value?.forceRequired && user.isAdmin && acknowledged.value ? { force: true } : {}) }
   })
 }
 
@@ -128,18 +144,22 @@ function release() {
   clearInterval(timer)
   if (preview.value) request('cancel', preview.value.token).catch(() => {})
   preview.value = null
+  blocked.value = null
+  acknowledged.value = false
 }
 
 async function submit() {
-  if (busy.value) return
+  if (busy.value || (preview.value?.forceRequired && (!user.isAdmin || !acknowledged.value))) return
   busy.value = true
   failure.value = ''
+  blocked.value = null
   const confirm = preview.value && remaining.value > 0
   const token = preview.value?.token
   clearInterval(timer)
   try {
     const result = await request(confirm ? 'confirm' : 'preview', token)
     if (result?.code !== 0) {
+      blocked.value = result?.data?.processes?.length ? result.data : null
       failure.value = result?.msg || '操作未完成，请刷新后核对实例状态'
       preview.value = null
       return
@@ -166,6 +186,7 @@ async function submit() {
     failure.value = '请求结果未确认，请刷新核对实例状态'
     preview.value = null
   } finally {
+    acknowledged.value = false
     busy.value = false
     if (confirm) emit('refresh')
   }
@@ -176,6 +197,9 @@ onBeforeUnmount(release)
 
 <style scoped>
 .summary { overflow-wrap: anywhere; margin-top: 0; }
+.processes { margin: 12px 0; }
+.processes ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; padding: 0; list-style: none; max-height: 120px; overflow: auto; }
+.processes li { padding: 4px 8px; background: var(--el-fill-color-light); border-radius: 4px; overflow-wrap: anywhere; }
 .options { display: grid; gap: 8px; width: 100%; }
 .options :deep(.el-radio) { margin: 0; height: 38px; }
 p { line-height: 1.6; }
