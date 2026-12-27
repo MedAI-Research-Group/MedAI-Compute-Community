@@ -15,6 +15,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -66,6 +67,8 @@ func (h *transfers) audit(name, action string, err error) error {
 		switch {
 		case storageReason != "":
 			reason = storageReason
+		case errors.Is(err, transfer.ErrLegacyUpload):
+			result, reason = "denied", "transfer_denied"
 		case errors.Is(err, instances.ErrStorageQuota):
 			result, reason = "denied", "storage_quota_unavailable"
 		case errors.Is(err, os.ErrPermission):
@@ -79,6 +82,9 @@ func (h *transfers) audit(name, action string, err error) error {
 func publicError(err error) error {
 	if err == nil || err == io.EOF {
 		return err
+	}
+	if errors.Is(err, transfer.ErrLegacyUpload) {
+		return transfer.ErrLegacyUpload
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return os.ErrNotExist
@@ -118,7 +124,8 @@ func (h *transfers) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 	if err := h.allowWrite(); err != nil {
 		return nil, h.audit(name, "transfer.upload", err)
 	}
-	u, err := h.scope.BeginUpload(name, flags.Excl)
+	actor, _, _ := GetUserFromPermissions(h.p)
+	u, err := transfer.OpenLegacy(r.Context(), actor, h.directory, name)
 	if err != nil {
 		return nil, h.audit(name, "transfer.upload", err)
 	}
@@ -129,7 +136,7 @@ type transferHandle struct {
 	h      *transfers
 	name   string
 	reader *os.File
-	upload *filemanager.PendingUpload
+	upload *transfer.LegacyUpload
 	mu     sync.Mutex
 	err    error
 }
@@ -167,7 +174,10 @@ func (t *transferHandle) Close() error {
 	if t.err == nil {
 		t.err = t.h.allowWrite()
 	}
-	return t.h.audit(t.name, "transfer.upload", errors.Join(t.err, t.upload.Finish(t.err == nil)))
+	if t.err == nil {
+		t.err = t.upload.Finish()
+	}
+	return t.h.audit(t.name, "transfer.upload", t.err)
 }
 
 func (h *transfers) Filecmd(r *sftp.Request) error { return os.ErrPermission }

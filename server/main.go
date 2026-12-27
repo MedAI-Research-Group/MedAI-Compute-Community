@@ -12,6 +12,7 @@ import (
 	nodeService "github.com/flipped-aurora/gin-vue-admin/server/service/computenode"
 	instanceService "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	appSystem "github.com/flipped-aurora/gin-vue-admin/server/service/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 
 	_ "go.uber.org/automaxprocs"
 	"go.uber.org/zap"
@@ -49,5 +50,6 @@ func main() {
 		global.GVA_LOG.Error("同步端口转发规则失败", zap.Error(err))
 	}
 	initialize.InitJumpbox()
+	go transfer.Run(context.Background())
 	core.RunServer()
 }

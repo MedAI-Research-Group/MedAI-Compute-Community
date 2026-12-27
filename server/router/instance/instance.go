@@ -13,6 +13,9 @@ func (s *InstanceRouter) InitInstanceRouter(Router *gin.RouterGroup, PublicRoute
 	instanceRouter := Router.Group("instance")
 	instanceRouter.Use(middleware.OperationRecord())
 	instanceRouterWithoutRecord := Router.Group("instance")
+	for _, method := range []string{"GET", "POST", "PUT"} {
+		instanceRouterWithoutRecord.Handle(method, "transfers", instanceApi.Transfers)
+	}
 	instanceRouterWithoutAuth := PublicRouter.Group("instance")
 	files.Register(instanceRouterWithoutRecord.Group("files"), instanceRouter.Group("files"), instanceApi.OpenWorkspace)
 	workDirectories := Router.Group("workDirectories")

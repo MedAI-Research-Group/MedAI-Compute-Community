@@ -7,6 +7,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/product"
 	port "github.com/flipped-aurora/gin-vue-admin/server/plugin/portforward/model"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 )
 
 func bizModel() error {
@@ -19,6 +20,8 @@ func bizModel() error {
 		instance.SSHKey{},
 		instance.WorkDirectory{},
 		instance.WorkDirectoryCopy{},
+		transfer.Record{},
+		transfer.Grant{},
 		instance.SystemDiskLimit{},
 		instance.StorageLimit{},
 		instance.StorageSnapshot{},

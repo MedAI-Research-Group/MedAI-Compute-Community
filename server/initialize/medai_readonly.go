@@ -42,13 +42,6 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&link).Error; err != nil {
 		return err
 	}
-	var menus []system.SysBaseMenu
-	if err := tx.Where("parent_id = 0 AND name IN ?", []string{"dashboard", "instance", "workDirectories", "datasets"}).Find(&menus).Error; err != nil {
-		return err
-	}
-	if len(menus) != 4 {
-		return fmt.Errorf("compute dashboard and instance menus must be seeded")
-	}
 	roles := []system.SysAuthority{
 		{AuthorityId: system.MedAILegacyAuthority, AuthorityName: "只读成员", ParentId: ptr(uint(0)), DefaultRouter: "dashboard"},
 		{AuthorityId: system.MedAIMemberAuthority, AuthorityName: "自助成员", ParentId: ptr(uint(0)), DefaultRouter: "dashboard"},
@@ -62,6 +55,17 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 			DoUpdates: clause.AssignmentColumns([]string{"authority_name", "default_router", "parent_id", "deleted_at"}),
 		}).Create(authority).Error; err != nil {
 			return err
+		}
+		names := []string{"dashboard", "instance", "workDirectories", "datasets"}
+		if authority.AuthorityId == system.MedAIMemberAuthority {
+			names = append(names, "models", "transfers")
+		}
+		var menus []system.SysBaseMenu
+		if err := tx.Where("parent_id = 0 AND name IN ?", names).Find(&menus).Error; err != nil {
+			return err
+		}
+		if len(menus) != len(names) {
+			return fmt.Errorf("missing compute menus for authority %d", authority.AuthorityId)
 		}
 		if err := tx.Model(authority).Association("SysBaseMenus").Replace(&menus); err != nil {
 			return err
@@ -93,6 +97,9 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 		}
 	}
 	for _, method := range []string{"GET", "POST", "PUT"} {
+		if err := ensureMedAIAPI(tx, system.SysApi{Path: "/instance/transfers", Method: method, ApiGroup: apiGroups["instance"], Description: "传输中心"}, false); err != nil {
+			return err
+		}
 		if err := ensureMedAIAPI(tx, system.SysApi{Path: "/instance/idle", Method: method, ApiGroup: apiGroups["instance"], Description: "实例闲置提醒"}, method == "PUT"); err != nil {
 			return err
 		}

@@ -212,29 +212,29 @@ func detachWorkDirectory(tx *gorm.DB, id *uint) error {
 	return tx.Model(&instanceModel.WorkDirectory{}).Where("id = ?", *id).Update("idle_since", time.Now()).Error
 }
 
-func (instanceService *InstanceService) OpenInstanceWorkDirectory(ctx context.Context, id, userID uint, admin bool) (*filemanager.Scope, error) {
+func (instanceService *InstanceService) OpenInstanceWorkDirectory(ctx context.Context, id, userID uint, admin bool) (*filemanager.Scope, uint, error) {
 	workDirectoryMu.Lock()
 	defer workDirectoryMu.Unlock()
 	db := global.GVA_DB.WithContext(ctx)
 	var inst instanceModel.Instance
 	if err := db.First(&inst, id).Error; err != nil {
 		if !admin && errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrWorkDirectoryAccess
+			return nil, 0, ErrWorkDirectoryAccess
 		}
-		return nil, err
+		return nil, 0, err
 	}
 	if !admin && value(inst.UserId) != int64(userID) {
-		return nil, ErrWorkDirectoryAccess
+		return nil, 0, ErrWorkDirectoryAccess
 	}
 	dir, err := ensureInstanceWorkDirectory(db, &inst)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	scope, err := openAuthorizedWorkDirectory(dir, userID, admin)
 	if err == nil {
 		markUsed(id)
 	}
-	return scope, err
+	return scope, dir.ID, err
 }
 
 func OpenWorkDirectory(ctx context.Context, id, userID uint, admin bool) (*filemanager.Scope, error) {

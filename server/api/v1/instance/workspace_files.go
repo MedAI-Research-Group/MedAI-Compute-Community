@@ -17,10 +17,10 @@ func (instanceApi *InstanceApi) OpenWorkspace(c *gin.Context, write bool) (*file
 		return nil, false
 	}
 	admin := utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority
-	scope, err := instanceService.OpenInstanceWorkDirectory(c.Request.Context(), uint(id), utils.GetUserID(c), admin)
+	scope, directory, err := instanceService.OpenInstanceWorkDirectory(c.Request.Context(), uint(id), utils.GetUserID(c), admin)
 	if err != nil {
 		respondWorkDirectoryError(c, err)
 		return nil, false
 	}
-	return checkedWorkspace(c, scope, write, admin)
+	return checkedWorkspace(c, scope, directory, write, admin)
 }

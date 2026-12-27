@@ -38,10 +38,11 @@ func (a *InstanceApi) OpenWorkDirectoryFiles(c *gin.Context, write bool) (*filem
 		respondWorkDirectoryError(c, err)
 		return nil, false
 	}
-	return checkedWorkspace(c, scope, write, admin)
+	return checkedWorkspace(c, scope, uint(id), write, admin)
 }
 
-func checkedWorkspace(c *gin.Context, scope *filemanager.Scope, write, admin bool) (*filemanager.Scope, bool) {
+func checkedWorkspace(c *gin.Context, scope *filemanager.Scope, directory uint, write, admin bool) (*filemanager.Scope, bool) {
+	c.Set("workspaceDirectoryID", directory)
 	claims := utils.GetUserInfo(c)
 	member := claims != nil && claims.IsSelfServiceMember()
 	// Cleanup requires a verified personal identity even when quota is offline.

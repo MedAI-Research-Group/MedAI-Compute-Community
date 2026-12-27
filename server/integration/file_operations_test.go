@@ -138,8 +138,22 @@ func (f fileFixture) testManage(t *testing.T) {
 	if err := form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	uploaded := f.call("POST", f.query("upload", ""), f.admin, form.FormDataContentType(), bytes.NewReader(body.Bytes()), nil)
-	expectFileResponse(t, uploaded, 0, nil)
+	send := func(parent string) *httptest.ResponseRecorder {
+		return f.call("POST", f.query("upload", parent), f.admin, form.FormDataContentType(), bytes.NewReader(body.Bytes()), nil)
+	}
+	if msg := expectFileResponse(t, send(""), 7, nil); !strings.Contains(msg, "传输中心") {
+		t.Fatal(msg)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "fixture.bin")); !os.IsNotExist(err) {
+		t.Fatal("unapproved multipart upload published")
+	}
+	// Without a hard quota only existing outputs may be downloaded.
+	if err := os.WriteFile(filepath.Join(f.dir, "fixture.bin"), rawBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	expectFileResponse(t, send("z-folder"), 7, nil)
+	uploaded := send("")
+	expectFileResponse(t, uploaded, 7, nil)
 	var audit struct{ List []struct{ Target string } }
 	event := f.call("GET", "/hostSystem/audit?requestId="+uploaded.Header().Get("X-Request-ID"), f.admin, "", nil, nil)
 	expectFileResponse(t, event, 0, &audit)

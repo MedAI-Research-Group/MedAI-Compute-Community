@@ -140,8 +140,10 @@ func drivePath(part string) bool {
 }
 
 func (s *Scope) allowed(name string) error {
-	if strings.HasPrefix(path.Base(name), stagingPrefix) {
-		return ErrRestricted
+	for _, part := range strings.Split(name, "/") {
+		if strings.HasPrefix(part, stagingPrefix) {
+			return ErrRestricted
+		}
 	}
 	if s.datasetPath != "" && name != "." {
 		for _, part := range strings.Split(name, "/") {

@@ -6,11 +6,14 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"path"
 	"strconv"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	files "github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sys/unix"
 )
@@ -161,7 +164,7 @@ func upload(c *gin.Context, scope *files.Scope) (files.Entry, error) {
 	if part.FormName() != "file" || part.FileName() == "" {
 		return files.Entry{}, files.ErrPath
 	}
-	return scope.Upload(c.Query("path"), part.FileName(), func(destination io.Writer) error {
+	write := func(destination io.Writer) error {
 		size, err := io.Copy(destination, io.LimitReader(part, files.UploadLimit+1))
 		if err != nil {
 			return err
@@ -177,7 +180,28 @@ func upload(c *gin.Context, scope *files.Scope) (files.Entry, error) {
 		}
 		_, err = io.Copy(io.Discard, c.Request.Body)
 		return err
-	})
+	}
+	parent := c.Query("path")
+	if _, workspace := c.Get("workspaceDirectoryID"); !workspace {
+		return scope.Upload(parent, part.FileName(), write)
+	}
+	base, err := files.UploadName(part.FileName())
+	if err != nil || (parent != "" && !fs.ValidPath(parent)) {
+		return files.Entry{}, files.ErrPath
+	}
+	name := path.Join(parent, base)
+	c.Set("auditFile", name)
+	u, err := transfer.OpenLegacy(c.Request.Context(), utils.GetUserID(c), c.GetUint("workspaceDirectoryID"), name)
+	if err != nil {
+		return files.Entry{}, err
+	}
+	if err = write(u); err != nil {
+		return files.Entry{}, err
+	}
+	if err = u.Finish(); err != nil {
+		return files.Entry{}, err
+	}
+	return files.Entry{Name: base, Path: name, Size: u.Size()}, nil
 }
 
 func respond(c *gin.Context, result any, err error) {
@@ -189,6 +213,9 @@ func respond(c *gin.Context, result any, err error) {
 	case reason != "":
 		c.Set("auditReason", reason)
 		response.FailWithMessage(message, c)
+	case errors.Is(err, transfer.ErrLegacyUpload):
+		c.Set("auditReason", "transfer_denied")
+		response.FailWithMessage(transfer.ErrLegacyUpload.Error(), c)
 	case errors.Is(err, files.ErrConflict):
 		c.JSON(http.StatusConflict, response.Response{Code: response.ERROR, Msg: err.Error()})
 	case errors.As(err, &oversized), errors.Is(err, files.ErrUploadLimit):

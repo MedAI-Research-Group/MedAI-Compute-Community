@@ -43,6 +43,10 @@ var computeActions = map[string]string{
 
 func auditAction(route, method string) string {
 	switch {
+	case route == "/instance/transfers" && method == "PUT":
+		return "transfer.chunk"
+	case route == "/instance/transfers" && method == "POST":
+		return "transfer.change"
 	case route == "/hostSystem/networkPolicy" && method == "POST":
 		return "network.allow"
 	case route == "/hostSystem/networkPolicy" && method == "DELETE":
@@ -233,6 +237,15 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 		}
 		if node != 0 && device != "" {
 			e.Target = fmt.Sprintf("gpu/%d/%s", node, fingerprint(strings.ToLower(device)))
+		}
+	case route == "/instance/transfers":
+		if id != 0 {
+			e.Target = fmt.Sprintf("transfer/%d", id)
+		}
+		e.OwnerID = c.GetUint("auditOwnerID")
+		switch action := c.GetString("transferAction"); action {
+		case "submit", "approve", "reject", "withdraw", "start", "pause", "retry", "cancel", "finish", "inspect", "browse", "grant", "revoke", "chunk":
+			e.Action = "transfer." + action
 		}
 	case route == "/instance/gpuUsage":
 		// Successful grants and revocations are audited in the permission transaction.

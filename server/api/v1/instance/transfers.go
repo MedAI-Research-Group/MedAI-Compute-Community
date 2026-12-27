@@ -1,0 +1,155 @@
+package instance
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
+	"github.com/gin-gonic/gin"
+)
+
+func (*InstanceApi) Transfers(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	claims := utils.GetUserInfo(c)
+	if claims == nil || claims.BaseClaims.ID == 0 || claims.AuthorityId != system.MedAIAdminAuthority && !claims.IsSelfServiceMember() {
+		response.NoPermission(c)
+		return
+	}
+	actor, admin := claims.BaseClaims.ID, claims.AuthorityId == system.MedAIAdminAuthority
+	var data any
+	var err error
+	switch c.Request.Method {
+	case http.MethodGet:
+		data, err = transferList(c, actor, admin)
+	case http.MethodPost:
+		data, err = transferAction(c, actor, admin)
+	case http.MethodPut:
+		data, err = transferChunk(c, actor)
+	default:
+		response.NoPermission(c)
+		return
+	}
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(data, c)
+}
+
+// A reviewer may see application metadata, not the applicant's private tree.
+func transferView(j transfer.Job, actor uint, detail bool) transfer.Job {
+	if !detail {
+		j.Events = nil
+	}
+	if actor != j.OwnerID {
+		j.SourcePath, j.Destination, j.Result, j.Run, j.Digest = "", "", "", "", ""
+	}
+	if !detail || actor != j.OwnerID {
+		j.Files = nil
+	}
+	j.IndexHash = ""
+	return j
+}
+
+func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
+	ctx := c.Request.Context()
+	if raw, ok := c.GetQuery("id"); ok {
+		id, err := utils.ParseComputeID(raw)
+		if err != nil || id == 0 {
+			return nil, errors.New("任务编号无效")
+		}
+		c.Set("auditID", id)
+		j, err := transfer.Get(ctx, actor, admin, id)
+		return transferView(j, actor, true), err
+	}
+	jobs, err := transfer.List(ctx, actor, admin)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := range jobs {
+		jobs[i] = transferView(j, actor, false)
+	}
+	sources, err := transfer.Grants(ctx, actor, admin)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []struct {
+		ID   uint   `json:"id"`
+		Name string `json:"name"`
+	}
+	if global.GVA_DB.WithContext(ctx).Model(&model.WorkDirectory{}).Select("id", "name").Where("owner_id = ?", actor).Order("id").Find(&dirs).Error != nil {
+		return nil, errors.New("工作目录不可用")
+	}
+	return gin.H{"jobs": jobs, "sources": sources, "directories": dirs, "space": transfer.Space(ctx, actor, admin), "chunkSize": transfer.ChunkSize}, nil
+}
+
+func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {
+	ctx := c.Request.Context()
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<20)
+	var r transfer.Request
+	if c.ShouldBindJSON(&r) != nil {
+		return nil, errors.New("请检查申请信息和文件清单")
+	}
+	switch r.Action {
+	case "submit", "approve", "reject", "withdraw", "start", "pause", "retry", "cancel", "finish", "inspect", "browse", "grant", "revoke":
+		c.Set("transferAction", r.Action)
+		c.Set("auditID", r.ID)
+	default:
+		return nil, errors.New("不支持的传输操作")
+	}
+	switch r.Action {
+	case "inspect":
+		files, folder, err := transfer.Preview(ctx, actor, r)
+		return gin.H{"files": files, "folder": folder}, err
+	case "browse":
+		entries, err := transfer.Browse(ctx, actor, r)
+		return gin.H{"entries": entries}, err
+	case "grant", "revoke":
+		if !admin {
+			return nil, errors.New("仅管理员可管理来源")
+		}
+		if r.Action == "revoke" {
+			return gin.H{}, transfer.RevokeSource(ctx, r.ID)
+		}
+		grant, err := transfer.GrantSource(ctx, r)
+		c.Set("auditID", grant.ID)
+		return grant, err
+	}
+	j, err := transfer.Action(ctx, actor, admin, r)
+	if err == nil {
+		c.Set("auditID", j.ID)
+		c.Set("auditOwnerID", j.OwnerID)
+	}
+	return transferView(j, actor, true), err
+}
+
+func transferChunk(c *gin.Context, actor uint) (any, error) {
+	ctx := c.Request.Context()
+	id, e1 := utils.ParseComputeID(c.Query("id"))
+	index, e2 := strconv.Atoi(c.Query("file"))
+	offset, e3 := strconv.ParseInt(c.Query("offset"), 10, 64)
+	bad := errors.New("分片参数无效或超出限制")
+	if e1 != nil || e2 != nil || e3 != nil || id == 0 || offset < 0 || index < 0 || c.Request.ContentLength > transfer.ChunkSize || c.ContentType() != "application/octet-stream" {
+		return nil, bad
+	}
+	c.Set("auditID", id)
+	c.Set("transferAction", "chunk")
+	j, err := transfer.Get(ctx, actor, false, id)
+	if err != nil || j.Source != "local" || j.State != "running" || j.ApprovedBy == 0 || j.ExpiresAt == nil || !time.Now().Before(*j.ExpiresAt) || index >= len(j.Files) || offset > j.Files[index].Received {
+		return nil, errors.New("需先获得审批并开始同一任务")
+	}
+	b, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, transfer.ChunkSize))
+	if err != nil {
+		return nil, bad
+	}
+	n, err := transfer.Chunk(ctx, actor, id, index, offset, b)
+	return gin.H{"received": n}, err
+}

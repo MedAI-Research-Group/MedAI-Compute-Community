@@ -18,6 +18,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -40,7 +41,7 @@ func testOpenSSHTransfers(t *testing.T, addr *net.TCPAddr, host ssh.PublicKey, a
 	}
 	must(os.Mkdir(dir.Path, 0700))
 	db := global.GVA_DB
-	must(db.AutoMigrate(&instance.WorkDirectory{}))
+	must(db.AutoMigrate(&instance.WorkDirectory{}, &transfer.Record{}))
 	must(db.Create(&dir).Error)
 	must(db.Model(&inst).Update("work_directory_id", dir.ID).Error)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -74,8 +75,10 @@ func testOpenSSHTransfers(t *testing.T, addr *net.TCPAddr, host ssh.PublicKey, a
 	}
 	body := bytes.Repeat([]byte("synthetic-private-content\x00"), 32000)
 	write("source", body)
-	run("sftp", "put source secret.bin\nget secret.bin result\nbye\n", target)
-	run("scp", "", "source", target+":second.bin")
+	// Without enforced quotas neither protocol can create or replace a file.
+	write("medai-tianqi-test/secret.bin", body)
+	write("medai-tianqi-test/second.bin", body)
+	run("sftp", "get secret.bin result\nbye\n", target)
 	run("scp", "", target+":second.bin", "result2")
 	for _, file := range []string{"result", "result2", "medai-tianqi-test/secret.bin", "medai-tianqi-test/second.bin"} {
 		data, err := os.ReadFile(filepath.Join(root, file))
@@ -95,65 +98,22 @@ func testOpenSSHTransfers(t *testing.T, addr *net.TCPAddr, host ssh.PublicKey, a
 		return client, remote
 	}
 	conn, remote := open()
+	for _, name := range []string{"unapproved.bin", "secret.bin", "second.bin"} {
+		if _, err := remote.Create(name); err == nil {
+			t.Fatal("unapproved upload or replay accepted", name)
+		}
+	}
 	must(os.Symlink(id, filepath.Join(dir.Path, "outside")))
 	for _, name := range []string{"outside", "../key", "/etc/passwd", "/datasets/sample"} {
 		if _, err := remote.Open(name); err == nil {
 			t.Fatalf("exposed %s", name)
 		}
 	}
-	partial, err := remote.OpenFile("secret.bin", os.O_WRONLY|os.O_TRUNC|os.O_CREATE)
-	must(err)
-	_, err = partial.Write([]byte("partial"))
-	must(err)
-	must(conn.Close())
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		entries, err := os.ReadDir(dir.Path)
-		must(err)
-		if len(entries) == 3 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("abandoned staging file")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	_, remote = open()
+	must(remote.Close())
+	conn.Close()
 	data, err := os.ReadFile(filepath.Join(dir.Path, "secret.bin"))
 	must(err)
 	if !bytes.Equal(data, body) {
-		t.Fatal("aborted upload replaced original")
+		t.Fatal("unapproved upload replaced original")
 	}
-	retry, err := remote.OpenFile("secret.bin", os.O_WRONLY|os.O_TRUNC|os.O_CREATE)
-	must(err)
-	_, err = retry.Write([]byte("retry"))
-	must(err)
-	must(retry.Close())
-	data, err = os.ReadFile(filepath.Join(dir.Path, "secret.bin"))
-	must(err)
-	if string(data) != "retry" {
-		t.Fatal("retry failed")
-	}
-	failed, err := remote.OpenFile("secret.bin", os.O_WRONLY|os.O_TRUNC|os.O_CREATE)
-	must(err)
-	if _, err := failed.WriteAt([]byte("bad offset"), 1<<63-1); err == nil {
-		t.Fatal("invalid write succeeded")
-	}
-	if err := failed.Close(); err == nil {
-		t.Fatal("failed upload committed")
-	}
-	revoked, err := remote.OpenFile("secret.bin", os.O_WRONLY|os.O_TRUNC|os.O_CREATE)
-	must(err)
-	_, err = revoked.Write([]byte("revoked"))
-	must(err)
-	must(db.Delete(&cred).Error)
-	if err := revoked.Close(); err == nil {
-		t.Fatal("revoked credential committed upload")
-	}
-	data, err = os.ReadFile(filepath.Join(dir.Path, "secret.bin"))
-	must(err)
-	if string(data) != "retry" {
-		t.Fatal("failed upload damaged original")
-	}
-	must(remote.Close())
 }
