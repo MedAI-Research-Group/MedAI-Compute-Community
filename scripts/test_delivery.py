@@ -22,9 +22,16 @@ class DeliveryTest(unittest.TestCase):
         key = Fernet.generate_key()
         (root / "key").write_bytes(key)
         (root / "REVISION").write_text(self.sha + "\n")
+        (root / "bin").mkdir()
+        checksums = []
+        for name, path in [("server", "bin/server"), ("source.tar.gz", "source.tar.gz")]:
+            (root / path).write_bytes(b"cloud")
+            checksums.append(f"{hashlib.sha256(b'cloud').hexdigest()}  {name}\n")
+        (root / "SHA256SUMS").write_text("".join(checksums))
         archive = root / f"medai-tianqi-{self.sha}.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             tar.add(root / "REVISION", "REVISION")
+            tar.add(root / "SHA256SUMS", "SHA256SUMS")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         (root / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
         with patch.dict(os.environ, DELIVERY_KEY=key.decode(), GITHUB_SHA=self.sha,
@@ -67,6 +74,13 @@ class DeliveryTest(unittest.TestCase):
         delivery.pull()
         self.assertEqual(marker.read_text(), "10 1\n")
         self.assertFalse(self.calls.exists())
+
+    def test_same_commit_different_binary(self):
+        (self.root / "REVISION").write_text(self.sha)
+        (self.root / "bin/server").write_bytes(b"local")
+        with self.assertRaises(subprocess.CalledProcessError):
+            delivery.pull()
+        self.assertEqual(self.calls.read_text(), "called\n")
 
 
 if __name__ == "__main__":

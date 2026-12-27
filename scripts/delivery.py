@@ -38,11 +38,42 @@ def publish(package, site):
 
 
 def fetch(name, limit):
-    return subprocess.check_output([
-        "curl", "--fail", "--silent", "--show-error", "--connect-timeout", "10",
-        "--max-time", "180", "--retry", "2", "--retry-all-errors",
-        "--max-filesize", str(limit), f"{SITE}/{name}",
-    ])
+    # curl can truncate a file before a retry, but cannot retract partial stdout.
+    with tempfile.TemporaryDirectory(dir=STATE) as temp:
+        target = Path(temp) / "download"
+        subprocess.run([
+            "curl", "--fail", "--silent", "--show-error", "--connect-timeout", "10",
+            "--max-time", "180", "--retry", "2", "--retry-all-errors",
+            "--max-filesize", str(limit), "--output", target, f"{SITE}/{name}",
+        ], check=True)
+        return target.read_bytes()
+
+
+def installed(contents, sha):
+    if (ROOT / "REVISION").read_text().strip() != sha:
+        return False
+    # A manual build can have the same revision but different files. The host
+    # customizes index.html and retains extra assets from the previous version.
+    checksums = {}
+    for line in contents.extractfile("SHA256SUMS").read().decode().splitlines():
+        digest, name = line.split("  ", 1)
+        checksums[name] = digest
+    if not {"server", "source.tar.gz"} <= checksums.keys():
+        raise ValueError("Incomplete release manifest")
+    for name, digest in checksums.items():
+        if name == "web/index.html":
+            continue
+        if name not in ("server", "REVISION", "source.tar.gz") and not name.startswith("web/"):
+            raise ValueError("Unexpected release file")
+        if ".." in Path(name).parts:
+            raise ValueError("Invalid release path")
+        path = ROOT / ("bin/server" if name == "server" else name)
+        if not path.is_file():
+            return False
+        with path.open("rb") as src:
+            if hashlib.file_digest(src, "sha256").hexdigest() != digest:
+                return False
+    return True
 
 
 def pull():
@@ -61,22 +92,21 @@ def pull():
 
     with tempfile.TemporaryDirectory(dir=STATE) as temp:
         stage = Path(temp)
-        current = (ROOT / "REVISION").read_text().strip()
         archive = stage / "release.tar.gz"
-        if sha != current:
-            payload = fetch(f"{digest}.bin", LIMIT)
-            if hashlib.sha256(payload).hexdigest() != digest:
-                raise ValueError("Wrong release digest")
-            archive.write_bytes(cipher.decrypt(payload))
-            with tarfile.open(archive, "r:gz") as contents:
-                if contents.extractfile("REVISION").read(42) != (sha + "\n").encode():
-                    raise ValueError("Wrong release revision")
+        payload = fetch(f"{digest}.bin", LIMIT)
+        if hashlib.sha256(payload).hexdigest() != digest:
+            raise ValueError("Wrong release digest")
+        archive.write_bytes(cipher.decrypt(payload))
+        with tarfile.open(archive, "r:gz") as contents:
+            if contents.extractfile("REVISION").read(42) != (sha + "\n").encode():
+                raise ValueError("Wrong release revision")
+            matches = installed(contents, sha)
 
         # Retry transport failures, but never loop on a failed service restart.
         record = stage / "attempted"
         record.write_text(f"{run} {attempt}\n")
         record.replace(marker)
-        if sha != current:
+        if not matches:
             print(f"Installing {sha} from run {run}, attempt {attempt}", flush=True)
             subprocess.run(["bash", CONFIG / "deploy.sh", archive], check=True)
 
