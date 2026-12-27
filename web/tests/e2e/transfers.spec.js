@@ -1,0 +1,211 @@
+import { createHash } from 'node:crypto'
+import { test, expect, signIn } from './fixtures.js'
+
+const ok = (route, data) => route.fulfill({ json: { code: 0, data } })
+const overview = {
+  directories: [{ id: 12, name: '闲置训练目录' }],
+  space: { private: 2 ** 30, workspace: 2 ** 29 }, chunkSize: 3,
+  sources: [
+    { id: 2, ownerId: 1, label: '历史资料', source: 'server' },
+    { id: 3, ownerId: 1, label: '远程归档', source: 'remote' }
+  ]
+}
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+async function open(page, jobs, handle) {
+  await page.route('**/api/instance/transfers**', route => {
+    const request = route.request()
+    const params = new URL(request.url()).searchParams
+    if (request.method() === 'GET') {
+      return ok(route, params.has('id') ? jobs.find(job => job.id === Number(params.get('id'))) : { ...overview, jobs })
+    }
+    return handle(route, request.method() === 'POST' ? request.postDataJSON() : null, params)
+  })
+  await signIn(page)
+  await page.goto('/#/layout/transfers')
+}
+const local = { name: 'weights.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('abcdefg') }
+const manifest = { path: local.name, size: 7, sha256: createHash('sha256').update(local.buffer).digest('hex') }
+
+test.describe('成员传输', () => {
+  test.use({ role: 'member' })
+  test('本地申请只登记摘要，待审可撤回', async ({ page }) => {
+    const jobs = []
+    const actions = []
+    await open(page, jobs, (route, data) => {
+      actions.push(data)
+      if (data?.action === 'submit') jobs.push({ ...data, id: 11, ownerId: 1, state: 'pending', size: 7 })
+      if (data?.action === 'withdraw') jobs[0].state = 'withdrawn'
+      return ok(route, jobs[0])
+    })
+    await button(page, '新建传输').click()
+    await page.getByLabel('选择文件', { exact: true }).setInputFiles(local)
+    await page.getByLabel('资源名称').fill('影像样本')
+    await page.getByLabel('申请用途').fill('复现实验')
+    await page.getByLabel(/已取得授权/).check()
+    await button(page, '提交申请').click()
+    await expect(page.getByText('尚未传输')).toBeVisible()
+    expect(actions).toEqual([expect.objectContaining({ action: 'submit', kind: 'dataset', confirmed: true, files: [manifest] })])
+    await button(page, '撤回').click()
+    await expect(page.getByRole('article').getByText('已撤回', { exact: true })).toBeVisible()
+  })
+})
+
+test.describe('本地断点', () => {
+  test.use({ role: 'member', viewport: { width: 390, height: 844 } })
+  test('刷新后核对原件，从已收到的字节续传并打开结果', async ({ page }) => {
+    const job = { id: 14, ownerId: 1, name: '模型', source: 'local', kind: 'model', state: 'waiting',
+      size: 7, version: 'v1', files: [{ ...manifest, received: 0 }] }
+    const calls = []
+    await open(page, [job], (route, data, params) => {
+      if (data) {
+        calls.push(data.action)
+        job.state = data.action === 'finish' ? 'done' : 'running'
+        if (job.state === 'done') job.result = '/layout/models?versionId=22'
+        return ok(route, job)
+      }
+      calls.push([params.get('offset'), route.request().postDataBuffer().toString()])
+      if (calls.length === 3) return route.abort()
+      job.received = job.files[0].received += route.request().postDataBuffer().length
+      return ok(route, { received: job.received })
+    })
+    await button(page, '详情').click()
+    const input = page.getByLabel('选择文件', { exact: true })
+    await input.setInputFiles({ ...local, buffer: Buffer.from('1234567') })
+    await expect(page.getByText(/与申请清单不符/)).toBeVisible()
+    expect(calls).toEqual([])
+    await input.setInputFiles(local)
+    await button(page, '开始上传').click()
+    await expect(page.getByText(/上传中断/)).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('heading', { name: '模型 · #14' })).toBeVisible()
+    await input.setInputFiles(local)
+    await button(page, '继续上传').click()
+    await expect(page.getByRole('link', { name: '打开结果' })).toHaveAttribute('href', '#/layout/models?versionId=22')
+    expect(calls).toEqual(['start', ['0', 'abc'], ['3', 'def'], ['3', 'def'], ['6', 'g'], 'finish'])
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(390)
+  })
+})
+
+test.describe('服务器来源', () => {
+  test.use({ role: 'member' })
+  for (const [source, id, kind] of [['remote', 3, 'workspace'], ['server', 2, 'dataset'], ['workspace', 12, 'model']]) {
+    test(source + ' 选择授权来源并核对清单', async ({ page }) => {
+      const jobs = []
+      const actions = []
+      await open(page, jobs, (route, data) => {
+        actions.push(data)
+        if (data.action === 'browse') return ok(route, { entries: [{ name: 'sample.zip', size: 7, isDir: false }] })
+        if (data.action === 'inspect') return ok(route, { files: [{ ...manifest, path: 'sample.zip' }], folder: false })
+        jobs.push({ ...data, id: 2, state: 'pending', size: 7, ownerId: 1 })
+        return ok(route, jobs[0])
+      })
+      await page.goto('/#/layout/transfers?kind=' + kind + '&source=' + source + '&name=sample&version=3')
+      await expect(page.getByLabel('目标类型')).toHaveValue(kind)
+      await page.getByLabel('来源范围').selectOption(String(id))
+      await button(page, '浏览目录').click()
+      await button(page, 'sample.zip').click()
+      await button(page, '核对清单').click()
+      if (kind === 'workspace') {
+        await page.getByLabel('目标工作目录').selectOption('12')
+        await page.getByLabel('相对落点').fill('archive/sample.zip')
+      }
+      if (kind === 'dataset') {
+        await page.getByLabel('解压入库').check()
+        await page.getByLabel('解压上限').fill('100')
+      }
+      await page.getByLabel('申请用途').fill('验证模型')
+      await page.getByLabel(/已取得授权/).check()
+      await button(page, '提交申请').click()
+      await expect(page.getByText('尚未传输')).toBeVisible()
+      expect(actions.map(a => a.action)).toEqual(['browse', 'inspect', 'submit'])
+      expect(actions[2]).toMatchObject({ source, sourceId: id, sourcePath: 'sample.zip', kind,
+        ...(kind === 'workspace' ? { directoryId: 12, destination: 'archive/sample.zip' } : { version: '3' }),
+        ...(kind === 'dataset' ? { extract: true, expandedSize: 100 } : {}) })
+    })
+  }
+})
+
+test.describe('审批和来源授权', () => {
+  test.use({ role: 'admin' })
+  test('驳回需要原因，批准后服务器进入后台传输', async ({ page }) => {
+    const jobs = ['待补资料', '历史权重'].map((name, i) => ({
+      id: i + 7, owner: 'member', ownerId: 44, name, state: 'pending', kind: 'model', version: '1',
+      reason: '对照实验', confirmed: true, source: 'server', size: 7, visibility: 'private'
+    }))
+    const decisions = []
+    await open(page, jobs, (route, data) => {
+      decisions.push(data)
+      const item = jobs.find(j => j.id === data.id)
+      item.state = data.action === 'approve' ? 'running' : 'rejected'
+      item.rejection = data.reason
+      return ok(route, item)
+    })
+    await button(page, '详情').first().click()
+    await expect(button(page, '驳回')).toBeDisabled()
+    await page.getByLabel('驳回原因').fill('请补充脱敏说明')
+    await button(page, '驳回').click()
+    await expect(page.getByText(/驳回原因.*请补充脱敏说明/)).toBeVisible()
+    await button(page, '返回列表').click()
+    await page.getByLabel('审批视图').selectOption('pending')
+    await expect(page.getByRole('article')).toHaveCount(1)
+    await button(page, '详情').click()
+    await button(page, '批准').click()
+    await expect(page.getByText('传输中', { exact: true })).toBeVisible()
+    expect(decisions.map(d => [d.id, d.action, d.reason])).toEqual([[7, 'reject', '请补充脱敏说明'], [8, 'approve', '']])
+  })
+  test('配置别名登记及撤销，表单不要求主机密码', async ({ page }) => {
+    const actions = []
+    await open(page, [], (route, data) => { actions.push(data); return ok(route, {}) })
+    await button(page, '来源授权').click()
+    await page.getByLabel('成员账号 ID').fill('24')
+    await page.getByLabel('来源类型').selectOption('remote')
+    await page.getByLabel('显示名称').fill('课题组存档')
+    await page.getByLabel('配置别名').fill('archive')
+    await page.getByLabel('允许的相对目录').fill('export')
+    await button(page, '登记来源').click()
+    await expect.poll(() => actions.length).toBe(1)
+    expect(actions[0]).toEqual({ action: 'grant', source: 'remote', ownerId: 24, profile: 'archive', label: '课题组存档', path: 'export' })
+    await button(page, '撤销授权').first().click()
+    await button(page, '确定').click()
+    await expect.poll(() => actions[1]).toEqual({ action: 'revoke', id: 2 })
+  })
+})
+
+test.describe('重提和取消', () => {
+  test.use({ role: 'member' })
+  test('驳回后创建关联申请并保留原任务', async ({ page }) => {
+    const jobs = [{ id: 15, ownerId: 1, state: 'rejected', rejection: '请补充用途', name: '样本', version: '2',
+      resourceId: '67', kind: 'dataset', source: 'local', reason: '实验', files: [manifest] }]
+    await open(page, jobs, (route, data) => {
+      jobs.push({ ...data, id: 16, ownerId: 1, state: 'pending' })
+      return ok(route, jobs[1])
+    })
+    await button(page, '详情').click()
+    await button(page, '修改并重新申请').click()
+    await expect(page.getByLabel('资源名称')).toHaveValue('样本')
+    await page.getByLabel('选择文件', { exact: true }).setInputFiles(local)
+    await page.getByLabel('申请用途').fill('模型复现与对照')
+    await page.getByLabel(/已取得授权/).check()
+    await button(page, '提交申请').click()
+    await expect(page.getByRole('article')).toHaveCount(2)
+    expect(jobs[1]).toMatchObject({ priorId: 15, kind: 'dataset', resourceId: '67', version: '2', reason: '模型复现与对照' })
+    expect(jobs[0].state).toBe('rejected')
+  })
+  test('暂停和继续同一服务器任务，取消需要确认', async ({ page }) => {
+    const job = { id: 66, ownerId: 1, state: 'running', name: '迁移', source: 'remote', kind: 'dataset', size: 7, received: 3 }
+    const actions = []
+    await open(page, [job], (route, data) => {
+      actions.push(data.action)
+      job.state = { pause: 'paused', retry: 'running', cancel: 'cancelled' }[data.action]
+      return ok(route, job)
+    })
+    await button(page, '详情').click()
+    await button(page, '暂停').click()
+    await button(page, '继续传输').click()
+    await expect(button(page, '暂停')).toBeVisible()
+    await button(page, '取消传输').click()
+    await button(page, '确定').click()
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
+    expect(actions).toEqual(['pause', 'retry', 'cancel'])
+  })
+})

@@ -1,0 +1,49 @@
+<template>
+  <section class="panel">
+    <div class="row filters">
+      <input v-model.trim="search" type="search" placeholder="搜索任务名称" aria-label="搜索任务名称">
+      <select v-model="state" aria-label="按状态筛选">
+        <option value="">全部状态</option>
+        <option v-for="(name, key) in states" :key="key" :value="key">{{ name }}</option>
+      </select>
+      <select v-if="admin" v-model="view" aria-label="审批视图">
+        <option value="all">全部申请</option><option value="pending">待我审批</option><option value="reviewed">已处理</option>
+      </select>
+    </div>
+    <article v-for="item in filtered" :key="item.id" class="row task">
+      <div class="summary">
+        <strong>{{ item.name }}</strong>
+        <div class="hint">#{{ item.id }} · {{ sources[item.source] }} → {{ kinds[item.kind] }} {{ item.version }}
+          <span v-if="admin"> · {{ item.owner }}</span>
+        </div>
+      </div>
+      <div class="progress">
+        <progress :value="item.state === 'done' ? 1 : (item.received || 0) / (item.size || 1)" max="1" />
+        <small v-if="item.state === 'pending'">尚未传输</small>
+        <small v-else>{{ displayBytes(item.received || 0) }} / {{ displayBytes(item.size) }}</small>
+      </div>
+      <span class="status" :class="item.state">{{ states[item.state] }}</span>
+      <button v-if="item.ownerId === actor && item.state === 'pending'" :disabled="busy" @click="$emit('withdraw', item)">撤回</button>
+      <button @click="$emit('detail', item.id)">详情</button>
+    </article>
+    <div v-if="!filtered.length" class="empty">
+      <h3>{{ jobs.length ? '没有符合条件的任务' : '暂无传输任务' }}</h3>
+      <p class="hint">{{ jobs.length ? '请检查名称和筛选条件' : '新建传输，选择本地文件、工作目录或已授权的服务器来源。' }}</p>
+    </div>
+  </section>
+</template>
+<script setup>
+import { computed, ref } from 'vue'
+import { displayBytes } from '@/utils/hostFormat'
+import { kinds, sources, states } from './transfer'
+
+const props = defineProps({ jobs: Array, actor: Number, admin: Boolean, busy: Boolean })
+defineEmits(['withdraw', 'detail'])
+const search = ref('')
+const state = ref('')
+const view = ref('all')
+const filtered = computed(() => props.jobs.filter(j =>
+  (!search.value || j.name.toLowerCase().includes(search.value.toLowerCase())) &&
+  (!state.value || j.state === state.value) &&
+  (view.value === 'all' || (view.value === 'pending' ? j.state === 'pending' : j.approvedBy || j.state === 'rejected'))))
+</script>

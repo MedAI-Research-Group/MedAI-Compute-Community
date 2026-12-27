@@ -11,6 +11,7 @@ const pages = [
   { name: 'productSpec', title: '产品规格', component: () => import('@/view/product/productSpec/productSpec.vue') },
   { name: 'imageRegistry', title: '镜像库', component: () => import('@/view/imageregistry/imageRegistry/imageRegistry.vue') },
   { name: 'usersAccess', title: '用户与权限', component: () => import('@/view/superAdmin/usersAccess.vue') },
+  { name: 'transfers', title: '传输中心', component: () => import('@/view/transfers/index.vue') },
   { name: 'datasets', title: '数据集', component: () => import('@/view/datasets/index.vue') },
   { name: 'hostFiles', title: '文件', systemPath: 'files', component: () => import('@/view/hostSystem/files.vue') },
   { name: 'hostMonitor', title: '监控', systemPath: 'monitor', component: () => import('@/view/hostSystem/monitor.vue') },

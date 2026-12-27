@@ -1,0 +1,35 @@
+import { createSHA256 } from 'hash-wasm'
+import service from '@/utils/request'
+
+export const endpoint = '/instance/transfers'
+export async function request(action, fields = {}) {
+  const result = action
+    ? await service.post(endpoint, { ...fields, action }, { quiet: true, timeout: 600000 })
+    : await service.get(endpoint, { params: fields, quiet: true })
+  if (result.code !== 0) throw new Error(result.msg || '无法读取传输信息')
+  return result.data
+}
+
+export async function scan(files, progress, signal) {
+  const hasher = await createSHA256()
+  const block = 2 ** 20
+  const manifest = []
+  let bytes = 0
+  for (const file of files) {
+    const path = file.webkitRelativePath?.split('/').slice(1).join('/') || file.name
+    hasher.init()
+    for (let offset = 0; offset < file.size; offset += block) {
+      signal.throwIfAborted()
+      const buffer = await file.slice(offset, offset + block).arrayBuffer()
+      hasher.update(new Uint8Array(buffer))
+      progress(bytes += buffer.byteLength)
+    }
+    manifest.push({ path, size: file.size, sha256: hasher.digest() })
+  }
+  signal.throwIfAborted()
+  return manifest
+}
+export const kinds = { dataset: '数据集', model: '模型库', workspace: '工作目录' }
+export const sources = { local: '本地上传', workspace: '工作目录', server: '服务器目录', remote: '远程服务器' }
+export const states = { pending: '待审批', rejected: '已驳回', withdrawn: '已撤回', waiting: '待开始', running: '传输中',
+  paused: '已暂停', failed: '失败', verifying: '校验中', done: '已完成', cancelled: '已取消', expired: '已到期' }

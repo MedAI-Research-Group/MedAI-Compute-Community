@@ -53,20 +53,24 @@ func (f fileFixture) checkFileAudit(t *testing.T, requestID, action string, owne
 	}
 }
 
-// Runs inside the disposable project-quota Docker fixture only.
-func (f fileFixture) checkMemberWrites(t *testing.T, id, owner uint, name, token string) {
-	f.id = id
-	var dir uint
+func (f fileFixture) assignedDirectory(t *testing.T, token string, id uint) uint {
+	t.Helper()
+
 	for _, d := range f.workDirectories(t, token).Directories {
 		for _, inst := range d.Instances {
 			if inst.ID == id {
-				dir = d.ID
+				return d.ID
 			}
 		}
 	}
-	if dir == 0 {
-		t.Fatal("missing assigned workspace")
-	}
+	t.Fatal("missing assigned workspace")
+	return 0
+}
+
+// Runs inside the disposable project-quota Docker fixture only.
+func (f fileFixture) checkMemberWrites(t *testing.T, id, owner uint, name, token string) {
+	f.id = id
+	dir := f.assignedDirectory(t, token, id)
 	_, other := f.memberLogin(t)(1)
 	for _, endpoint := range []string{f.query("delete", ""), workDirectoryFile(dir, "delete", "")} {
 		expectFileResponse(t, f.json("DELETE", endpoint, other, map[string]string{"path": "member-result"}), 7, nil)
@@ -92,8 +96,12 @@ func (f fileFixture) checkMemberWrites(t *testing.T, id, owner uint, name, token
 		return f.call("POST", f.query("upload", ""), token, form.FormDataContentType(), &body, nil)
 	}
 	const sample = "private test data"
+	expectFileResponse(t, upload("sample.txt", sample), 7, nil)
+	f.approveUpload(t, token, dir, "sample.txt", []byte(sample))
 	up := upload("sample.txt", sample)
 	expectFileResponse(t, up, 0, nil)
+	expectFileResponse(t, upload("sample.txt", "overwrite"), 7, nil)
+	expectFileResponse(t, f.json("POST", transferRoute, token, workspaceUpload(dir, "sample.txt", []byte("overwrite"))), 7, nil)
 	f.checkFileAudit(t, up.Header().Get("X-Request-ID"), "file.upload", owner, "sample.txt", sample)
 	expectFileResponse(t, f.json("POST", f.query("mkdir", ""), token, map[string]string{"path": "results"}), 0, nil)
 	for _, target := range []string{"../outside", "/data/escape", "results/../escape"} {
@@ -140,12 +148,14 @@ func (f fileFixture) checkMemberWrites(t *testing.T, id, owner uint, name, token
 	}
 	set(2)
 	dockerOutput(t, "exec", name, "python3", "-c", "import os; f=open('/data/fill','wb'); os.posix_fallocate(f.fileno(),0,1100<<20)")
+	overflow := strings.Repeat("x", 65536)
+	f.approveUpload(t, token, dir, "overflow", []byte(overflow))
 	set(nil)
 	edit := map[string]string{"path": path, "content": "after cleanup"}
-	for _, res := range []*httptest.ResponseRecorder{upload("overflow", strings.Repeat("x", 65536)), f.json("PUT", f.query("content", ""), token, edit)} {
-		if msg := expectFileResponse(t, res, 7, nil); !strings.Contains(msg, "清理") {
-			t.Fatal(msg)
-		}
+	expectFileResponse(t, upload("overflow", overflow), 7, nil)
+	res := f.json("PUT", f.query("content", ""), token, edit)
+	if msg := expectFileResponse(t, res, 7, nil); !strings.Contains(msg, "清理") {
+		t.Fatal(msg)
 	}
 	if read() != kept {
 		t.Fatal("quota rejection damaged original")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
@@ -112,7 +113,14 @@ func (r *Record) finish(ctx context.Context) error {
 		}
 	}
 	if j.Kind == "workspace" {
-		j.Result = fmt.Sprintf("/layout/workDirectories?directoryId=%d&path=%s", j.DirectoryID, url.QueryEscape(j.Destination))
+		dir := j.Destination
+		if !j.Folder {
+			dir = path.Dir(dir)
+			if dir == "." {
+				dir = ""
+			}
+		}
+		j.Result = fmt.Sprintf("/layout/workDirectories?directoryId=%d&path=%s", j.DirectoryID, url.QueryEscape(dir))
 	} else {
 		a, ok := libraries[j.Kind]
 		if !ok {

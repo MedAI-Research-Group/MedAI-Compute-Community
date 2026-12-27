@@ -44,7 +44,7 @@
       <el-table v-loading="loading" :data="visibleRows" row-key="ID" :empty-text="emptyText">
         <el-table-column label="目录名称" min-width="155">
           <template #default="{ row }">
-            <el-button type="primary" link class="directory-name" :title="row.name" @click="browserDirectory = row">{{ row.name }}</el-button>
+            <el-button type="primary" link class="directory-name" :title="row.name" @click="openBrowser(row)">{{ row.name }}</el-button>
           </template>
         </el-table-column>
         <el-table-column v-if="user.isAdmin" label="归属成员" min-width="120">
@@ -97,7 +97,9 @@
 
     <el-dialog :model-value="Boolean(browserDirectory)" :title="browserDirectory?.name" width="min(1100px, 96vw)"
       :before-close="closeBrowser" destroy-on-close>
-      <FileManager v-if="browserDirectory" :key="browserDirectory.ID" ref="browser" :work-directory-id="browserDirectory.ID" :writable="user.isAdmin || (user.isSelfServiceMember && browserDirectory.ownerId === user.userInfo.ID)" />
+      <FileManager v-if="browserDirectory" :key="browserDirectory.ID + ':' + browserPath" ref="browser"
+        :initial-path="browserPath" :work-directory-id="browserDirectory.ID"
+        :writable="user.isAdmin || (user.isSelfServiceMember && browserDirectory.ownerId === user.userInfo.ID)" />
     </el-dialog>
 
     <el-dialog v-if="user.isAdmin" :model-value="Boolean(editor)" :title="editor?.kind === 'owner' ? '设置归属' : '复制工作目录'"
@@ -147,7 +149,8 @@
 
 <script setup>
 import StorageQuota from './StorageQuota.vue'
-import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { assignWorkDirectory, copyWorkDirectory, deleteWorkDirectory, getWorkDirectories, getWorkDirectoryCopies } from '@/api/workDirectories'
 import FileManager from '@/components/fileManager/index.vue'
@@ -163,6 +166,8 @@ const loadError = ref('')
 const historyError = ref('')
 const historyOpen = ref(false)
 const browserDirectory = shallowRef()
+const browserPath = ref('')
+const route = useRoute()
 const browser = ref()
 const editor = shallowRef(null)
 const selectedOwner = ref()
@@ -270,6 +275,28 @@ function openHistory() {
   historyOpen.value = true
   void refresh(true)
 }
+
+function openBrowser(directory, path = '') {
+  browserPath.value = path
+  browserDirectory.value = directory
+}
+
+onBeforeRouteUpdate(async (to, from) => {
+  if (to.query.directoryId !== from.query.directoryId || to.query.path !== from.query.path) {
+    return browser.value?.confirmDiscard()
+  }
+})
+watch([() => !!overview.value, () => route.query.directoryId, () => route.query.path], ([ready, id, path]) => {
+  if (!ready) return
+  if (id == null) return openBrowser(undefined)
+  const directory = typeof id === 'string' && /^[1-9]\d*$/.test(id) && directoriesById.value.get(Number(id))
+  if (!directory || (path != null && typeof path !== 'string')) {
+    openBrowser(undefined)
+    ElMessage.warning('无法打开传输结果，请检查工作目录和路径')
+    return
+  }
+  openBrowser(directory, path || '')
+})
 
 async function closeBrowser(done) {
   if (browser.value && !await browser.value.confirmDiscard()) return

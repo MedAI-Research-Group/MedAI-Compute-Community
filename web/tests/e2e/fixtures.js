@@ -43,6 +43,7 @@ const memberMenu = [
   menuItem('dashboard', '仪表盘', 'Odometer'),
   menuItem('instance', '实例管理', 'Box'),
   menuItem('workDirectories', '工作目录', 'FolderOpened'),
+  menuItem('transfers', '传输中心', 'Sort'),
   menuItem('datasets', '数据集', 'Folder')
 ]
 const adminMenu = [

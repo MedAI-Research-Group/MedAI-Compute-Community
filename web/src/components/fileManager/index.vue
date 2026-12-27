@@ -27,8 +27,8 @@
         <div v-if="canWrite" class="actions">
           <el-button size="small" @click="create(false)">新建文件</el-button>
           <el-button size="small" @click="create(true)">新建文件夹</el-button>
-          <el-button size="small" type="primary" :loading="uploading" @click="uploadInput?.click()"><el-icon><Upload /></el-icon>上传</el-button>
-          <input ref="uploadInput" type="file" multiple hidden @change="picked">
+          <el-button size="small" type="primary" :loading="uploading || openingTransfer" @click="workspace ? openTransfer() : uploadInput?.click()"><el-icon><Upload /></el-icon>上传</el-button>
+          <input v-if="!workspace" ref="uploadInput" type="file" multiple hidden @change="picked">
         </div>
         <span v-else-if="listing && !loading && !currentDirectoryFailed" class="access-note">{{ writable ? '当前目录只读' : '只读权限' }}</span>
         <span v-if="uploading" role="status" class="access-note">上传中 {{ uploadProgress }} · 每个请求上限 100 MiB</span>
@@ -44,7 +44,7 @@
         <div v-if="loading && !listing" class="file-empty" role="status">正在读取目录…</div>
         <div v-else-if="listing && !currentDirectoryFailed && !visibleEntries.length" class="file-empty">
           <span>{{ filter ? '没有匹配的文件' : '目录为空' }}</span>
-          <small v-if="canWrite && !filter">拖拽文件到此处上传</small>
+          <small v-if="canWrite && !filter">{{ workspace ? '拖入文件后，请在传输中心重新选择文件' : '拖拽文件到此处上传' }}</small>
         </div>
         <table v-else-if="listing && !currentDirectoryFailed">
           <thead><tr><th>名称</th><th>大小</th><th v-if="canWrite">操作</th></tr></thead>
@@ -65,6 +65,7 @@
                     <el-dropdown-menu>
                       <el-dropdown-item command="rename">重命名 / 移动</el-dropdown-item>
                       <el-dropdown-item v-if="!row.isDir" command="download">下载</el-dropdown-item>
+                      <el-dropdown-item v-if="workspace && row.readable !== false" command="transfer">作为来源导入</el-dropdown-item>
                       <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
@@ -81,9 +82,10 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fileManagerClient, uploadLimit } from '@/api/fileManager'
+import { getWorkDirectories } from '@/api/workDirectories'
 import { displayBytes } from '@/utils/hostFormat'
 import FilePreview from './filePreview.vue'
 
@@ -100,6 +102,9 @@ const props = defineProps({
   bookmarks: { type: Array, default: () => [] }
 })
 const host = props.instanceId == null && props.workDirectoryId == null && !props.datasets
+const workspace = !host && !props.datasets
+const router = useRouter()
+const openingTransfer = ref(false)
 const client = fileManagerClient(props)
 const listing = shallowRef()
 const selected = shallowRef()
@@ -206,6 +211,7 @@ async function create(directory) {
 }
 
 async function fileAction(action, row) {
+  if (action === 'transfer') return openTransfer(row)
   if (action === 'download') {
     window.location.assign(client.rawURL(row.path, true))
     return
@@ -244,9 +250,39 @@ function dragLeave(event) {
   if (!event.currentTarget.contains(event.relatedTarget)) dragging.value = false
 }
 
+async function openTransfer(source, file) {
+  if (!canWrite.value || openingTransfer.value) return
+  openingTransfer.value = true
+  const parent = path.value
+  const query = source
+    ? { kind: 'dataset', source: 'workspace', sourcePath: source.path, name: source.name }
+    : { kind: 'workspace', parent }
+  if (file) Object.assign(query, { name: file.name, destination: childPath(file.name) })
+  try {
+    let directoryId = props.workDirectoryId
+    if (!directoryId) {
+      const result = await getWorkDirectories().catch(() => null)
+      directoryId = result?.data?.directories?.find(row =>
+        row.instances?.some(instance => (instance.id ?? instance.ID) === props.instanceId))?.ID
+      if (!preview.value || path.value !== parent) return
+    }
+    if (directoryId) query[source ? 'sourceId' : 'directoryId'] = directoryId
+    else ElMessage.warning('未找到实例关联的工作目录，请在传输中心选择目录')
+    await router.push({ path: '/layout/transfers', query })
+  } finally {
+    openingTransfer.value = false
+  }
+}
+
 function drop(event) {
   dragging.value = false
-  if (canWrite.value) upload(Array.from(event.dataTransfer?.files || []))
+  const files = event.dataTransfer?.files
+  if (!canWrite.value || !files?.length) return
+  if (workspace) {
+    ElMessage.info('请在传输中心重新选择文件或文件夹')
+    return openTransfer(null, files.length === 1 ? files[0] : null)
+  }
+  upload(Array.from(files))
 }
 
 function picked(event) {

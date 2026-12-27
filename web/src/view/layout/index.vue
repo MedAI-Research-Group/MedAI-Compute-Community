@@ -159,7 +159,7 @@ const searchOpen = ref(false)
 const searchInput = ref(null)
 const searchQuery = ref('')
 
-const workspacePages = new Set(['dashboard', 'instance', 'workDirectories', 'datasets'])
+const workspacePages = new Set(['dashboard', 'instance', 'workDirectories', 'datasets', 'transfers'])
 const menuIcons = { Box, Coin, Connection, Cpu, DataLine, Files, Folder, FolderOpened, Grid, List, Odometer, Setting, User }
 const pagesWithoutHeading = new Set(['instance', 'computeNode', 'productSpec', 'imageRegistry', 'usersAccess'])
 const showHeading = computed(() => pagesWithoutHeading.has(route.name))
