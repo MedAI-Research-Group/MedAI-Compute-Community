@@ -1,6 +1,6 @@
 <template>
   <el-drawer v-model="visible" title="审核公开申请" size="min(650px, 100vw)" append-to-body @open="load">
-    <el-button :loading="loading" :disabled="busy" @click="load">刷新申请</el-button>
+    <el-button :loading="loading" :disabled="!!busyId" @click="load">刷新申请</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-empty v-else-if="!loading && !reviews.length" description="暂无公开申请" />
     <article v-for="item in reviews" :key="item.id">
@@ -10,15 +10,16 @@
       <p>用途&emsp;{{ item.purpose }}</p>
       <p>限制&emsp;{{ item.restrictions || '未填写' }}</p>
       <p v-if="item.reason">原因&emsp;{{ item.reason }}</p>
-      <ModelFiles :files="item.files" :size="item.size" :review-id="item.status === 'pending' ? item.id : undefined" />
-      <template v-if="item.status === 'pending'">
+      <ModelFiles :files="item.files" :size="item.size" :review-id="item.status === 'pending' && busyId !== item.id ? item.id : undefined" />
+      <p v-if="busyId === item.id" role="status">{{ progress }}</p>
+      <template v-else-if="item.status === 'pending'">
         <p>展开清单可下载核验文件，审核结束后访问权限收回。</p>
-        <el-button type="primary" :disabled="busy || loading" @click="decide(item, 'approve')">批准公开</el-button>
-        <el-button :disabled="busy || loading" @click="decide(item, 'reject')">驳回</el-button>
+        <el-button type="primary" :disabled="!!busyId || loading" @click="decide(item, 'approve')">批准公开</el-button>
+        <el-button :disabled="!!busyId || loading" @click="decide(item, 'reject')">驳回</el-button>
       </template>
-      <template v-if="['failed', 'publishing'].includes(item.status)">
-        <el-button type="primary" :disabled="busy || loading" @click="decide(item, 'retry')">重试发布</el-button>
-        <el-button :disabled="busy || loading" @click="decide(item, 'terminate')">终止发布</el-button>
+      <template v-else-if="['failed', 'publishing'].includes(item.status)">
+        <el-button type="primary" :disabled="!!busyId || loading" @click="decide(item, 'retry')">重试发布</el-button>
+        <el-button :disabled="!!busyId || loading" @click="decide(item, 'terminate')">终止发布</el-button>
       </template>
     </article>
   </el-drawer>
@@ -36,7 +37,8 @@ const emit = defineEmits(['change'])
 const reviews = ref([])
 const loading = ref(false)
 const error = ref('')
-const busy = ref(false)
+const busyId = ref()
+const progress = ref('')
 
 async function load() {
   if (loading.value) return
@@ -69,14 +71,15 @@ async function decide(item, action) {
     }).catch(() => false)
     if (!ok) return
   }
-  busy.value = true
+  busyId.value = item.id
+  progress.value = action === 'approve' || action === 'retry' ? '正在发布公开副本，文件较大时请耐心等待。' : '正在保存审核结果…'
   try {
     const res = await decideModelReview({ id: item.id, action, reason })
     if (res.code === 0) ElMessage.success('审核操作已提交')
     await load()
     emit('change')
   } finally {
-    busy.value = false
+    busyId.value = undefined
   }
 }
 </script>

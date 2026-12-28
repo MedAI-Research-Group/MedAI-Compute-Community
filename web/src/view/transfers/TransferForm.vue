@@ -1,9 +1,9 @@
 <template>
   <form class="panel" @submit.prevent="submit">
     <header class="row"><h2>{{ draft.priorId ? '修改并重新申请' : '新建传输' }}</h2>
-      <button type="button" @click="$emit('close')">返回</button>
+      <button type="button" :disabled="saving" @click="$emit('close')">返回</button>
     </header>
-    <div class="form-grid">
+    <div class="form-grid" :inert="saving">
       <section>
         <h3>01&emsp;选择来源</h3>
         <label>传输来源
@@ -101,12 +101,15 @@
       </section>
     </div>
     <h3>03&emsp;用途与授权</h3>
-    <label>申请用途<textarea v-model.trim="draft.reason" required maxlength="600" placeholder="描述研究用途及数据授权范围" /></label>
-    <label><input v-model="draft.confirmed" type="checkbox" required> 我已取得授权，并按要求完成脱敏</label>
+    <label>申请用途<textarea v-model.trim="draft.reason" :disabled="saving" required maxlength="600" placeholder="描述研究用途及数据授权范围" /></label>
+    <label><input v-model="draft.confirmed" :disabled="saving" type="checkbox" required> 我已取得授权，并按要求完成脱敏</label>
     <p v-if="error" role="alert">{{ error }}</p>
     <footer class="row">
-      <span class="hint">{{ ssh ? '创建后获取命令和临时上传码，提交清单后进入审批。' : '审批前只登记清单，私有上传同样需要审批。' }}</span>
-      <button class="primary" :disabled="!ready || saving || loading || !draft.confirmed || !draft.reason || space < peak">{{ ssh ? '创建 SSH 任务' : '提交申请' }}</button>
+      <span v-if="saving" class="hint" role="status">{{ ssh ? '正在创建 SSH 任务…' : '正在提交申请，请勿重复提交。' }}</span>
+      <span v-else class="hint">{{ ssh ? '创建后获取命令和临时上传码，提交清单后进入审批。' : '审批前只登记清单，私有上传同样需要审批。' }}</span>
+      <button class="primary" :disabled="!ready || saving || loading || !draft.confirmed || !draft.reason || space < peak">
+        {{ saving ? (ssh ? '创建中…' : '提交中…') : (ssh ? '创建 SSH 任务' : '提交申请') }}
+      </button>
     </footer>
   </form>
 </template>
@@ -206,7 +209,7 @@ function choose(entry) {
   selection.value = null
 }
 async function submit() {
-  if (saving.value || !ready.value || space.value < peak.value) return
+  if (saving.value || loading.value || !ready.value || !draft.confirmed || !draft.reason || space.value < peak.value) return
   saving.value = true
   error.value = ''
   try {

@@ -12,6 +12,14 @@ const overview = {
   ]
 }
 const button = (page, name) => page.getByRole('button', { name, exact: true })
+async function delayRefresh(page) {
+  const gate = Promise.withResolvers()
+  await page.route('**/api/instance/transfers**', async route => {
+    if (route.request().method() === 'GET') await gate.promise
+    return route.fallback()
+  })
+  return gate.resolve
+}
 async function open(page, jobs, handle) {
   await page.route('**/api/instance/transfers**', route => {
     const request = route.request()
@@ -32,9 +40,13 @@ test.describe('成员传输', () => {
   test('本地申请只登记摘要，待审可撤回', async ({ page }) => {
     const jobs = []
     const actions = []
-    await open(page, jobs, (route, data) => {
+    const submitted = Promise.withResolvers()
+    await open(page, jobs, async (route, data) => {
       actions.push(data)
-      if (data?.action === 'submit') jobs.push({ ...data, id: 11, ownerId: 1, state: 'pending', size: 7 })
+      if (data?.action === 'submit') {
+        await submitted.promise
+        jobs.push({ ...data, id: 11, ownerId: 1, state: 'pending', size: 7 })
+      }
       if (data?.action === 'withdraw') jobs[0].state = 'withdrawn'
       return ok(route, jobs[0])
     })
@@ -43,8 +55,20 @@ test.describe('成员传输', () => {
     await page.getByLabel('资源名称').fill('影像样本')
     await page.getByLabel('申请用途').fill('复现实验')
     await page.getByLabel(/已取得授权/).check()
-    await button(page, '提交申请').click()
-    await expect(page.getByText('尚未传输')).toBeVisible()
+    const resume = await delayRefresh(page)
+    try {
+      await button(page, '提交申请').click()
+      await expect(button(page, '提交中…')).toBeDisabled()
+      await expect(page.getByText('正在提交申请，请勿重复提交。')).toBeVisible()
+      await expect(button(page, '返回')).toBeDisabled()
+      await expect(page.getByText(/传输申请 #11 已提交/)).toHaveCount(0)
+      submitted.resolve()
+      await expect(page.getByText('传输申请 #11 已提交，等待管理员审批')).toBeVisible()
+      await expect(page.getByText('尚未传输')).toBeVisible()
+    } finally {
+      submitted.resolve()
+      resume()
+    }
     expect(actions).toEqual([expect.objectContaining({ action: 'submit', kind: 'dataset', confirmed: true, files: [manifest] })])
     await button(page, '撤回').click()
     await expect(page.getByRole('article').getByText('已撤回', { exact: true })).toBeVisible()
@@ -188,6 +212,37 @@ test.describe('服务器来源', () => {
 
 test.describe('审批和来源授权', () => {
   test.use({ role: 'admin' })
+  test('审批失败可重试，成功后无需等列表刷新即可确认结果', async ({ page }) => {
+    const job = { id: 23, ownerId: 44, name: '测试模型', state: 'pending', kind: 'model', source: 'local', size: 7 }
+    const approved = Promise.withResolvers()
+    let attempts = 0
+    await open(page, [job], async route => {
+      if (++attempts === 1) return route.fulfill({ json: { code: 7, msg: '暂时无法核实配额' } })
+      await approved.promise
+      job.state = 'waiting'
+      return ok(route, job)
+    })
+    await button(page, '详情').click()
+    await button(page, '批准').click()
+    await expect(page.getByRole('alert').filter({ hasText: '暂时无法核实配额' })).toBeVisible()
+    await expect(button(page, '批准')).toBeEnabled()
+    const resume = await delayRefresh(page)
+    try {
+      await button(page, '批准').click()
+      await expect(button(page, '批准中…')).toBeDisabled()
+      await expect(page.getByText('正在核对申请和可用空间，请稍候。')).toBeVisible()
+      await expect(page.getByText('传输申请 #23 已批准')).toHaveCount(0)
+      approved.resolve()
+      await expect(page.getByText('传输申请 #23 已批准')).toBeVisible()
+      await expect(page.getByText('待开始', { exact: true })).toBeVisible()
+      await button(page, '返回列表').click()
+      await expect(page.getByText('已批准，等待申请人上传')).toBeVisible()
+      expect(attempts).toBe(2)
+    } finally {
+      approved.resolve()
+      resume()
+    }
+  })
   test('管理员仅在收到清单后审批，不能查看其他申请人的连接信息', async ({ page }) => {
     const job = { id: 42, ownerId: 44, name: '远端影像', state: 'preparing', kind: 'dataset', source: 'ssh' }
     await open(page, [job], (route, data) => {

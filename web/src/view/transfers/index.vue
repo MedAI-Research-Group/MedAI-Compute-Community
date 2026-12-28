@@ -8,19 +8,20 @@
         <button class="primary" @click="create({})">新建传输</button>
       </template>
     </header>
-    <p v-if="error || refreshError" role="alert">{{ error || refreshError }}</p>
+    <p v-if="error && !reviewing" role="alert">{{ error }}</p>
+    <p v-else-if="refreshError" role="alert">刷新传输信息失败，{{ refreshError }}</p>
     <SourceGrants v-if="grants" :sources="overview.sources" @close="grants = false" @changed="refresh" />
     <TransferForm v-else-if="creating" :key="formKey" :initial="initial" :overview="overview" @close="back" @submitted="submitted" />
     <div v-else-if="job" class="panel">
       <header class="row">
         <h2>{{ job.name }} · #{{ job.id }}</h2>
         <span class="status" :class="job.state">{{ states[job.state] }}</span>
-        <button :disabled="uploading" @click="refresh">刷新</button>
-        <button :disabled="uploading" @click="back">返回列表</button>
+        <button :disabled="uploading || busy" @click="refresh">刷新</button>
+        <button :disabled="uploading || busy" @click="back">返回列表</button>
       </header>
       <template v-if="job.state !== 'preparing'">
         <progress class="wide" :value="progressValue(job)" max="1" />
-        <p>{{ displayBytes(job.received || 0) }} / {{ displayBytes(job.size) }}　{{ job.message }}</p>
+        <p>{{ displayBytes(job.received || 0) }} / {{ displayBytes(job.size) }}&emsp;{{ job.message }}</p>
       </template>
       <SshUpload v-if="own(job) && job.source === 'ssh' && (resumable || ['preparing', 'pending'].includes(job.state))"
         :key="job.id" :job="job" :ssh="overview.ssh" :initial-code="issued?.id === job.id ? issued.code : ''"
@@ -45,19 +46,22 @@
         <p class="hint">可与原申请比对，确认来源、清单或落点是否变化。私有路径仅申请人可见。</p>
       </details>
       <p v-if="job.description">{{ job.description }}</p>
-      <p>用途　{{ job.reason }}</p>
+      <p>用途&emsp;{{ job.reason }}</p>
       <p v-if="job.confirmed" class="hint">申请人已确认使用授权和脱敏要求。</p>
       <p v-if="job.priorId">关联申请 <button @click="detail(job.priorId)">#{{ job.priorId }}</button></p>
-      <p v-if="job.rejection" role="alert">驳回原因　{{ job.rejection }}</p>
+      <p v-if="job.rejection" role="alert">驳回原因&emsp;{{ job.rejection }}</p>
       <details v-if="job.files?.length"><summary>查看文件清单（{{ job.files.length }}）</summary>
         <p v-for="f in job.files.slice(0, 100)" :key="f.path">{{ f.path }} · {{ displayBytes(f.size) }}<br><small>{{ f.sha256 }}</small></p>
         <small v-if="job.files.length > 100">展示前 100 项</small>
       </details>
-      <div v-if="user.isAdmin && job.state === 'pending'" class="review">
-        <label>驳回原因<textarea v-model.trim="reason" placeholder="驳回时必填，成员可以据此修改申请" /></label>
+      <div v-if="reviewing" class="review">
+        <p v-if="error" role="alert">{{ error }}</p>
+        <label>驳回原因<textarea v-model.trim="reason" :disabled="busy" placeholder="驳回时必填，成员可以据此修改申请" /></label>
         <div class="row">
-          <button class="primary" :disabled="busy" @click="act('approve', job)">批准</button>
-          <button :disabled="!reason || busy" @click="act('reject', job)">驳回</button>
+          <button class="primary" :disabled="busy" @click="act('approve', job)">{{ action === 'approve' ? '批准中…' : '批准' }}</button>
+          <button :disabled="!reason || busy" @click="act('reject', job)">{{ action === 'reject' ? '驳回中…' : '驳回' }}</button>
+          <span v-if="action === 'approve'" role="status">正在核对申请和可用空间，请稍候。</span>
+          <span v-else-if="action === 'reject'" role="status">正在提交驳回原因…</span>
         </div>
       </div>
       <template v-if="own(job)">
@@ -83,7 +87,7 @@
         </footer>
       </template>
       <h3>任务记录</h3>
-      <p v-for="(event, i) in job.events" :key="i" class="hint">{{ localDateTime(event.time) }}　{{ event.actor ? '账号 #' + event.actor : '系统' }}　{{ event.text }}</p>
+      <p v-for="(event, i) in job.events" :key="i" class="hint">{{ localDateTime(event.time) }}&emsp;{{ event.actor ? '账号 #' + event.actor : '系统' }}&emsp;{{ event.text }}</p>
     </div>
     <template v-else>
       <div class="facts panel">
@@ -100,7 +104,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/pinia/modules/user'
 import { displayBytes, localDateTime } from '@/utils/hostFormat'
 import TransferForm from './TransferForm.vue'
@@ -117,11 +121,13 @@ const own = item => item.ownerId === user.userInfo.ID
 const overview = shallowRef({})
 const jobs = computed(() => overview.value.jobs || [])
 const job = ref()
+const reviewing = computed(() => user.isAdmin && job.value?.state === 'pending')
 const issued = shallowRef()
 const creating = ref(false)
 const error = ref('')
 const refreshError = ref('')
-const busy = ref(false)
+const action = ref('')
+const busy = computed(() => !!action.value)
 const uploading = ref(false)
 const cache = new Map()
 const chosen = shallowRef()
@@ -181,6 +187,7 @@ function show(q) {
   reason.value = error.value = ''
   selectedId = Number(q.id) || undefined
   if (selectedId !== issued.value?.id) issued.value = undefined
+  else if (issued.value) job.value = issued.value.job
   chosen.value = cache.get(selectedId)
   if (!selectedId && q.kind) create(q)
   refresh()
@@ -191,32 +198,59 @@ function select(selection) {
   if (matched.value) cache.set(selectedId, selection)
   else cache.delete(selectedId)
 }
+// Use the confirmed result immediately, without retaining manifests or SSH codes in the list.
+function updateList(item) {
+  const { id, name, owner, ownerId, source, kind, version, state, size, received, approvedBy } = item
+  const summary = { id, name, owner, ownerId, source, kind, version, state, size, received, approvedBy }
+  const list = jobs.value.slice()
+  const index = list.findIndex(j => j.id === id)
+  if (index < 0) list.unshift(summary)
+  else list[index] = summary
+  overview.value = { ...overview.value, jobs: list }
+}
 function submitted(item, selection) {
+  updateList(item)
   if (item.source === 'ssh') {
-    issued.value = { id: item.id, code: item.sshCode }
+    const { sshCode, ...task } = item
+    issued.value = { id: item.id, code: sshCode, job: task }
+    ElMessage.success('SSH 任务 #' + item.id + ' 已创建，请在源服务器提交清单')
     return detail(item.id)
   }
   if (selection.local) cache.set(item.id, selection)
+  ElMessage.success('传输申请 #' + item.id + ' 已提交，等待管理员审批')
   back()
 }
-async function act(action, item) {
+async function act(operation, item) {
   if (busy.value) return
   if (uploading.value) controller.abort()
-  busy.value = true
+  action.value = operation
   error.value = ''
   try {
-    await request(action, { id: item.id, reason: action === 'reject' ? reason.value : '' })
-    if (['cancel','withdraw'].includes(action)) cache.delete(item.id)
-    reason.value = ''
-    await refresh()
+    const updated = await request(operation, { id: item.id, reason: operation === 'reject' ? reason.value : '' })
+    updateList(updated)
+    if (selectedId === item.id) {
+      const { fileCount, manifestRef, sourceRef, destinationRef } = job.value || {}
+      job.value = { fileCount, manifestRef, sourceRef, destinationRef, ...updated }
+      reason.value = ''
+    }
+    if (['cancel','withdraw'].includes(operation)) cache.delete(item.id)
+    if (updated.state === 'expired') {
+      ElMessage.warning('传输申请 #' + item.id + ' 已到期，请重新申请')
+    } else if (operation === 'approve' || operation === 'reject') {
+      ElMessage.success('传输申请 #' + item.id + (operation === 'approve' ? ' 已批准' : ' 已驳回'))
+    }
+    refresh()
   } catch (e) {
     error.value = e.message
-  } finally { busy.value = false }
+  } finally { action.value = '' }
 }
 async function cancel() {
   if (await ElMessageBox.confirm('将释放预留空间并清理暂存，原件不受影响。', '取消传输').catch(() => false)) await act('cancel', job.value)
 }
 async function start() {
+  // A background refresh started before this upload can still report "waiting".
+  generation++
+  refreshing = false
   controller = new AbortController()
   const { signal } = controller
   const { id, state } = job.value

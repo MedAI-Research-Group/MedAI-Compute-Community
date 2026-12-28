@@ -36,7 +36,7 @@
           <p v-if="quota.enforced === false">硬配额未生效，磁盘用量为估算值。{{ quota.reason }}</p>
           <p>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
         </template>
-        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '仅自己可见，上传和导入须经管理员批准。' }}</p>
+        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '仅自己可见，上传和导入须经管理员批准。可按版本申请公开，审核通过后保留私有原件。' }}</p>
       </div>
       <el-button v-if="canManage" @click="transfer('workspace')">从工作目录导入</el-button>
     </div>
@@ -69,6 +69,10 @@
           <el-tag v-else type="success">已就绪</el-tag>
           <div class="actions">
             <el-button link type="primary" @click="showVersion(item.versions[0].id)">查看详情</el-button>
+            <el-button v-if="canManage && item.visibility === 'private' && item.versions.some(canPublish)"
+              :disabled="loading" @click="apply(item)">
+              {{ canPublish(item.versions[0]) ? '申请公开' : '申请公开其他版本' }}
+            </el-button>
             <el-button v-if="user.canCreateInstances" @click="create(item.versions[0].id)">挂载</el-button>
           </div>
         </footer>
@@ -108,8 +112,8 @@
           <el-button v-if="user.canCreateInstances" type="primary" @click="create(version.id)">创建实例</el-button>
           <el-button v-if="canManage" @click="transfer('local', model)">上传新版本</el-button>
           <el-button v-if="canManage" @click="transfer('workspace', model)">从工作目录导入</el-button>
-          <el-button v-if="canManage && model.visibility === 'private' && !version.reviewActive && version.reviewStatus !== 'published'"
-            @click="applying = true">申请公开</el-button>
+          <el-button v-if="canManage && model.visibility === 'private' && canPublish(version)"
+            :disabled="loading || busy" @click="apply(model, version)">申请公开</el-button>
         </div>
         <template v-if="canManage">
           <el-divider />
@@ -119,9 +123,10 @@
             <el-button type="danger" plain :disabled="busy || model.versions.some(protectedVersion)" @click="remove(true)">删除整个模型</el-button>
           </div>
         </template>
-        <PublicationForm v-model="applying" :name="model.name" :version="version" @change="load" />
       </div>
     </el-drawer>
+    <PublicationForm v-if="application" :name="application.name" :versions="application.versions"
+      @closed="application = undefined" @submitted="publicationSubmitted" />
   </section>
 </template>
 
@@ -151,7 +156,8 @@ const loading = ref(false)
 const error = ref('')
 const busy = ref(false)
 const reviewing = ref(false)
-const applying = ref(false)
+const application = ref()
+const canPublish = v => !v.reviewActive && v.reviewStatus !== 'published'
 const sourceLabel = source => ({ local: '本地上传', workspace: '工作目录', remote: '远程服务器', server: '服务器目录' }[source] || source || '未记录')
 const protectedVersion = v => v.reviewActive || !!v.instances?.length
 const canManage = computed(() => user.isAdmin || (user.isSelfServiceMember && visibility.value === 'private'))
@@ -168,7 +174,16 @@ const matches = computed(() => models.value
   }))
 
 watch(model, item => { if (item) visibility.value = item.visibility })
-watch(versionId, () => { applying.value = false })
+watch(versionId, () => { application.value = undefined })
+
+function apply(item, selected) {
+  application.value = { name: item.name, versions: selected ? [selected] : item.versions.filter(canPublish) }
+}
+function publicationSubmitted(target) {
+  target.reviewStatus = 'pending'
+  target.reviewActive = true
+  target.reviewReason = ''
+}
 
 async function load() {
   if (loading.value) return

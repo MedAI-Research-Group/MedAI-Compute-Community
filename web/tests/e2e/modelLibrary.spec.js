@@ -137,6 +137,44 @@ for (const width of [1440, 390]) {
       expect(data.mountedDatasets).toEqual(['public:@v/125'])
     })
 
+    test('从卡片选择要公开的版本，核对文件并排除已申请的版本', async ({ page }) => {
+      const requests = []
+      await page.route('**/api/models/reviews', route => {
+        requests.push(route.request().postDataJSON())
+        return reply(route, { id: 51, status: 'pending' })
+      })
+      await openLibrary(page)
+      const card = page.getByRole('article')
+      await button(card, '申请公开').click()
+      const form = page.getByRole('dialog', { name: '申请公开' })
+      await expect(form).toContainText('分割网络 · v2')
+      await form.getByLabel('申请公开的版本').press('Enter')
+      await page.getByRole('option', { name: 'v1', exact: true }).click()
+      await form.getByText(/文件清单/).click()
+      await expect(form).toContainText('weights/net.pt')
+      await expect(form).not.toContainText('new.pt')
+      await form.getByLabel('模型来源').fill(application.source)
+      await form.getByLabel('许可证或授权依据').fill(application.license)
+      await form.getByLabel('用途').fill(application.purpose)
+      await form.getByLabel('使用限制').fill(application.restrictions)
+      await button(form, '提交审核').click()
+      await expect(form).toHaveCount(0)
+      expect(requests).toEqual([{ ...application, versionId: 31 }])
+      await button(card, '申请公开').click()
+      await expect(form).toContainText('分割网络 · v2')
+      await expect(form.getByLabel('申请公开的版本')).toHaveCount(0)
+      await expect(form.getByLabel('模型来源')).toHaveValue('')
+    })
+
+    test('审核中和已公开的版本不再提供申请入口', async ({ page }) => {
+      await openLibrary(page, [{ ...personal, versions: [
+        { ...latest, reviewStatus: 'pending', reviewActive: true },
+        { ...previous, reviewStatus: 'published' }
+      ] }])
+      await expect(page.getByRole('article')).toContainText('公开待审核')
+      await expect(page.getByRole('button', { name: /申请公开/ })).toHaveCount(0)
+    })
+
     test('指定历史版本申请公开，必填授权信息并在提交后锁定申请', async ({ page }) => {
       const item = structuredClone(personal)
       await page.route('**/api/models/reviews', route => {
@@ -167,6 +205,7 @@ for (const width of [1440, 390]) {
       await page.getByRole('tab', { name: '公开模型' }).click()
       await expect(button(page, '审核公开申请')).toHaveCount(0)
       await expect(button(page, '上传公开模型')).toHaveCount(0)
+      await expect(button(page, '申请公开')).toHaveCount(0)
       await button(page, '查看详情').click()
       const detail = page.getByRole('dialog', { name: '模型详情' })
       await expect(detail).toContainText('/models/public/9/43')
