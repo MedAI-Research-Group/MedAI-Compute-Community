@@ -46,6 +46,8 @@ func (d *demandReview) release(ctx context.Context) (status, reason string) {
 		return "skipped", "activity_changed"
 	case errors.Is(err, errSwitchChanged):
 		return "skipped", "run_changed"
+	case errors.Is(err, ErrNodeCapacity), errors.Is(err, ErrQuota):
+		return "skipped", "capacity_or_group_protected"
 	default:
 		return "failed", "switch_unverified"
 	}

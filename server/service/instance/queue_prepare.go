@@ -66,8 +66,8 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		others = append(others, q)
 	}
 	changed := r.AllowBorrow != in.AllowBorrow || r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
-		r.IdleCandidate, r.IdleAllocation, r.IdleDecision = "", 0, ""
 	if changed {
+		r.IdleCandidate, r.IdleAllocation, r.IdleDecision = "", 0, ""
 		r.CreatedAt = now
 		r.Priority = false
 		r.NodeID = 0

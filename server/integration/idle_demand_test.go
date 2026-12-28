@@ -104,6 +104,98 @@ func TestIdleDemandExempt(t *testing.T) {
 	f.change(t, f.members[1], in, 7)
 }
 
+func TestIdleDemandRechecksCandidate(t *testing.T) {
+	for _, scenario := range []string{"contributed", "reallocated", "active", "booking"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, in := demandFixture(t)
+			source, m := f.members[0], f.members[1]
+			switch scenario {
+			case "contributed":
+				for i, c := range f.proof.Cards {
+					row := model.GPUOwnership{NodeID: f.node, UUID: c.UUID, Version: 1}
+					if i == 0 {
+						row.OwnerID = source.owner
+					}
+					if err := f.db.Create(&row).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				in.AllowBorrow = true
+			case "reallocated":
+				var inst model.Instance
+				if err := f.db.First(&inst, source.id).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := service.SyncGPUAllocation(f.db, inst, time.Now(), "released"); err != nil {
+					t.Fatal(err)
+				}
+				if err := service.SyncGPUAllocation(f.db, inst, time.Now(), "running"); err != nil {
+					t.Fatal(err)
+				}
+			case "active":
+				f.free(t, 0)
+			case "booking":
+				start := time.Now().UTC().Add(time.Hour)
+				end := start.Add(time.Hour)
+				in.Action, in.StartsAt, in.EndsAt = "book", &start, &end
+			}
+			f.change(t, m, in, 7)
+			var report struct{ Requests []model.GPURequest }
+			expectFileResponse(t, f.call("GET", contentionPath, m.token, "", nil, nil), 0, &report)
+			if len(report.Requests) != 0 {
+				t.Fatal("ineligible request entered queue")
+			}
+			checkDemandNotices(t, f.fileFixture, source.token, "idle", "归还", 0)
+		})
+	}
+}
+
+func TestIdleDemandProtectsWholeInstance(t *testing.T) {
+	const second = "GPU-12345678-aaaa-aaaa-aaaa-000000000001"
+	var probes atomic.Int32
+	f, in := demandFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/fixture0/json"):
+			fmt.Fprint(w, `{"Id":"fixture0","State":{"Status":"running","Running":true,"StartedAt":"boot"},"HostConfig":{"DeviceRequests":[{"Driver":"nvidia","DeviceIDs":["GPU-12345678-aaaa-aaaa-aaaa-000000000000","`+second+`"]}]}}`)
+			return true
+		case strings.HasSuffix(r.URL.Path, "/fixture0/stats"), strings.HasSuffix(r.URL.Path, "/fixture0/stop"):
+			probes.Add(1)
+		}
+		return false
+	})
+	source, m := f.members[0], f.members[1]
+	var inst model.Instance
+	if err := f.db.First(&inst, source.id).Error; err != nil {
+		t.Fatal(err)
+	}
+	inst.ProvisionedSpec.GpuCount = 2
+	inst.GPUDeviceIDs = append(inst.GPUDeviceIDs, second)
+	if err := f.db.Save(&inst).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.change(t, m, in, 0)
+	f.tick(t)
+	req := f.request(t, m, "queued")
+	checkDemandAudit(t, f.fileFixture, f.admin, source.id, source.owner, req.ID, "denied", "capacity_or_group_protected")
+	if probes.Load() != 0 {
+		t.Fatal("attempted to switch a partially active GPU group")
+	}
+}
+
+func TestIdleDemandPreservesReservation(t *testing.T) {
+	f, in := demandFixture(t)
+	m, booker := f.members[1], f.members[2]
+	f.free(t, 2)
+	start := time.Now().UTC().Add(time.Hour)
+	end := start.Add(time.Hour)
+	f.change(t, booker, service.QueueInput{Action: "book", RequestID: "book", GPUs: 1, StartsAt: &start, EndsAt: &end}, 0)
+	f.free(t, 1)
+	f.change(t, m, in, 0)
+	f.request(t, booker, "booked")
+	req := f.request(t, m, "queued")
+	checkDemandAudit(t, f.fileFixture, f.admin, f.members[0].id, f.members[0].owner, req.ID, "denied", "capacity_or_group_protected")
+}
+
 func TestIdleDemandConcurrentRetries(t *testing.T) {
 	f, in := demandFixture(t)
 	a, b := f.members[1], f.members[2]

@@ -121,6 +121,22 @@ func demandStillNeeded(ctx context.Context, db *gorm.DB, r model.GPURequest, spe
 	if db.First(&node, r.NodeID).Error != nil || !value(node.IsOnShelf) {
 		return false
 	}
+	// A delayed application must still be usable by the same instance. The
+	// normal capacity calculation excludes this container from its probe.
+	applicant, err := queueOwner(db, &r)
+	if err != nil || value(applicant.ContainerId) != r.OriginalCID || checkSwitchSettled(ctx, applicant.ID) != nil ||
+		queueImage(ctx, applicant, &node) != nil {
+		return false
+	}
+	state, devices, err := reconcileState(ctx, &applicant, &node)
+	if err != nil || (state != "running" && state != "created" && state != "exited" && state != "stopped") ||
+		state == "running" && (len(devices) != 0 || applicant.ProvisionedSpec.GpuCount != 0) {
+		return false
+	}
+	expireSwitchPreviews()
+	if _, held := switchPreviews[applicant.ID]; held {
+		return false
+	}
 	admission := queueContext(ctx, r.ID, false)
 	resources, err := resourcesBeforeQueue(admission, []computenode.ComputeNode{node}, r.InstanceID)
 	if err != nil {
@@ -181,8 +197,7 @@ func demandStillNeeded(ctx context.Context, db *gorm.DB, r model.GPURequest, spe
 // Caller holds provisionMu throughout. An irreversible attempt has a unique,
 // durable claim shared by every candidate card of this instance allocation.
 func tryDemandRelease(ctx context.Context, db *gorm.DB, r *model.GPURequest, applicant model.Instance, spec instanceSpec, cap *nodeResources, p model.GPUQueuePolicy) (bool, error) {
-	if r.IdleClaim != nil || r.IdleAllocation == 0 || r.OriginalCID != value(applicant.ContainerId) ||
-		value(applicant.ContainerStatus) == "running" && applicant.ProvisionedSpec.GpuCount > 0 {
+	if r.IdleClaim != nil || r.IdleAllocation == 0 || r.OriginalCID != value(applicant.ContainerId) {
 		return false, nil
 	}
 	var a model.GPUAllocation
