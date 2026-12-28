@@ -26,9 +26,13 @@
           <span>剩余显存</span>
           <span>{{ memory(card) }}</span>
         </div>
+        <template v-if="card.state === 'idle'">
+          <el-button v-if="canQueue && card.idleCandidate && card.nodeId" type="primary" plain :disabled="busy" @click="$emit('apply', card)">申请使用</el-button>
+          <p v-else>不符合闲置公共卡申请条件</p>
+        </template>
       </article>
     </div>
-    <p v-if="cards.some(card => card.state === 'idle')">占用但闲置表示连续 30 分钟未检测到 GPU 计算或显存占用，仍不可申请。</p>
+    <p v-if="cards.some(card => card.state === 'idle')">占用但闲置表示连续 30 分钟未检测到 GPU 计算或显存占用。“已用”表示分配时长。</p>
   </div>
 </template>
 
@@ -36,7 +40,8 @@
 import { computed } from 'vue'
 import { percentage } from '@/utils/hostFormat'
 
-const props = defineProps({ gpus: { type: Array, required: true }, status: Object })
+const props = defineProps({ gpus: { type: Array, required: true }, status: Object, canQueue: Boolean, busy: Boolean })
+defineEmits(['apply'])
 const labels = {
   free: '空闲', occupied: '使用中', external: '使用中', idle: '占用但闲置',
   reserved: '已预留', checking: '复验中', failed: '复验失败', unavailable: '不可用', unknown: '待核实'
@@ -48,7 +53,8 @@ const guidance = {
 const occupied = new Set(['occupied', 'idle', 'external'])
 const cards = computed(() => props.gpus.map(gpu => {
   const status = props.status?.[gpu.index]
-  return { ...gpu, state: status?.state || 'unknown', owner: status?.owner, seconds: status?.seconds }
+  return { ...gpu, state: status?.state || 'unknown', owner: status?.owner, seconds: status?.seconds,
+    nodeId: status?.nodeId, idleCandidate: status?.idleCandidate }
 }))
 const counts = computed(() => {
   const totals = { free: 0, occupied: 0, reserved: 0, checking: 0, failed: 0, unavailable: 0, unknown: 0 }
