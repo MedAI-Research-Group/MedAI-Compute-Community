@@ -170,7 +170,7 @@ provide('gpuSharing', sharing)
 async function loadTargets() {
   const userId = user.userInfo.ID
   const [instances, report] = await Promise.all([
-    getInstanceList({ page: 1, pageSize: 0, userId }), getSharing()
+    getInstanceList({ page: 1, pageSize: 0, userId, mine: true }), getSharing()
   ])
   if (instances.code !== 0 || report.code !== 0 || userId !== user.userInfo.ID) return false
   queueRows.value = (instances.data.list || []).filter(row => row.userId === userId)

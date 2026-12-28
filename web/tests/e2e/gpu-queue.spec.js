@@ -188,8 +188,46 @@ test.describe('预约与领取', () => {
   })
 })
 
+test('管理员从总览为本人实例申请闲置卡，不能提高自己的优先级', async ({ page }) => {
+  const posts = []
+  const requests = [{ ...queued, id: 30, instanceId: 8, mine: false }]
+  const gpus = [{ index: 3, name: 'L20', utilizationPercent: 0, memoryUsedMiB: 0, memoryTotalMiB: 46068 }]
+  const gpuStatus = { 3: { state: 'idle', nodeId: 9, idleCandidate: 'public-3' } }
+  await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
+  await page.route('**/api/instance/getInstanceList*', route => {
+    const mine = new URL(route.request().url()).searchParams.get('mine') === 'true'
+    const list = mine ? [
+      { ID: 6, name: '异机', nodeId: 8, userId: 1 },
+      { ID: 7, name: '个人开发', nodeId: 9, userId: 1 },
+      { ID: 8, name: '其他成员', nodeId: 9, userId: 2 }
+    ] : []
+    return route.fulfill({ json: { code: 0, data: { list } } })
+  })
+  await page.route('**/api/instance/gpuQueue', route => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON())
+      requests.push({ ...queued, mine: true, position: 2, ahead: 1 })
+      return route.fulfill({ json: { code: 0 } })
+    }
+    return route.fulfill({ json: { code: 0, data: { admin: true, requests } } })
+  })
+  await signIn(page)
+  await page.getByRole('article', { name: 'GPU 3' }).getByRole('button', { name: '申请使用' }).click()
+  const drawer = page.getByRole('dialog', { name: 'GPU 排队与预约' })
+  const target = drawer.getByLabel('目标实例')
+  await expect(target.locator('option')).toHaveText(['请选择实例', '个人开发 (#7)'])
+  await target.selectOption('7')
+  await drawer.getByRole('button', { name: '加入队列' }).click()
+  const mine = drawer.getByRole('article').filter({ hasText: '个人开发' })
+  await expect(mine).toContainText('前方 1 个账号')
+  await expect(mine.getByText('优先调度')).toHaveCount(0)
+  await expect(drawer.getByText('优先调度')).toHaveCount(1)
+  expect(posts).toHaveLength(1)
+  expect(posts[0]).toMatchObject({ action: 'join', instanceId: 7, gpus: 1, idleCandidate: 'public-3' })
+})
+
 test('管理员设置公平策略并填写调整原因', async ({ page }) => {
-  const { drawer, posts } = await openQueue(page, [queued], undefined, true)
+  const { drawer, posts } = await openQueue(page, [{ ...queued, mine: false }], undefined, true)
   await drawer.getByLabel('多卡等待阈值（分钟）').fill('45')
   await drawer.getByText('保存策略').click()
   await expect.poll(() => posts[0]).toMatchObject({ action: 'policy', policy: { fairHours: 24, starveMinutes: 45, maxCards: 2 } })

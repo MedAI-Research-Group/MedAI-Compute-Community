@@ -114,6 +114,55 @@ func TestIdleDemandExpiredProof(t *testing.T) {
 	}
 }
 
+func TestAdminIdleDemand(t *testing.T) {
+	f, in := demandFixture(t)
+	first, target := f.members[1], f.members[2]
+	owner, token := f.tokenFor(t, system.MedAIAdminAuthority)
+	admin := contender{owner, target.id, token}
+	if err := f.db.Model(&model.Instance{}).Where("id = ?", target.id).Update("user_id", owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	limit := model.ComputeQuota{OwnerID: owner, ComputeAmounts: model.ComputeAmounts{Instances: 1, Running: 1, CPU: 12, MemoryGiB: 24, GPU: 1}}
+	if err := f.db.Save(&limit).Error; err != nil {
+		t.Fatal(err)
+	}
+	// A fleet administrator cannot assign the request to another user or exceed their own quota.
+	f.change(t, contender{owner, first.id, token}, in, 7)
+	tooMany := in
+	tooMany.GPUs = 2
+	f.change(t, admin, tooMany, 7)
+	f.change(t, first, in, 0)
+	f.change(t, admin, in, 0)
+	f.change(t, admin, in, 0)
+	mine := func(status string, ahead int) model.GPURequest {
+		t.Helper()
+		var report struct{ Requests []model.GPURequest }
+		expectFileResponse(t, f.call("GET", contentionPath, token, "", nil, nil), 0, &report)
+		var own []model.GPURequest
+		for _, r := range report.Requests {
+			if r.Mine {
+				own = append(own, r)
+			}
+		}
+		if len(own) != 1 || own[0].InstanceID != target.id || own[0].Status != status || own[0].Ahead != ahead {
+			t.Fatalf("unexpected admin position: %+v", report.Requests)
+		}
+		return own[0]
+	}
+	queued := mine("queued", 1)
+	f.change(t, admin, service.QueueInput{Action: "prioritize", RequestID: "self", ID: queued.ID, Version: queued.Version, Reason: "self"}, 7)
+	f.free(t, 2)
+	f.tick(t)
+	held := f.request(t, first, "held")
+	mine("queued", 1)
+	f.change(t, first, service.QueueInput{Action: "cancel", RequestID: "cancel", ID: held.ID, Version: held.Version}, 0)
+	f.tick(t)
+	if mine("held", 0).ID != queued.ID {
+		t.Fatal("administrator lost their original queue entry")
+	}
+	checkDemandNotices(t, f.fileFixture, token, "queue", "已到号", 1)
+}
+
 func TestIdleDemandProtectedQueue(t *testing.T) {
 	f, in := demandFixture(t)
 	first, second := f.members[1], f.members[2]

@@ -74,8 +74,8 @@ func TestDashboardGPU(t *testing.T) {
 	if view(stale) != nil {
 		t.Fatal("legacy viewer has access")
 	}
-	admin := other
-	admin.AuthorityId = system.MedAIAdminAuthority
+	admin := system.SysUser{UUID: uuid.New(), AuthorityId: system.MedAIAdminAuthority, NickName: "管理员"}
+	check(db.Create(&admin).Error)
 	if view(admin)["uuid-a"].Owner != owner.NickName {
 		t.Fatal("admin lost owner")
 	}
@@ -97,6 +97,22 @@ func TestDashboardGPU(t *testing.T) {
 	}
 	if candidate.IdleCandidate == "" || candidate.NodeID != 1 || view(owner)["uuid-a"].IdleCandidate != "" || view(other)["uuid-a"].IdleCandidate != "" {
 		t.Fatal("idle application must be scoped to a different member of the same workspace")
+	}
+	if got := view(admin)["uuid-a"]; got.IdleCandidate != candidate.IdleCandidate || got.NodeID != 1 || got.IdleHint != candidate.IdleHint {
+		t.Fatal("administrator cannot apply through the same idle card", got)
+	}
+	staleAdmin := admin
+	staleAdmin.SessionVersion++
+	if view(staleAdmin)["uuid-a"].IdleCandidate != "" {
+		t.Fatal("stale administrator can apply")
+	}
+	own := a
+	own.ID, own.OwnerID, own.OwnerSubject, own.Device = 0, admin.ID, "", "uuid-admin"
+	check(db.Create(&own).Error)
+	snap.Devices[own.Device] = Device{State: "allocated", InstanceID: own.InstanceID, Requestable: true}
+	snap.idle[own.ID] = "run"
+	if got := view(admin)[own.Device]; got.IdleCandidate != "" || got.IdleHint != "你已占用这张卡，可在实例管理中归还" {
+		t.Fatal("administrator may not request their own GPU", got)
 	}
 	busy, zeroInt := 1, 0
 	changed := ByIndex([]hostmetrics.GPU{{UUID: "uuid-a", UtilizationPercent: &busy, MemoryUsedMiB: &zeroInt}}, view(peer))[0]

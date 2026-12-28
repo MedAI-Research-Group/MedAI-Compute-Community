@@ -49,8 +49,8 @@ func resolveIdleCandidate(ctx context.Context, db *gorm.DB, r model.GPURequest, 
 		return miss, false
 	}
 	var user system.SysUser
-	if db.First(&user, r.OwnerID).Error != nil || user.AuthorityId != system.MedAIMemberAuthority ||
-		user.UUID.String() != r.OwnerUUID || user.SessionVersion != r.SessionVersion || !user.ComputeAccessEnabled() {
+	if db.First(&user, r.OwnerID).Error != nil || !user.CanUsePersonalTools() ||
+		user.UUID.String() != r.OwnerUUID || user.SessionVersion != r.SessionVersion {
 		return miss, false
 	}
 	p, err := idlePolicy(db)

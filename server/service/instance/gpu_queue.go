@@ -220,7 +220,7 @@ func ChangeQueue(ctx context.Context, uid uint, admin bool, in QueueInput) error
 	if uid == 0 || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 100 {
 		return errQueueChanged
 	}
-	if in.IdleCandidate != "" && (in.Action != "join" || in.StartsAt != nil || in.EndsAt != nil || in.ShortJob || admin || len(in.IdleCandidate) != 64) {
+	if in.IdleCandidate != "" && (in.Action != "join" || in.StartsAt != nil || in.EndsAt != nil || in.ShortJob || len(in.IdleCandidate) != 64) {
 		return errQueueChanged
 	}
 	payload, _ := json.Marshal(in)
@@ -282,6 +282,9 @@ func ChangeQueue(ctx context.Context, uid uint, admin bool, in QueueInput) error
 		cmd.Target = r.ID
 		return rescheduleTraining(ctx, db, r, in, cmd, p, now)
 	case "prioritize":
+		if admin && r.OwnerID == uid {
+			return errors.New("不能提高自己申请的优先级")
+		}
 		if !admin || r.Status != "queued" || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 600 {
 			return errQueueChanged
 		}

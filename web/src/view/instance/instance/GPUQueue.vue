@@ -34,7 +34,7 @@
               <el-button v-if="item.mine !== false && !item.trainingRunId && item.autoStart" :disabled="locked" @click="submit('update', item, { ...settings(item), waitlist: item.status === 'queued' && !!item.startsAt, autoStart: false, allowSwitch: false })">撤销自动开机</el-button>
               <el-button :disabled="locked" @click="submit('cancel', item)">{{ item.status === 'booked' ? '取消预约' : '取消排队' }}</el-button>
             </div>
-            <form v-if="state.admin && item.status === 'queued'" @submit.prevent="prioritize(item)">
+            <form v-if="state.admin && item.mine === false && item.status === 'queued'" @submit.prevent="prioritize(item)">
               <label>调整原因<input v-model.trim="reasons[item.id]" required /></label>
               <el-button native-type="submit" :disabled="locked">优先调度</el-button>
             </form>

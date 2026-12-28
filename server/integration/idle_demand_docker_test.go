@@ -106,7 +106,7 @@ func TestIdleDemandDocker(t *testing.T) {
 	if err != nil || filepath.Dir(sandbox) != "/tmp" || !strings.HasPrefix(sandbox, "/tmp/medai-docker.") || tag == "" || os.Getenv("MEDAI_TEST_ISOLATED_NETWORK") != "1" || os.Getenv("DOCKER_HOST") != "unix:///var/run/docker.sock" || strings.TrimSpace(dockerOutput(t, "info", "--format", "{{.DockerRootDir}}")) != filepath.Join(sandbox, "data") {
 		t.Fatal("requires isolated disposable Docker runner")
 	}
-	for _, name := range []string{"switch", "protected", "expired", "rejected"} {
+	for _, name := range []string{"switch", "protected", "expired", "rejected", "admin"} {
 		t.Run(name, func(t *testing.T) { checkIdleDemandDocker(t, tag, name) })
 	}
 }
@@ -133,7 +133,13 @@ func checkIdleDemandDocker(t *testing.T, tag, scenario string) {
 	t.Setenv("MEDAI_PROJECT_QUOTA", "1")
 	login := f.memberLogin(t)
 	owner, original := login(1)
-	applicant, requester := login(2)
+	var applicant uint
+	var requester string
+	if scenario == "admin" {
+		applicant, requester = f.tokenFor(t, system.MedAIAdminAuthority)
+	} else {
+		applicant, requester = login(2)
+	}
 	_, admin := f.tokenFor(t, system.MedAIAdminAuthority)
 	node := computenode.ComputeNode{Name: ptr("isolated"), DockerAddress: ptr("unix:///var/run/docker.sock"), UseTls: ptr(false), IsOnShelf: ptr(true), Cpu: ptr(int64(48)), Memory: ptr(int64(128)), SystemDisk: ptr(int64(3))}
 	image := imageregistry.ImageRegistry{Name: ptr("isolated"), Address: &tag, IsOnShelf: ptr(true)}
@@ -184,7 +190,7 @@ func checkIdleDemandDocker(t *testing.T, tag, scenario string) {
 	}
 	candidate := seedDemandIdle(t, f, &node, source)
 	var verifier *net.UnixListener
-	if scenario == "expired" || scenario == "rejected" {
+	if scenario == "expired" || scenario == "rejected" || scenario == "admin" {
 		verifier = expireDemandProof(t)
 	}
 	pythonPID := func() string {
@@ -241,7 +247,7 @@ func checkIdleDemandDocker(t *testing.T, tag, scenario string) {
 				t.Fatal("expired GPU must be returned but unavailable before verification")
 			}
 			checkDemandNotices(t, f, requester, "queue", "已到号", 0)
-			request = finishDemandProbe(t, f, verifier, request.ID, scenario == "expired")
+			request = finishDemandProbe(t, f, verifier, request.ID, scenario != "rejected")
 			if scenario == "rejected" {
 				if err := service.ProcessQueue(t.Context()); err != nil {
 					t.Fatal(err)

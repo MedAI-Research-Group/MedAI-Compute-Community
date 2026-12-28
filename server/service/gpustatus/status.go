@@ -97,7 +97,7 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 		return nil, nil
 	}
 	admin := viewer.AuthorityId == system.MedAIAdminAuthority
-	if !admin && !viewer.IsSelfServiceMember() {
+	if !viewer.CanUsePersonalTools() {
 		return nil, nil
 	}
 	var rows []model.GPUAllocation
@@ -118,9 +118,9 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 	if len(rows) > 0 {
 		q := db.Model(&system.SysUser{}).Select("id, nick_name, external_sub, session_version").
 			Where("id IN ? AND enable = 1 AND pulse_disabled = ?", ids, false)
+		q = q.Where("id <> ? OR (uuid = ? AND session_version = ? AND authority_id = ?)", viewer.BaseClaims.ID, viewer.UUID, viewer.SessionVersion, viewer.AuthorityId)
 		if !admin {
-			q = q.Where("compute_role = ? AND authority_id = ? AND session_version > 0 AND external_sub <> ''", "member", system.MedAIMemberAuthority).
-				Where("id <> ? OR (uuid = ? AND session_version = ?)", viewer.BaseClaims.ID, viewer.UUID, viewer.SessionVersion)
+			q = q.Where("compute_role = ? AND authority_id = ? AND session_version > 0 AND external_sub <> ''", "member", system.MedAIMemberAuthority)
 		}
 		var users []account
 		if err := q.Scan(&users).Error; err != nil {
@@ -161,12 +161,10 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 				if run := s.IdleRun(a.ID); run != "" {
 					status.State = "idle"
 					switch {
-					case status.Seconds == nil:
-						// Do not disclose details outside the visible workspace.
+					case status.Seconds == nil || accounts[viewer.BaseClaims.ID].ID == 0 || owner.ID == 0 || owner.ExternalSub != a.OwnerSubject:
+						// Fleet visibility alone does not validate the applicant or allocation.
 					case viewer.BaseClaims.ID == a.OwnerID:
 						status.IdleHint = "你已占用这张卡，可在实例管理中归还"
-					case admin:
-						status.IdleHint = "闲置公共卡申请仅对成员账号开放"
 					case s.PrivatePools[viewer.BaseClaims.ID]:
 						status.IdleHint = "贡献者账号使用自己的显卡池"
 					case card.Requestable:

@@ -39,10 +39,10 @@ jobs:
               /--- (FAIL|SKIP): TestIdleDemandDocker/ {bad=1}
               match($0, /idle_demand_docker_test.go:[0-9]+:/) {print "fixture",substr($0,RSTART,RLENGTH)}
               match($0, /demand-check [a-z_]+ [a-z_]+ [0-9]+/) {print substr($0,RSTART,RLENGTH)}
-              /--- PASS: TestIdleDemandDocker(\/(switch|protected|expired|rejected))? / {print; passed[$3]++}
+              /--- PASS: TestIdleDemandDocker(\/(switch|protected|expired|rejected|admin))? / {print; passed[$3]++}
               END {
                 if (bad || passed["TestIdleDemandDocker"] != 1) exit 1
-                split("switch protected expired rejected", cases, " ")
+                split("switch protected expired rejected admin", cases, " ")
                 for (i in cases) if (passed["TestIdleDemandDocker/" cases[i]] != 1) exit 1
               }
             '
