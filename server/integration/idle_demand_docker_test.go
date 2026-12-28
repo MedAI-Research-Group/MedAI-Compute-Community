@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ const demandDevice = "GPU-12345678-aaaa-aaaa-aaaa-123456789abc"
 // The CPU runner lacks NVIDIA hardware. Only advertise the runtime and attach
 // a UUID to the original container's real inspect response. Forward every
 // lifecycle operation, export, copy, process and stats request unchanged.
-func demandDockerGPU(t *testing.T, source string) <-chan time.Time {
+func demandDockerGPU(t *testing.T, source string, stage *atomic.Int32) <-chan time.Time {
 	t.Helper()
 	socket := filepath.Join(t.TempDir(), "gpu.sock")
 	ln, err := net.Listen("unix", socket)
@@ -46,6 +47,11 @@ func demandDockerGPU(t *testing.T, source string) <-chan time.Time {
 		Rewrite:   func(r *httputil.ProxyRequest) { r.Out.URL.Scheme = "http"; r.Out.URL.Host = "localhost" },
 		ModifyResponse: func(r *http.Response) error {
 			path := r.Request.URL.Path
+			for i, suffix := range []string{"/stats", "/changes", "/export", "/containers/create", "/stop", "/archive", "/start"} {
+				if strings.HasSuffix(path, suffix) && int32(i+1) > stage.Load() {
+					stage.Store(int32(i + 1))
+				}
+			}
 			info := strings.HasSuffix(path, "/info")
 			if r.StatusCode != http.StatusOK || !info && !strings.HasSuffix(path, "/containers/"+source+"/json") {
 				return nil
@@ -163,7 +169,8 @@ func checkIdleDemandDocker(t *testing.T, tag string, protected bool) {
 	target := create(applicant, requester)
 	id := *source.ContainerId
 	dockerOutput(t, "exec", id, "sh", "-ec", "echo 'marker = 37' >/tmp/environment.py; echo checkpoint >/data/state; sync")
-	stopped := demandDockerGPU(t, id)
+	var stage atomic.Int32
+	stopped := demandDockerGPU(t, id, &stage)
 	node.GpuCount, node.GpuName, node.MemoryCapacity = ptr(int64(1)), ptr("L20"), ptr(int64(45))
 	source.GPUDeviceIDs = []string{demandDevice}
 	source.ProvisionedSpec.GpuCount, source.CustomGpuCount = 1, 1
@@ -198,6 +205,11 @@ func checkIdleDemandDocker(t *testing.T, tag string, protected bool) {
 		t.Fatal("expected one request for the applicant's instance")
 	}
 	request := report.Requests[0]
+	var decision model.GPURequest
+	if err := f.db.First(&decision, request.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("demand-check %s %s %d", request.Status, decision.IdleDecision, stage.Load())
 	var detail struct {
 		ContainerId, ContainerStatus string
 		ActualGPUDeviceIDs           []string
