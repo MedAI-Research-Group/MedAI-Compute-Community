@@ -174,6 +174,9 @@ const quotaURL = "/instance/computeQuota"
 
 func (f fileFixture) testComputeQuota(t *testing.T) {
 	owner, member := f.tokenFor(t, 9002)
+	if err := f.db.Table("sys_users").Where("id = ?", owner).Update("nick_name", "测试成员").Error; err != nil {
+		t.Fatal(err)
+	}
 	limits := map[string]int{"instances": 5, "running": 2, "cpu": 16, "memoryGiB": 32, "gpu": 0}
 	save := func(id uint, limit any, token string, code int) {
 		expectFileResponse(t, f.json("PUT", quotaURL, token, map[string]any{"ownerId": id, "limit": limit}), code, nil)
@@ -185,6 +188,7 @@ func (f fileFixture) testComputeQuota(t *testing.T) {
 		var report struct {
 			Accounts []struct {
 				OwnerID          uint
+				NickName         string
 				Limit, Available struct{ CPU int }
 				Override         bool
 			}
@@ -192,6 +196,9 @@ func (f fileFixture) testComputeQuota(t *testing.T) {
 		expectFileResponse(t, f.call("GET", quotaURL+"?ownerId=1", member, "", nil, nil), 0, &report)
 		if len(report.Accounts) != 1 || report.Accounts[0].OwnerID != owner || report.Accounts[0].Limit.CPU != cpu || report.Accounts[0].Available.CPU != cpu || report.Accounts[0].Override != override {
 			t.Fatalf("unexpected quota: %+v", report)
+		}
+		if report.Accounts[0].NickName != "测试成员" {
+			t.Fatalf("unexpected quota nickname: %q", report.Accounts[0].NickName)
 		}
 	}
 	read(16, false)

@@ -11,7 +11,7 @@
         <p v-if="report.default">默认额度 · {{ fields.map(([key, label]) => label + ' ' + report.default[key]).join(' / ') }}</p>
         <p v-else>尚未配置默认额度，成员需先获得额度。</p>
         <section v-if="draft" ref="editor">
-          <h3>{{ target ? target.username + ' 的个人额度' : '默认额度' }}</h3>
+          <h3>{{ target ? `${accountName(target)} #${target.ownerId} 的个人额度` : '默认额度' }}</h3>
           <div class="actions">
             <label v-for="[key, label] in fields" :key="key">
               {{ label }}
@@ -25,10 +25,10 @@
             <el-button @click="draft = null">取消</el-button>
           </div>
         </section>
-        <el-input v-model="search" clearable placeholder="按账号或 ID 筛选" />
+        <el-input v-model="search" clearable placeholder="按昵称、账号或 ID 筛选" />
         <section v-for="a in filtered" :key="a.ownerId">
           <div class="actions">
-            <strong>{{ a.username }}</strong>
+            <strong :title="a.username">{{ accountName(a) }}</strong>
             <span>#{{ a.ownerId }} · {{ a.override ? '个人额度' : '沿用默认' }}</span>
             <el-button link type="primary" @click="edit(a)">设置个人额度</el-button>
             <el-button v-if="a.override" link :disabled="busy" @click="save(a.ownerId, null)">恢复默认</el-button>
@@ -54,7 +54,16 @@ const target = ref()
 const draft = ref()
 const editor = ref()
 const fields = computed(() => quotaFields(report.value?.hasGPU))
-const filtered = computed(() => report.value.accounts.filter(a => (a.username + ' ' + a.ownerId).includes(search.value.trim())))
+const filtered = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return report.value.accounts.filter(a =>
+    [a.nickName, a.username, a.ownerId].some(value => String(value ?? '').toLowerCase().includes(query))
+  )
+})
+
+function accountName(account) {
+  return account.nickName?.trim() || account.username
+}
 
 function open() {
   visible.value = true

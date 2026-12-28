@@ -20,6 +20,7 @@ type quotaAccount struct {
 	contributed int64
 	OwnerID     uint     `json:"ownerId"`
 	Username    string   `json:"username"`
+	NickName    string   `json:"nickName"`
 	Unverified  bool     `json:"unverified"`
 	Override    bool     `json:"override"`
 	BaseLimit   *amounts `json:"baseLimit,omitempty"`
@@ -69,7 +70,7 @@ func quotaSnapshot(ctx context.Context, owner, exclude uint) (quotaReport, error
 	var rows []model.ComputeQuota
 	var users []system.SysUser
 	limits := db.Model(&model.ComputeQuota{})
-	accounts := db.Select("id", "username").Order("id")
+	accounts := db.Select("id", "username", "nick_name").Order("id")
 	if owner != 0 {
 		limits = limits.Where("owner_id IN ?", []uint{0, owner})
 		accounts = accounts.Where("id = ?", owner)
@@ -116,7 +117,10 @@ func quotaSnapshot(ctx context.Context, owner, exclude uint) (quotaReport, error
 			personal.GPU = contributed[user.ID]
 			limit = &personal
 		}
-		a := quotaAccount{contributed: contributed[user.ID], OwnerID: user.ID, Username: user.Username, Limit: limit, Override: override}
+		a := quotaAccount{
+			OwnerID: user.ID, Username: user.Username, NickName: user.NickName,
+			contributed: contributed[user.ID], Limit: limit, Override: override,
+		}
 		report.Accounts = append(report.Accounts, a)
 		tracked[user.ID] = &report.Accounts[len(report.Accounts)-1]
 	}

@@ -10,17 +10,27 @@ for (const width of [1440, 390]) {
     await page.route('**/api/instance/computeQuota*', route => {
       if (route.request().method() === 'PUT') changes.push(route.request().postDataJSON())
       const override = changes.at(-1)?.limit
-      const account = { ownerId: 1, username: 'researcher', used, reserved, limit: override || limit,
+      const account = { ownerId: 1, username: 'researcher', nickName: '研究员', used, reserved, limit: override || limit,
         override: Boolean(override), available: { instances: 4, running: 1, cpu: 8, memoryGiB: 16, gpu: 0 } }
-      return route.fulfill({ json: { code: 0, data: { default: limit, hasGPU: false, accounts: [account] } } })
+      const fallback = { ...account, ownerId: 2, username: 'member', nickName: '  ', override: false, limit }
+      return route.fulfill({ json: { code: 0, data: { default: limit, hasGPU: false, accounts: [account, fallback] } } })
     })
     await signIn(page)
     await page.goto('/#/layout/computeNode')
     await page.getByRole('button', { name: '计算配额' }).click()
     const drawer = page.getByRole('dialog', { name: '账号计算配额' })
-    await expect(drawer.getByText('researcher', { exact: true })).toBeVisible()
+    const names = drawer.locator('section strong[title]')
+    await expect(names).toHaveText(['研究员', 'member'])
+    const search = drawer.getByPlaceholder('按昵称、账号或 ID 筛选')
+    await search.fill('2')
+    await expect(names).toHaveText(['member'])
+    for (const query of ['researcher', '研究']) {
+      await search.fill(query)
+      await expect(names).toHaveText(['研究员'])
+    }
     await expect(drawer.getByText(/GPU/)).toHaveCount(0)
     await drawer.getByRole('button', { name: '设置个人额度' }).click()
+    await expect(drawer.getByRole('heading', { name: '研究员 #1 的个人额度' })).toBeVisible()
     await drawer.getByRole('spinbutton', { name: 'CPU 核数' }).fill('6')
     await drawer.getByRole('button', { name: '保存个人额度' }).click()
     await expect(drawer.getByText('超额', { exact: true })).toBeVisible()
