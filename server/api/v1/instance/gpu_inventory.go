@@ -8,6 +8,29 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func (*InstanceApi) GPUOptions(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	claims := utils.GetUserInfo(c)
+	if claims == nil || !claims.IsSelfServiceMember() && claims.AuthorityId != system.MedAIAdminAuthority {
+		response.NoPermission(c)
+		return
+	}
+	var target struct {
+		InstanceID uint `form:"instanceId"`
+		NodeID     uint `form:"nodeId"`
+	}
+	if c.ShouldBindQuery(&target) != nil {
+		response.FailWithMessage("请核对选卡目标", c)
+		return
+	}
+	options, err := instance.GPUOptions(c.Request.Context(), claims.BaseClaims.ID, claims.AuthorityId == system.MedAIAdminAuthority, target.InstanceID, target.NodeID)
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(options, c)
+}
+
 func (*InstanceApi) GPUInventory(c *gin.Context) {
 	if utils.GetUserAuthorityId(c) != system.MedAIAdminAuthority {
 		response.NoPermission(c)

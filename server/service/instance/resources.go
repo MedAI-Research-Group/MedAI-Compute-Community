@@ -210,6 +210,12 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 		}
 		availableGpu := free.gpuSlots(spec)
 		ids := free.chooseGPUDevices(spec)
+		if choices := gpuChoices(ctx); choices != nil && node.ID == selected {
+			ids, err = free.selectedDevices(spec, choices, owner)
+			if err != nil {
+				return nil, err
+			}
+		}
 		preview := countGPUs(free.owners, owner, ids)
 		if selected == 0 && borrowing(ctx) && spec.GpuCount > 0 {
 			preview.issue(borrowScope{owner, owner, node.ID, 0, "create"})

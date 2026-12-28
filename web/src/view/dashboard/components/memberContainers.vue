@@ -1,5 +1,6 @@
 <template>
   <section class="medai-card member-board" aria-labelledby="member-containers-title">
+    <GPUPower ref="power" @refresh="refresh(true)" />
     <div class="board-heading">
       <div>
         <h2 id="member-containers-title">成员算力看板</h2>
@@ -109,7 +110,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getMemberContainers } from '@/api/hostMetrics'
-import { restartContainer, startContainer, stopContainer } from '@/api/instance/instance'
+import { findInstance, restartContainer, startContainer, stopContainer } from '@/api/instance/instance'
+import GPUPower from '@/view/instance/instance/GPUPower.vue'
 import { displayBytes } from '@/utils/hostFormat'
 
 const statusLabels = {
@@ -133,6 +135,7 @@ const loading = ref(false)
 const expanded = reactive(new Map())
 const operationErrors = reactive(new Map())
 const pending = reactive(new Map())
+const power = ref()
 let currentRequest
 let timer
 let active = false
@@ -262,7 +265,16 @@ async function operate(id, action) {
   const { label, request } = actions[action]
   pending.set(id, '待确认')
   try {
-    if (action !== 'start') {
+    let params = {}
+    if (action !== 'stop' && (instance.configuredGPUs || instance.reservation?.gpuCount)) {
+      const detail = await findInstance({ ID: id })
+      if (!active || detail?.code !== 0 || !detail.data?.spec?.gpuCount) {
+        if (active) ElMessage.warning('容器配置已变化，请刷新后重试')
+        return
+      }
+      params = await power.value.open(detail.data, label)
+      if (!params) return
+    } else if (action !== 'start') {
       const confirmed = await ElMessageBox.confirm(`${label}「${containerName(instance)}」(#${id}) 会中断正在运行的任务。`, `${label}容器`, {
         confirmButtonText: label, cancelButtonText: '取消', type: 'warning'
       }).then(() => true, () => false)
@@ -275,7 +287,7 @@ async function operate(id, action) {
     }
     pending.set(id, label + '中…')
     operationErrors.delete(id)
-    const result = await request({ ID: id })
+    const result = await request({ ID: id, ...params })
     if (result?.code === 0) ElMessage.success(label + '成功')
     else operationErrors.set(id, containerName(instance) + ' · ' + (result?.msg || label + '失败'))
     await refresh(true)

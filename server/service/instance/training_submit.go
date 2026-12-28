@@ -133,6 +133,9 @@ func SubmitTraining(ctx context.Context, owner uint, c TrainingChange) (model.Tr
 	if p.Queue {
 		return enqueueTraining(ctx, db, r, c)
 	}
+	if c.GPUChoices != nil {
+		return r, errors.New("带卡实例使用已分配的显卡，请先更换显卡再提交训练")
+	}
 	if c.StartsAt != nil || c.EndsAt != nil {
 		return r, errors.New("预约和短任务请从无卡开发环境提交")
 	}

@@ -2,14 +2,22 @@ package instance
 
 import "time"
 
+// Index is the host label shown to the user. Key detects a different physical
+// card appearing at that index without publishing the hardware UUID.
+type GPUChoice struct {
+	Index int    `json:"index"`
+	Key   string `json:"key"`
+}
+
 type GPURequest struct {
-	IdleCandidate    string `json:"-" gorm:"size:64"`
-	IdleAllocation   uint   `json:"-"`
-	IdleDecision     string `json:"-" gorm:"size:64"`
-	IdleClaim        *uint  `json:"-" gorm:"uniqueIndex"`
-	OwnerSubject     string `json:"-" gorm:"size:100"`
-	WorkspaceID      string `json:"-" gorm:"size:128"`
-	TrainingWaitlist bool   `json:"-"`
+	GPUChoices       []GPUChoice `gorm:"type:text;serializer:json" json:"gpuChoices,omitempty"`
+	IdleCandidate    string      `json:"-" gorm:"size:64"`
+	IdleAllocation   uint        `json:"-"`
+	IdleDecision     string      `json:"-" gorm:"size:64"`
+	IdleClaim        *uint       `json:"-" gorm:"uniqueIndex"`
+	OwnerSubject     string      `json:"-" gorm:"size:100"`
+	WorkspaceID      string      `json:"-" gorm:"size:128"`
+	TrainingWaitlist bool        `json:"-"`
 
 	TrainingRunID  uint           `json:"trainingRunId,omitempty" gorm:"index"`
 	ID             uint           `json:"id"`

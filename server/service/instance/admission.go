@@ -105,6 +105,21 @@ func (s *InstanceService) changeContainerState(ctx context.Context, id, action s
 	return err
 }
 
+func checkShortRestart(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode) error {
+	var plan model.ShutdownPlan
+	if err := global.GVA_DB.WithContext(ctx).Where("instance_id = ? AND status = ?", inst.ID, "pending").Find(&plan).Error; err != nil {
+		return errPlan
+	}
+	restoreShortDeadline(&plan)
+	if plan.HardDeadline != nil {
+		key, _, err := shutdownRun(ctx, *inst, node)
+		if err != nil || key == plan.RunKey {
+			return errors.New("短任务不能直接重启，请先关机释放资源")
+		}
+	}
+	return nil
+}
+
 func applyContainerState(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, action string) error {
 	cid := value(inst.ContainerId)
 	if cid == "" {
@@ -120,19 +135,14 @@ func applyContainerState(ctx context.Context, inst *model.Instance, node *comput
 			return fmt.Errorf("暂时无法核实容器可启动状态，请刷新后重试或联系管理员")
 		}
 		if action == "start" && before == "running" {
+			if gpuChoices(ctx) != nil {
+				return errSwitchChanged
+			}
 			return nil
 		}
 		if action == "restart" && before == "running" && len(inst.GPUDeviceIDs) > 0 {
-			var plan model.ShutdownPlan
-			if err := global.GVA_DB.WithContext(ctx).Where("instance_id = ? AND status = ?", inst.ID, "pending").Find(&plan).Error; err != nil {
-				return errPlan
-			}
-			restoreShortDeadline(&plan)
-			if plan.HardDeadline != nil {
-				key, _, err := shutdownRun(ctx, *inst, node)
-				if err != nil || key == plan.RunKey {
-					return errors.New("短任务不能直接重启，请先关机释放资源")
-				}
+			if err := checkShortRestart(ctx, inst, node); err != nil {
+				return err
 			}
 		}
 		if node.DeletedAt.Valid || !value(node.IsOnShelf) {
@@ -154,12 +164,11 @@ func applyContainerState(ctx context.Context, inst *model.Instance, node *comput
 		}
 		compute := spec
 		compute.SystemDiskGb, compute.DataDiskGb = 0, 0
-		free[int64(node.ID)].forMember(uint(value(inst.UserId)), borrowing(ctx))
-		ids, err := selectSwitchDevices(free[int64(node.ID)], compute, devices)
+		owner := uint(value(inst.UserId))
+		ids, err := free[int64(node.ID)].admitDevices(ctx, owner, compute, devices)
 		if err != nil {
 			return err
 		}
-		owner := uint(value(inst.UserId))
 		counts := countGPUs(free[int64(node.ID)].owners, owner, ids)
 		if err := checkBorrow(ctx, owner, node.ID, inst.ID, action, counts.BorrowedGPUs, true); err != nil {
 			return err

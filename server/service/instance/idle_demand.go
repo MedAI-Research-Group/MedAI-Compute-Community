@@ -140,7 +140,7 @@ func demandStillNeeded(ctx context.Context, db *gorm.DB, r model.GPURequest, spe
 	if _, held := switchPreviews[applicant.ID]; held {
 		return false
 	}
-	admission := queueContext(ctx, r.ID, false)
+	admission := WithGPUChoices(queueContext(ctx, r.ID, false), r.GPUChoices)
 	resources, err := resourcesBeforeQueue(admission, []computenode.ComputeNode{node}, r.InstanceID)
 	if err != nil {
 		return false
@@ -194,7 +194,7 @@ func demandStillNeeded(ctx context.Context, db *gorm.DB, r model.GPURequest, spe
 		return false
 	}
 	cap.forMember(r.OwnerID, r.AllowBorrow)
-	return cap.checkCapacity(spec) == nil
+	return cap.canDispatch(spec, r)
 }
 
 // Caller holds provisionMu throughout. An irreversible attempt has a unique,

@@ -75,6 +75,7 @@ func MemberContainerAPIs() [][2]string {
 		{"POST", "/instance/transfers"},
 		{"PUT", "/instance/transfers"},
 		{"GET", "/instance/gpuQueue"},
+		{"GET", "/instance/gpuOptions"},
 		{"GET", "/instance/gpuSharing"},
 		{"POST", "/instance/gpuRecall"},
 		{"POST", "/instance/gpuQueue"},

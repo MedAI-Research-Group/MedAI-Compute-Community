@@ -18,6 +18,7 @@
         </section>
         <article v-for="item in state.requests" :key="item.id">
           <strong>{{ instance(item.instanceId)?.name || '实例 #' + item.instanceId }} · {{ item.gpus }} 卡 · {{ labels[item.status] || item.status }}</strong>
+          <p v-if="item.gpuChoices?.length">指定 GPU {{ item.gpuChoices.map(card => card.index).join('、') }}</p>
           <p v-if="item.allowBorrow">允许借用贡献卡，收回时会立即整机关机。</p>
           <p v-if="item.shortJob">短任务将于 {{ format(item.endsAt) }} 关机，届时会中断任务。</p>
           <p v-if="item.startsAt">{{ format(item.startsAt) }} 至 {{ format(item.endsAt) }}</p>
@@ -52,10 +53,11 @@
           </template>
         </article>
         <form v-if="!active || editing" @submit.prevent="save">
-          <p v-if="candidate">
+          <p v-if="candidate && !draft.gpuChoices">
             节点 #{{ candidate.nodeId }} 优先分配空闲卡，不保证指定卡号。缺卡时立即复核 GPU {{ candidate.index }} 及所属实例，
             无需原使用者确认。验证已过期的显卡归还后自动复验，通过后才能分配。无法安全归还或复验未通过时继续排队，到号后按设置领取。
           </p>
+          <p v-else-if="candidate">指定 GPU {{ candidate.index }} 后，仅在空闲卡不足时复核该卡及所属实例。通过安全检查后，平台可将原实例切回无卡模式。</p>
           <p v-if="!editing && targetsError" role="alert">无法加载目标实例，请刷新队列重试。</p>
           <p v-else-if="!editing && !targets.length && loadTargets">{{ candidate ? '该节点' : '' }}暂无自己的实例，请先在实例管理中创建。</p>
           <strong v-if="editing">修改实例 #{{ editing.instanceId }} 的申请</strong>
@@ -68,7 +70,9 @@
           <label>申请卡数
             <select v-model="draft.gpus"><option :value="1">1 卡</option><option :value="2">2 卡</option></select>
           </label>
-          <BorrowConsent v-model="draft.allowBorrow" :count="draft.gpus" :disabled="locked" />
+          <GPUChooser :key="editing?.id ?? 'new'" v-model="draft.gpuChoices" v-model:allow-borrow="draft.allowBorrow"
+            :instance-id="draft.instanceId || undefined" :count="draft.gpus" :disabled="locked"
+            waiting :booking="booking" :required-index="candidate?.index" />
           <p v-if="editing && editing.gpus !== draft.gpus">修改卡数将重新排队。</p>
           <label v-if="!candidate" class="check"><input v-model="booking" type="checkbox" :disabled="!!editing" />预约时段</label>
           <template v-if="booking">
@@ -91,7 +95,7 @@
             <label class="check"><input v-model="draft.allowSwitch" type="checkbox" />允许自动中断运行中的无卡会话并切换 GPU</label>
           </template>
           <div class="actions">
-            <el-button native-type="submit" type="primary" :disabled="locked || (!editing && !validTarget)">
+            <el-button native-type="submit" type="primary" :disabled="locked || incomplete || (!editing && !validTarget)">
               {{ editing ? '保存修改' : booking ? '提交预约' : '加入队列' }}
             </el-button>
             <el-button v-if="editing" @click="reset">放弃修改</el-button>
@@ -116,7 +120,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import BorrowConsent from './BorrowConsent.vue'
+import GPUChooser from './GPUChooser.vue'
 import service from '@/utils/request'
 import { newCreationRequestId } from '@/api/instance/instance'
 
@@ -136,6 +140,7 @@ const reasons = ref({})
 const consents = ref({})
 const editing = ref(null)
 const draft = ref({})
+const incomplete = computed(() => draft.value.gpuChoices && draft.value.gpuChoices.length !== draft.value.gpus)
 const candidate = ref(null)
 let lastApplication
 const targetsError = ref(false)
@@ -199,7 +204,7 @@ defineExpose({ open, busy })
 
 function settings(item) {
   const { instanceId, gpus, allowBorrow, autoStart, allowSwitch, startsAt, endsAt, shortJob } = item
-  return { instanceId, gpus, allowBorrow, autoStart, allowSwitch, startsAt, endsAt, shortJob }
+  return { instanceId, gpus, gpuChoices: item.gpuChoices, allowBorrow, autoStart, allowSwitch, startsAt, endsAt, shortJob }
 }
 
 function edit(item) {
@@ -212,7 +217,7 @@ function edit(item) {
 }
 
 function save() {
-  if (!editing.value && !validTarget.value) return
+  if (incomplete.value || (!editing.value && !validTarget.value)) return
   const fields = { ...draft.value }
   if (candidate.value) fields.idleCandidate = candidate.value.idleCandidate
   if (booking.value) {

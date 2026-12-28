@@ -17,8 +17,9 @@ import (
 )
 
 type QueueInput struct {
-	IdleCandidate                              string `json:"idleCandidate,omitempty" binding:"max=64"`
-	AllowBorrow                                bool   `json:"allowBorrow,omitempty"`
+	GPUChoices                                 []model.GPUChoice `json:"gpuChoices,omitempty"`
+	IdleCandidate                              string            `json:"idleCandidate,omitempty" binding:"max=64"`
+	AllowBorrow                                bool              `json:"allowBorrow,omitempty"`
 	minutes                                    int
 	training                                   bool
 	Action                                     string
@@ -98,6 +99,9 @@ func queueOrder(db *gorm.DB, rows []model.GPURequest, p model.GPUQueuePolicy, no
 func (r *nodeResources) compete(a, b model.GPURequest) bool {
 	if a.NodeID != b.NodeID {
 		return false
+	}
+	if len(a.GPUChoices) > 0 && len(b.GPUChoices) > 0 {
+		return choicesOverlap(a.GPUChoices, b.GPUChoices)
 	}
 	x, y := r.pool(a.OwnerID), r.pool(b.OwnerID)
 	return x == y || x == 0 && a.AllowBorrow || y == 0 && b.AllowBorrow

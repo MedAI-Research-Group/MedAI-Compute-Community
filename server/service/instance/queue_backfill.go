@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
@@ -24,6 +25,15 @@ func estimateQueueStart(ctx context.Context, db *gorm.DB, now time.Time, node co
 		return time.Time{}
 	}
 	cards, cpu, mem := free.gpuSlots(target), free.cpu, free.memory
+	choices := gpuChoices(ctx)
+	if len(choices) > 0 {
+		cards = 0
+		for _, card := range free.cards {
+			if card.State == "available" && slices.Contains(choices, card.choice()) {
+				cards++
+			}
+		}
+	}
 	for _, plan := range plans {
 		var inst model.Instance
 		if db.Where("id = ? AND user_id = ? AND node_id = ? AND container_status = ?", plan.InstanceID, plan.OwnerID, node.ID, "running").First(&inst).Error != nil || inst.ProvisionedSpec == nil || len(inst.GPUDeviceIDs) == 0 {
@@ -34,7 +44,7 @@ func estimateQueueStart(ctx context.Context, db *gorm.DB, now time.Time, node co
 			continue
 		}
 		for _, id := range inst.GPUDeviceIDs {
-			if c := free.card(id); c != nil && c.State != "ineligible" {
+			if c := free.card(id); c != nil && c.State != "ineligible" && (len(choices) == 0 || slices.Contains(choices, c.choice())) {
 				cards++
 			}
 		}

@@ -55,8 +55,27 @@ func queueTarget(cards int64) amounts {
 	return amounts{GPU: cards, CPU: 12 * cards, MemoryGiB: 24 * cards, Running: 1}
 }
 
-// Reserve fungible slots. Actual UUIDs are always checked again at handoff.
-func withhold(r *nodeResources, d amounts, reason string, owner uint, borrow bool) {
+// An exact hold never consumes a substitute card when its target is busy.
+func (r *nodeResources) withholdChoices(choices []model.GPUChoice, reason string) int64 {
+	var reserved int64
+	for i := range r.cards {
+		card := &r.cards[i]
+		if (card.State == "available" || card.State == "held") && slices.Contains(choices, card.choice()) {
+			card.State, card.Reason = "reserved", reason
+			reserved++
+		}
+	}
+	return reserved
+}
+
+func overlapsBooking(q model.GPURequest, from time.Time, to *time.Time) bool {
+	return q.Status == "booked" && q.StartsAt != nil && q.EndsAt != nil &&
+		q.EndsAt.After(from) && (to == nil || q.StartsAt.Before(*to))
+}
+
+// Reserve fungible slots. Prefer other cards within each priority class
+// when the caller is asking for a specific device.
+func withhold(r *nodeResources, d amounts, reason string, owner uint, borrow bool, avoid ...model.GPUChoice) {
 	r.cpu = max(0, r.cpu-d.CPU)
 	r.memory = max(0, r.memory-d.MemoryGiB)
 	if d.GPU == 0 {
@@ -65,6 +84,18 @@ func withhold(r *nodeResources, d amounts, reason string, owner uint, borrow boo
 	// Select on a copy so an ineligible card stays available to its owner.
 	view := *r
 	view.cards = slices.Clone(r.cards)
+	if len(avoid) > 0 {
+		slices.SortStableFunc(view.cards, func(a, b GPUCard) int {
+			left, right := slices.Contains(avoid, a.choice()), slices.Contains(avoid, b.choice())
+			if left == right {
+				return 0
+			}
+			if left {
+				return 1
+			}
+			return -1
+		})
+	}
 	view.forMember(owner, borrow)
 	for _, c := range view.cards {
 		if d.GPU == 0 {
@@ -117,6 +148,34 @@ func (r *nodeResources) bookings(rows []model.GPURequest, node uint) map[uint][]
 	return groups
 }
 
+func (r *nodeResources) reserveBookings(rows []model.GPURequest, node uint, now time.Time, until *time.Time, avoid []model.GPUChoice) {
+	peak := bookingPeak(rows, node, now, until)
+	if peak == 0 {
+		return
+	}
+	shared := queueTarget(peak)
+	shared.GPU = 0
+	withhold(r, shared, "预约保留", 0, false)
+	for pool, group := range r.bookings(rows, node) {
+		var reserved int64
+		var automatic []model.GPURequest
+		for _, q := range group {
+			if len(q.GPUChoices) == 0 {
+				automatic = append(automatic, q)
+			} else if overlapsBooking(q, now, until) {
+				reserved += r.withholdChoices(q.GPUChoices, "预约保留")
+			}
+		}
+		// An unavailable named GPU cannot consume a different GPU. Across
+		// adjacent slots the same reserved capacity can serve automatic jobs.
+		extra := bookingPeak(group, node, now, until) - reserved
+		if extra > 0 && len(automatic) > 0 {
+			extra = min(extra, bookingPeak(automatic, node, now, until))
+			withhold(r, amounts{GPU: extra}, "预约保留", pool, false, avoid...)
+		}
+	}
+}
+
 func reserveQueue(ctx context.Context, nodes map[int64]*nodeResources, exclude uint) error {
 	db := global.GVA_DB.WithContext(ctx)
 	rows, err := activeRequests(db)
@@ -134,6 +193,33 @@ func reserveQueue(ctx context.Context, nodes map[int64]*nodeResources, exclude u
 			break
 		}
 	}
+	// Place exact holds before assigning interchangeable slots. For an
+	// unbounded start, protect the union of named cards across future slots.
+	avoid := gpuChoices(ctx)
+	for _, q := range rows {
+		r := nodes[int64(q.NodeID)]
+		if r == nil || q.ID == own.id || len(q.GPUChoices) == 0 {
+			continue
+		}
+		switch q.Status {
+		case "held", "starting":
+			r.withholdChoices(q.GPUChoices, "到号保留")
+		case "queued":
+			if !own.inspect && own.id == 0 && (q.StartsAt == nil || !q.StartsAt.After(now)) {
+				view := *r
+				view.cards = slices.Clone(r.cards)
+				view.forMember(q.OwnerID, q.AllowBorrow)
+				if ids, err := view.resolveChoices(q.GPUChoices, q.GPUs); err == nil && view.respectsPublicPriority(ids, q.OwnerID) {
+					r.withholdChoices(q.GPUChoices, "候补优先")
+				}
+			}
+		}
+	}
+	if !own.inspect {
+		for node, r := range nodes {
+			r.reserveBookings(rows, uint(node), now, until, avoid)
+		}
+	}
 	for _, q := range rows {
 		r := nodes[int64(q.NodeID)]
 		if r == nil || q.ID == own.id {
@@ -145,24 +231,13 @@ func reserveQueue(ctx context.Context, nodes map[int64]*nodeResources, exclude u
 			if q.InstanceID == exclude {
 				delta = queueTarget(q.GPUs)
 			}
-			withhold(r, delta, "到号保留", q.OwnerID, q.AllowBorrow)
-		case "queued":
-			if !own.inspect && own.id == 0 && (q.StartsAt == nil || !q.StartsAt.After(now)) {
-				withhold(r, amounts{GPU: q.GPUs}, "候补优先", q.OwnerID, q.AllowBorrow)
+			if len(q.GPUChoices) > 0 {
+				delta.GPU = 0
 			}
-		}
-	}
-	if !own.inspect {
-		for node, r := range nodes {
-			n := bookingPeak(rows, uint(node), now, until)
-			if n > 0 {
-				shared := queueTarget(n)
-				shared.GPU = 0
-				withhold(r, shared, "预约保留", 0, false)
-				for pool, group := range r.bookings(rows, uint(node)) {
-					peak := bookingPeak(group, uint(node), now, until)
-					withhold(r, amounts{GPU: peak}, "预约保留", pool, false)
-				}
+			withhold(r, delta, "到号保留", q.OwnerID, q.AllowBorrow, avoid...)
+		case "queued":
+			if len(q.GPUChoices) == 0 && !own.inspect && own.id == 0 && (q.StartsAt == nil || !q.StartsAt.After(now)) {
+				withhold(r, amounts{GPU: q.GPUs}, "候补优先", q.OwnerID, q.AllowBorrow, avoid...)
 			}
 		}
 	}

@@ -16,12 +16,14 @@ import (
 )
 
 type SwitchRequest struct {
-	Force       bool   `json:"force"`
-	AllowBorrow bool   `json:"allowBorrow"`
-	InstanceID  uint   `json:"instanceId" binding:"required"`
-	GPUs        *int64 `json:"gpus" binding:"required,min=0,max=2"`
-	Action      string `json:"action" binding:"required,oneof=preview confirm cancel"`
-	Token       string `json:"token"`
+	GPUChoices  []model.GPUChoice `json:"gpuChoices,omitempty"`
+	KeepSpec    bool              `json:"keepSpec,omitempty"`
+	Force       bool              `json:"force"`
+	AllowBorrow bool              `json:"allowBorrow"`
+	InstanceID  uint              `json:"instanceId" binding:"required"`
+	GPUs        *int64            `json:"gpus" binding:"required,min=0"`
+	Action      string            `json:"action" binding:"required,oneof=preview confirm cancel"`
+	Token       string            `json:"token"`
 }
 
 type SwitchPreview struct {
@@ -40,6 +42,8 @@ type SwitchPreview struct {
 }
 
 type switchHold struct {
+	Choices                []model.GPUChoice
+	KeepSpec               bool
 	demand                 *demandReview
 	Blockers               []switchProcessID
 	BorrowedGPUs           int
@@ -115,8 +119,7 @@ func switchAdmission(ctx context.Context, inst *model.Instance, node *computenod
 	}
 	spec.SystemDiskGb, spec.DataDiskGb = 0, 0
 	r := free[int64(node.ID)]
-	r.forMember(uint(value(inst.UserId)), borrowing(ctx))
-	return selectSwitchDevices(r, spec, inst.GPUDeviceIDs)
+	return r.admitDevices(ctx, uint(value(inst.UserId)), spec, inst.GPUDeviceIDs)
 }
 
 func switchPreset(current model.ResourceSpec, node *computenode.ComputeNode, gpus int64) (instanceSpec, error) {
@@ -156,7 +159,7 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 	var out SwitchPreview
 	expireSwitchPreviews()
 	h, ok := switchPreviews[req.InstanceID]
-	if req.GPUs == nil || req.InstanceID == 0 || actor == 0 {
+	if req.GPUs == nil || *req.GPUs < 0 || !req.KeepSpec && *req.GPUs > 2 || req.InstanceID == 0 || actor == 0 {
 		return out, errSwitchChanged
 	}
 	if req.Force && (authority != system.MedAIAdminAuthority || req.Action != "confirm") {
@@ -170,7 +173,7 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 		if req.Action == "cancel" {
 			return out, nil
 		}
-		if req.Action != "confirm" {
+		if req.Action != "confirm" || h.KeepSpec != req.KeepSpec || !slices.Equal(req.GPUChoices, h.Choices) {
 			return out, errSwitchChanged
 		}
 		if req.Force != (len(h.Blockers) > 0) {
@@ -184,6 +187,10 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 	} else if ok {
 		delete(switchPreviews, req.InstanceID)
 	}
+	if req.Action == "preview" {
+		h = switchHold{Choices: slices.Clone(req.GPUChoices), KeepSpec: req.KeepSpec}
+	}
+	ctx = WithGPUChoices(ctx, h.Choices)
 	if err := checkSwitchUser(ctx, actor, authority); err != nil {
 		return out, err
 	}
@@ -229,7 +236,15 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 	if err != nil {
 		return out, err
 	}
-	spec, err := switchPreset(*inst.ProvisionedSpec, node, gpus)
+	var spec instanceSpec
+	if h.KeepSpec {
+		if gpus <= 0 || inst.ProvisionedSpec.GpuCount != gpus || len(h.Choices) == 0 {
+			return out, errSwitchChanged
+		}
+		spec, err = storedInstanceSpec(db, inst)
+	} else {
+		spec, err = switchPreset(*inst.ProvisionedSpec, node, gpus)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -245,12 +260,21 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 		return out, errSwitchChanged
 	}
 	old := *inst.ProvisionedSpec
-	if running && old.GpuCount == gpus && old.CpuCores == spec.CpuCores && old.MemoryGb == spec.MemoryGb {
+	sameSpec := running && old.GpuCount == gpus && old.CpuCores == spec.CpuCores && old.MemoryGb == spec.MemoryGb
+	if sameSpec && len(h.Choices) == 0 {
 		return out, errors.New("已在使用该规格")
+	}
+	if running && old.GpuCount > 0 && gpus > 0 && len(h.Choices) > 0 {
+		if err := checkShortRestart(ctx, &inst, node); err != nil {
+			return out, err
+		}
 	}
 	ids, err := switchAdmission(ctx, &inst, node, spec)
 	if err != nil {
 		return out, err
+	}
+	if sameSpec && slices.Equal(ids, devices) {
+		return out, errors.New("已在使用所选显卡")
 	}
 	if gpus > 0 && actor != 0 {
 		owners, _, err := gpuSharingRows(db, node.ID, gpuNow(ctx))
@@ -311,7 +335,12 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 			out.SSHSessions = sessions[id] - terminals[id]
 			activityMu.Unlock()
 		}
-		switchPreviews[id] = switchHold{Blockers: processes.blockers, BorrowedGPUs: out.BorrowedGPUs, Owner: owner, Actor: actor, Node: int64(node.ID), Expires: out.Expires, Extra: amounts{CPU: max(0, delta.CPU), MemoryGiB: max(0, delta.MemoryGiB), GPU: max(0, delta.GPU), Running: delta.Running}, Devices: extraIDs, Token: out.Token, CID: cid, Run: run, State: state, Target: out.Target}
+		switchPreviews[id] = switchHold{
+			Choices: h.Choices, KeepSpec: h.KeepSpec, Blockers: processes.blockers, BorrowedGPUs: out.BorrowedGPUs,
+			Owner: owner, Actor: actor, Node: int64(node.ID), Expires: out.Expires,
+			Extra:   amounts{CPU: max(0, delta.CPU), MemoryGiB: max(0, delta.MemoryGiB), GPU: max(0, delta.GPU), Running: delta.Running},
+			Devices: extraIDs, Token: out.Token, CID: cid, Run: run, State: state, Target: out.Target,
+		}
 		return out, nil
 	}
 	if actor != 0 && (h.Owner != owner || h.CID != cid || h.State != state || h.Run != run || h.Node != int64(node.ID) || h.Target != spec.ResourceSpec || !time.Now().Before(h.Expires)) {

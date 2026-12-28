@@ -18,6 +18,7 @@ import (
 )
 
 type TrainingChange struct {
+	GPUChoices                                            []model.GPUChoice  `json:"gpuChoices,omitempty"`
 	RetryOf                                               uint               `json:"retryOf,omitempty"`
 	Confirmed                                             bool               `json:"confirmed,omitempty"`
 	StartsAt                                              *time.Time         `json:"startsAt,omitempty"`

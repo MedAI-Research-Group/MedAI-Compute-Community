@@ -10,16 +10,17 @@ import (
 )
 
 type MemberContainer struct {
-	ID          uint                        `json:"id"`
-	Name        string                      `json:"name"`
-	UserID      int64                       `json:"userId"`
-	Username    string                      `json:"username"`
-	Nickname    string                      `json:"nickname"`
-	Node        string                      `json:"node"`
-	Status      string                      `json:"status"`
-	CanControl  bool                        `json:"canControl"`
-	Reservation *MemberContainerReservation `json:"reservation"`
-	Usage       *MemberContainerUsage       `json:"usage"`
+	ID             uint                        `json:"id"`
+	Name           string                      `json:"name"`
+	UserID         int64                       `json:"userId"`
+	Username       string                      `json:"username"`
+	Nickname       string                      `json:"nickname"`
+	Node           string                      `json:"node"`
+	Status         string                      `json:"status"`
+	CanControl     bool                        `json:"canControl"`
+	ConfiguredGPUs int64                       `json:"configuredGPUs,omitempty"`
+	Reservation    *MemberContainerReservation `json:"reservation"`
+	Usage          *MemberContainerUsage       `json:"usage"`
 }
 
 type MemberContainerReservation struct {
@@ -65,9 +66,13 @@ func (s *InstanceService) MemberContainers(ctx context.Context) ([]MemberContain
 			Username: row.Username, Nickname: row.Nickname, Node: row.Node,
 			Status: value(row.ContainerStatus), CanControl: containerID != "" && row.DockerAddress != "",
 		}
+		spec, specErr := storedInstanceSpec(db, row.Instance)
+		if specErr == nil {
+			item.ConfiguredGPUs = spec.GpuCount
+		}
 		if computeReleased(item.Status) {
 			item.Reservation = &MemberContainerReservation{}
-		} else if spec, err := storedInstanceSpec(db, row.Instance); err == nil {
+		} else if specErr == nil {
 			item.Reservation = &MemberContainerReservation{
 				CPUCores: spec.CpuCores, MemoryGiB: spec.MemoryGb, GPUCount: spec.GpuCount,
 				GPUModel: spec.GpuModel, GPUIds: row.GPUDeviceIDs, SharedGPU: spec.SupportMemorySplit,

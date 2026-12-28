@@ -43,6 +43,7 @@ func (s *InstanceRouter) InitInstanceRouter(Router *gin.RouterGroup, PublicRoute
 			instanceRouterWithoutRecord.Handle(method, "idle", instanceApi.Idle)
 		}
 		instanceRouterWithoutRecord.GET("gpuInventory", instanceApi.GPUInventory)
+		instanceRouterWithoutRecord.GET("gpuOptions", instanceApi.GPUOptions)
 		instanceRouterWithoutRecord.POST("gpuInventory", instanceApi.GPUInventory)
 		instanceRouterWithoutRecord.POST("switchSpec", instanceApi.SwitchSpec)
 		instanceRouterWithoutRecord.GET("switchProgress", instanceApi.SwitchProgress)

@@ -7,13 +7,13 @@
     :disabled="!row.containerId || !['running', 'exited', 'stopped', 'created'].includes(row.containerStatus)"
     @click="open()"
   >
-    切换规格
+    {{ keepSpec ? '更换显卡' : '切换规格' }}
   </el-button>
-  <el-button v-if="canSwitch && running && row.spec?.gpuCount && row.userId === user.userInfo.ID" link type="primary"
+  <el-button v-if="!keepSpec && canSwitch && running && row.spec?.gpuCount && row.userId === user.userInfo.ID" link type="primary"
     @click="open(0)">释放显卡</el-button>
   <el-dialog
     v-model="visible"
-    title="切换规格并开机"
+    :title="keepSpec ? '更换显卡并重启' : '切换规格并开机'"
     width="min(460px, 94vw)"
     append-to-body
     destroy-on-close
@@ -23,18 +23,19 @@
     @close="release"
   >
     <SwitchProgress v-if="confirming" :instance-id="instanceId" :token="preview.token"
-      :name="row.name" :target="specs[gpus]" />
+      :name="row.name" :target="keepSpec ? '更换显卡' : specs[gpus]" />
     <template v-else>
       <p class="summary">{{ row.name }} · {{ running ? '当前运行' : '上次配置' }} · {{ row.spec?.cpuCores }} 核 / {{ row.spec?.memoryGb }} GiB / {{ row.spec?.gpuCount || 0 }} 张 GPU</p>
       <p v-if="running && row.actualGpuDeviceIds?.length" class="summary">已分配设备 · {{ row.actualGpuDeviceIds.join('、') }}</p>
       <p v-if="activity" role="status">{{ activity }}</p>
-      <el-radio-group v-model="gpus" :disabled="busy || !!preview || releaseOnly" class="options" aria-label="目标规格">
+      <el-radio-group v-if="!keepSpec" v-model="gpus" :disabled="busy || !!preview || releaseOnly" class="options" aria-label="目标规格">
         <el-radio v-for="(item, index) in specs" :key="index" :value="index" border>
           {{ item }}
         </el-radio>
       </el-radio-group>
       <p v-if="gpus === 2">双卡训练需要相应额度或有效审批。</p>
-      <BorrowConsent v-model="allowBorrow" :count="gpus" :disabled="busy || !!preview" />
+      <GPUChooser v-model="gpuChoices" v-model:allow-borrow="allowBorrow" :instance-id="instanceId"
+        :manual-only="keepSpec" :count="gpus" :disabled="busy || !!preview" />
       <template v-if="preview">
         <p v-if="preview.publicGPUs || preview.borrowedGPUs">
           公共卡 {{ preview.publicGPUs }} 张 · 借用贡献卡 {{ preview.borrowedGPUs }} 张
@@ -65,7 +66,7 @@
     <template v-if="!confirming" #footer>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
       <el-button :type="preview?.forceRequired ? 'danger' : 'primary'" :loading="busy"
-        :disabled="!!preview?.forceRequired && (!user.isAdmin || !acknowledged)" @click="submit">
+        :disabled="incomplete || (!!preview?.forceRequired && (!user.isAdmin || !acknowledged))" @click="submit">
         {{ preview?.forceRequired ? '强制切换并开机' : preview && remaining ? (preview.running ? '已保存，确认切换' : '确认开机') : '检查资源' }}
       </el-button>
     </template>
@@ -77,10 +78,10 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/pinia'
 import SwitchProgress from './SwitchProgress.vue'
-import BorrowConsent from './BorrowConsent.vue'
+import GPUChooser from './GPUChooser.vue'
 import service from '@/utils/request'
 
-const props = defineProps({ row: { type: Object, required: true } })
+const props = defineProps({ row: { type: Object, required: true }, keepSpec: Boolean })
 const emit = defineEmits(['refresh'])
 const user = useUserStore()
 const canSwitch = computed(() => user.isAdmin || (user.canManageInstances && props.row.userId === user.userInfo.ID))
@@ -88,6 +89,8 @@ const running = computed(() => props.row.containerStatus === 'running')
 const specs = ['无卡开发 · 4 核 / 8 GiB', '单卡训练 · 12 核 / 24 GiB', '双卡训练 · 24 核 / 48 GiB']
 const visible = ref(false)
 const gpus = ref(0)
+const gpuChoices = ref()
+const incomplete = computed(() => gpuChoices.value && gpuChoices.value.length !== gpus.value)
 const allowBorrow = ref(false)
 const preview = ref(null)
 const blocked = ref(null)
@@ -127,7 +130,8 @@ function open(target) {
   instanceId = props.row.ID
   if (running.value && user.canUsePersonalTools && props.row.userId === user.userInfo.ID) showTraining(instanceId)
   releaseOnly.value = target === 0
-  gpus.value = target ?? (props.row.spec?.gpuCount ? 0 : 1)
+  gpus.value = props.keepSpec ? props.row.spec.gpuCount : target ?? (props.row.spec?.gpuCount ? 0 : 1)
+  gpuChoices.value = props.keepSpec ? [] : undefined
   failure.value = ''
   visible.value = true
 }
@@ -140,6 +144,7 @@ function request(action, token) {
     timeout: action === 'confirm' ? 600000 : 30000,
     quiet: action !== 'cancel',
     data: { instanceId, gpus: gpus.value, allowBorrow: allowBorrow.value, action, token,
+      gpuChoices: gpuChoices.value, keepSpec: props.keepSpec || undefined,
       ...(action === 'confirm' && preview.value?.forceRequired && user.isAdmin && acknowledged.value ? { force: true } : {}) }
   })
 }
@@ -155,7 +160,7 @@ function release() {
 }
 
 async function submit() {
-  if (busy.value || (preview.value?.forceRequired && (!user.isAdmin || !acknowledged.value))) return
+  if (busy.value || incomplete.value || (preview.value?.forceRequired && (!user.isAdmin || !acknowledged.value))) return
   busy.value = true
   failure.value = ''
   blocked.value = null

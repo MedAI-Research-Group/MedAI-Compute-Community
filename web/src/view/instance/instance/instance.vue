@@ -280,15 +280,7 @@
       <FileManager v-if="workspaceInstance" ref="workspaceManager" :key="workspaceInstance.ID" :instance-id="workspaceInstance.ID" :writable="userStore.isAdmin || (userStore.isSelfServiceMember && workspaceInstance.userId === userStore.userInfo.ID)" />
     </el-dialog>
 
-    <el-dialog v-model="powerVisible" :title="'确认' + power.action" append-to-body width="min(460px, 94vw)">
-      <p>{{ power.row?.name }} · 申请 {{ power.count }} 张显卡</p>
-      <p>公共卡 {{ power.publicGPUs }} 张 · 借用贡献卡 {{ power.borrowedGPUs }} 张</p>
-      <BorrowConsent v-if="power.borrowedGPUs" v-model="power.allowBorrow" :count="power.borrowedGPUs" />
-      <template #footer>
-        <el-button @click="powerVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmPower">确认{{ power.action }}</el-button>
-      </template>
-    </el-dialog>
+    <GPUPower ref="power" @refresh="refreshAfterTransition" />
     <EnvironmentSnapshots v-if="userStore.canCreateInstances" ref="snapshots" @restore="restoreSnapshot" />
     <!-- 新建容器弹窗 - 参考图片设计 -->
     <el-dialog 
@@ -426,7 +418,8 @@
         <p v-if="selectedNode && sharing?.managed && !sharing.contributor && requestedAmounts.gpu && !nodesLoading">
           公共卡 {{ selectedNode.publicGPUs }} 张 · 借用贡献卡 {{ selectedNode.borrowedGPUs }} 张
         </p>
-        <BorrowConsent v-model="createForm.allowBorrow" :count="requestedAmounts.gpu" :disabled="btnLoading" />
+        <GPUChooser v-model="createForm.gpuChoices" v-model:allow-borrow="createForm.allowBorrow"
+          :node-id="createForm.nodeId" :count="requestedAmounts.gpu" :disabled="btnLoading || nodesLoading" />
         <section v-if="nodeQuery && personalQuota" class="step-section" aria-label="个人计算配额">
           <strong>本次申请与个人计算配额</strong>
           <ComputeUsage :account="personalQuota" :has-g-p-u="Boolean(gpuNodes.length)" :request="requestedAmounts" />
@@ -967,7 +960,8 @@
 <script setup>
 import GPUQueue from './GPUQueue.vue'
 import GPUGrant from './GPUGrant.vue'
-import BorrowConsent from './BorrowConsent.vue'
+import GPUChooser from './GPUChooser.vue'
+import GPUPower from './GPUPower.vue'
 import MyGPUs from './MyGPUs.vue'
 import { getSharing } from '@/api/instance/gpuSharing'
 import GPUUsage from './GPUUsage.vue'
@@ -1730,6 +1724,7 @@ const getRowClassName = ({ row }) => {
 // 是否可以提交
 const canSubmit = computed(() => {
   return userStore.canCreateInstances && !btnLoading.value && !nodesLoading.value && nodeQuery.value &&
+         (!createForm.value.gpuChoices || createForm.value.gpuChoices.length === requestedAmounts.value.gpu) &&
          (!createForm.value.modelVersionIds.length || modelPicker.value?.valid) &&
          (!createForm.value.mountedDatasets.length || datasetPicker.value?.valid) &&
          (!userStore.isSelfServiceMember || (systemDiskQuota.value && diskPolicy.value.configured && personalQuota.value?.available)) &&
@@ -1854,31 +1849,15 @@ const refreshAfterTransition = (row) => {
   if (detailShow.value && detailForm.value.ID === row.ID) refreshDetail()
 }
 
-const powerVisible = ref(false)
-const power = ref({ count: 0, action: '' })
-async function requestPower(row, action) {
-  const count = row.spec?.gpuCount || 0
-  if (count && sharing.value?.managed && !sharing.value.contributor) {
-    const request = action === '启动' ? startContainer : restartContainer
-    const preview = await request({ ID: row.ID, preview: true })
-    if (preview.code !== 0) return ElMessage.warning(preview.msg)
-    power.value = { ...preview.data, row, action, count, allowBorrow: false }
-    powerVisible.value = true
-    return
-  }
-  return runPower(row, action)
-}
+const power = ref()
 const handleStartContainer = row => requestPower(row, '启动')
 const handleRestartContainer = row => requestPower(row, '重启')
-function confirmPower() {
-  powerVisible.value = false
-  const { row, action, allowBorrow, borrowToken } = power.value
-  return runPower(row, action, allowBorrow, borrowToken)
-}
-async function runPower(row, action, allowBorrow, borrowToken) {
+async function requestPower(row, action) {
   const request = action === '启动' ? startContainer : restartContainer
   try {
-    const res = await request({ ID: row.ID, allowBorrow, borrowToken: allowBorrow ? borrowToken : undefined })
+    const params = row.spec?.gpuCount ? await power.value.open(row, action) : {}
+    if (!params) return
+    const res = await request({ ID: row.ID, ...params })
     if (res.code === 0) {
       ElMessage.success(action + '成功')
     } else {

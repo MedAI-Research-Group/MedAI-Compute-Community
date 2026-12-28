@@ -92,6 +92,11 @@ func (s *InstanceService) PreviewPower(ctx context.Context, id, action string, a
 	if err != nil {
 		return BorrowPreview{}, err
 	}
+	if inst.ProvisionedSpec == nil {
+		if _, err := recordLegacySpec(ctx, global.GVA_DB.WithContext(ctx), inst, node); err != nil {
+			return BorrowPreview{}, err
+		}
+	}
 	p, err := powerGPUs(ctx, inst, node)
 	if err != nil {
 		return BorrowPreview{}, err

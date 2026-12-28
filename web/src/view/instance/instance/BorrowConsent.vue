@@ -12,10 +12,11 @@
 </template>
 
 <script setup>
-import { inject, watch } from 'vue'
+import { computed, inject, watch } from 'vue'
 
-const sharing = inject('gpuSharing')
-const props = defineProps({ count: { type: Number, required: true }, disabled: Boolean })
+const defaultSharing = inject('gpuSharing', null)
+const props = defineProps({ count: { type: Number, required: true }, disabled: Boolean, pool: Object })
+const sharing = computed(() => props.pool ?? defaultSharing?.value)
 const allowBorrow = defineModel({ type: Boolean, default: false })
 watch(() => props.count, () => { allowBorrow.value = false })
 </script>

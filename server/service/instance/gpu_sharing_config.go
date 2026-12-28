@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
@@ -181,6 +182,13 @@ func (p sharingPlan) checkConflicts(db *gorm.DB, target *GPUNode, holds map[stri
 	for _, r := range requests {
 		if r.Status != "booked" {
 			out.Conflicts = append(out.Conflicts, fmt.Sprintf("请求 #%d 已保留或正在开机，请先处理", r.ID))
+			continue
+		}
+		for _, choice := range r.GPUChoices {
+			card := slices.IndexFunc(target.Cards, func(c GPUCard) bool { return c.choice() == choice })
+			if card < 0 || p.after[target.Cards[card].UUID] != proposed.pool(r.OwnerID) {
+				out.Conflicts = append(out.Conflicts, fmt.Sprintf("预约 #%d 指定的 GPU %d 与新归属冲突", r.ID, choice.Index))
+			}
 		}
 	}
 	for id, h := range switchPreviews {

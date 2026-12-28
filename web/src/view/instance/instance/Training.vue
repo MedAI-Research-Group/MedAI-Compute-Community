@@ -51,7 +51,8 @@
         <p>失败、中断或取消时不执行成功动作，已写入的日志和检查点保留。定时关机与闲置回收仍按原规则执行。</p>
         <p>预计时长仅供参考，到时不会自动关机。请使用前台命令，勿填写密钥。成功后转无卡或关机会断开连接，请先保存工作。</p>
         <template v-if="preview.queue">
-          <BorrowConsent v-model="allowBorrow" :count="form.cards" :disabled="busy" />
+          <GPUChooser v-model="gpuChoices" v-model:allow-borrow="allowBorrow" :instance-id="row.ID"
+            :count="form.cards" :disabled="busy" waiting :booking="mode === 'book'" />
           <label>调度方式<select v-model="mode">
             <option value="queue">直接排队</option><option value="book">预约</option><option value="short">短任务</option>
           </select></label>
@@ -67,7 +68,8 @@
           <p>当前无卡。提交后按队列和预约顺序等候，到号后仅自动启动本次训练。请先保存工作并关闭终端与编辑器。</p>
           <label><span><input v-model="allowSwitch" type="checkbox" required /> 同意到号时中断当前会话并切换到{{ form.cards === 2 ? '双卡' : '单卡' }}环境</span></label>
         </template>
-        <el-button native-type="submit" type="primary" :disabled="busy || !form.experiment || !form.command.trim() || (form.notification === 'feishu' && !preview.feishu) || (preview.queue && (!allowSwitch || (mode === 'short' && !interrupt)))">{{ retryOf ? '提交重试' : '提交训练' }}</el-button>
+        <div v-else>使用实例当前分配的显卡。<SwitchSpec :row="row" keep-spec @refresh="load()" /></div>
+        <el-button native-type="submit" type="primary" :disabled="busy || incomplete || !form.experiment || !form.command.trim() || (form.notification === 'feishu' && !preview.feishu) || (preview.queue && (!allowSwitch || (mode === 'short' && !interrupt)))">{{ retryOf ? '提交重试' : '提交训练' }}</el-button>
       </form>
       <h3>手工登记</h3>
       <p>在 /data/train.sh 写好前台训练脚本。登记后，用网页终端或 VS Code 执行批次指令，平台会在下一轮检查时用 Bash 启动脚本。镜像需提供 python3 和 bash。</p>
@@ -96,6 +98,7 @@
           <code>touch /data/medai-{{ item.run }}.start</code>
         </template>
         <p v-if="item.queue">
+          <span v-if="item.queue.gpuChoices?.length">指定 GPU {{ item.queue.gpuChoices.map(card => card.index).join('、') }} · </span>
           <span v-if="item.queue.position">队列第 {{ item.queue.position }} 位 · </span>{{ item.queue.reason }}
           <span v-if="item.queue.startsAt"> · {{ format(item.queue.startsAt) }} 至 {{ format(item.queue.endsAt) }}</span>
           <span v-if="item.queue.shortJob"> · 强制关机 {{ format(item.queue.endsAt) }}</span>
@@ -141,7 +144,8 @@ import { archiveStates } from './trainingStates'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/pinia'
-import BorrowConsent from './BorrowConsent.vue'
+import GPUChooser from './GPUChooser.vue'
+import SwitchSpec from './SwitchSpec.vue'
 import service from '@/utils/request'
 import { newCreationRequestId } from '@/api/instance/instance'
 import GPUGrant from './GPUGrant.vue'
@@ -170,6 +174,8 @@ function experimentFields() {
 const retryOf = ref()
 const commandInput = ref()
 const allowBorrow = ref(false)
+const gpuChoices = ref()
+const incomplete = computed(() => preview.value?.queue && gpuChoices.value && gpuChoices.value.length !== form.value.cards)
 const mode = ref('queue')
 const start = ref('')
 const end = ref('')
@@ -182,6 +188,7 @@ watch([mode, () => form.value.cards], () => {
 })
 let pending
 function resetSubmission() {
+  gpuChoices.value = undefined
   retryOf.value = pending = undefined
   allowBorrow.value = allowSwitch.value = false
   form.value = defaults()
@@ -199,7 +206,8 @@ function submit() {
   const change = { op: 'submit', ...form.value, ...experimentFields(), boot: preview.value.boot }
   if (retryOf.value) change.retryOf = retryOf.value
   if (preview.value.queue) {
-    if (!allowSwitch.value) return
+    if (!allowSwitch.value || incomplete.value) return
+    change.gpuChoices = gpuChoices.value
     change.allowSwitch = true
     change.allowBorrow = allowBorrow.value
     if (mode.value === 'book') {
@@ -289,6 +297,7 @@ async function load(run, change) {
       if (current !== generation) return
       if (response?.code !== 0) error.value = response?.msg || '更新未确认，请刷新记录'
       else if (change.op === 'submit') {
+        gpuChoices.value = undefined
         retryOf.value = pending = undefined
         form.value.command = ''
         interrupt.value = false

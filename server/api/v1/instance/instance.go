@@ -121,16 +121,17 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 		SpecId   *int64  `json:"specId"`
 		SpecMode string  `json:"specMode"`
 		instanceModel.CustomSpec
-		Remark            *string  `json:"remark"`
-		ModelVersionIDs   []uint   `json:"modelVersionIds"`
-		MountedDatasets   []string `json:"mountedDatasets"`
-		BorrowToken       string   `json:"borrowToken"`
-		AllowBorrow       bool     `json:"allowBorrow"`
-		SnapshotID        string   `json:"snapshotId"`
-		WorkDirectoryID   *uint    `json:"workDirectoryId"`
-		CreationRequestID string   `json:"creationRequestId"`
-		SSHPassword       string   `json:"sshPassword"`
-		SSHAuthMode       string   `json:"sshAuthMode"`
+		Remark            *string                   `json:"remark"`
+		ModelVersionIDs   []uint                    `json:"modelVersionIds"`
+		MountedDatasets   []string                  `json:"mountedDatasets"`
+		BorrowToken       string                    `json:"borrowToken"`
+		GPUChoices        []instanceModel.GPUChoice `json:"gpuChoices"`
+		AllowBorrow       bool                      `json:"allowBorrow"`
+		SnapshotID        string                    `json:"snapshotId"`
+		WorkDirectoryID   *uint                     `json:"workDirectoryId"`
+		CreationRequestID string                    `json:"creationRequestId"`
+		SSHPassword       string                    `json:"sshPassword"`
+		SSHAuthMode       string                    `json:"sshAuthMode"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
 	if member {
@@ -183,6 +184,7 @@ func (instanceApi *InstanceApi) CreateInstance(c *gin.Context) {
 		SpecMode: request.SpecMode, CustomSpec: request.CustomSpec, MountedDatasets: request.MountedDatasets, ModelVersionIDs: request.ModelVersionIDs,
 	}
 
+	ctx = instanceServicePkg.WithGPUChoices(ctx, request.GPUChoices)
 	err = instanceService.CreateInstance(instanceServicePkg.WithBorrowConfirmation(ctx, request.AllowBorrow, claims.BaseClaims.ID, request.BorrowToken), &inst, password, request.SnapshotID)
 	c.Set("auditID", inst.ID)
 	if err != nil {
@@ -548,6 +550,19 @@ func (instanceApi *InstanceApi) GetAvailableNodes(c *gin.Context) {
 	response.OkWithData(nodes, c)
 }
 
+func powerChoices(c *gin.Context) ([]instanceModel.GPUChoice, bool) {
+	raw, supplied := c.GetQuery("gpuChoices")
+	if !supplied {
+		return nil, true
+	}
+	var choices []instanceModel.GPUChoice
+	if json.Unmarshal([]byte(raw), &choices) != nil || len(choices) == 0 {
+		response.FailWithMessage("请重新选择显卡", c)
+		return nil, false
+	}
+	return choices, true
+}
+
 // StartContainer 启动容器
 // @Tags Instance
 // @Summary 启动容器
@@ -568,6 +583,11 @@ func (instanceApi *InstanceApi) StartContainer(c *gin.Context) {
 		return
 	}
 	actor := utils.GetUserID(c)
+	choices, ok := powerChoices(c)
+	if !ok {
+		return
+	}
+	ctx = instanceServicePkg.WithGPUChoices(ctx, choices)
 	if c.Query("preview") == "true" {
 		plan, err := instanceService.PreviewPower(ctx, ID, "start", actor)
 		if err != nil {
@@ -635,6 +655,11 @@ func (instanceApi *InstanceApi) RestartContainer(c *gin.Context) {
 		return
 	}
 	actor := utils.GetUserID(c)
+	choices, ok := powerChoices(c)
+	if !ok {
+		return
+	}
+	ctx = instanceServicePkg.WithGPUChoices(ctx, choices)
 	if c.Query("preview") == "true" {
 		plan, err := instanceService.PreviewPower(ctx, ID, "restart", actor)
 		if err != nil {

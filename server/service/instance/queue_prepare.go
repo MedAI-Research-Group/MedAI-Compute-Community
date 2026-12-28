@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
@@ -64,7 +65,8 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		}
 		others = append(others, q)
 	}
-	changed := r.AllowBorrow != in.AllowBorrow || r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
+	changed := r.AllowBorrow != in.AllowBorrow || !slices.Equal(r.GPUChoices, in.GPUChoices) ||
+		r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
 	if changed {
 		r.IdleCandidate, r.IdleAllocation, r.IdleDecision = "", 0, ""
 		r.CreatedAt = now
@@ -74,6 +76,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	}
 	r.InstanceID = in.InstanceID
 	r.GPUs = in.GPUs
+	r.GPUChoices = slices.Clone(in.GPUChoices)
 	r.AllowBorrow = in.AllowBorrow
 	r.ShortJob = in.ShortJob
 	r.StartsAt = in.StartsAt
@@ -119,7 +122,8 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	}
 	target, _ := switchPreset(*inst.ProvisionedSpec, &node, r.GPUs)
 	target.SystemDiskGb = 0
-	free, err := remainingResources(queueContext(ctx, r.ID, true), []computenode.ComputeNode{node}, inst.ID)
+	inspect := WithGPUChoices(queueContext(ctx, r.ID, true), r.GPUChoices)
+	free, err := remainingResources(inspect, []computenode.ComputeNode{node}, inst.ID)
 	if err != nil {
 		return errQueueChanged
 	}
@@ -127,6 +131,11 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	capacity.forMember(r.OwnerID, r.AllowBorrow && r.StartsAt == nil)
 	if capacity.gpuUnavailable || int64(len(capacity.cards)) < r.GPUs {
 		return errors.New("GPU 健康或容器引擎尚未通过核验")
+	}
+	if r.GPUChoices != nil {
+		if _, err := capacity.resolveChoices(r.GPUChoices, r.GPUs); err != nil {
+			return err
+		}
 	}
 	if in.training && r.GPUs == 2 {
 		if r.StartsAt != nil && (!r.StartsAt.After(now) || r.EndsAt == nil || !r.EndsAt.After(*r.StartsAt)) {
@@ -150,12 +159,12 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		if in.IdleCandidate != "" {
 			r.IdleCandidate = in.IdleCandidate
 			candidate, ok := resolveIdleCandidate(ctx, db, *r, capacity)
-			if !ok {
+			if !ok || len(r.GPUChoices) > 0 && !slices.Contains(r.GPUChoices, capacity.card(candidate.allocation.Device).choice()) {
 				return errors.New("闲置卡状态或申请资格已变化，请刷新总览")
 			}
 			r.IdleAllocation = candidate.allocation.ID
 		}
-		if changed && !in.training && in.IdleCandidate == "" && capacity.checkCapacity(target) == nil && bookingPeak(others, node.ID, now, r.EndsAt) == 0 {
+		if changed && !in.training && in.IdleCandidate == "" && capacity.canDispatch(target, *r) && bookingPeak(others, node.ID, now, r.EndsAt) == 0 {
 			ahead := false
 			for _, q := range others {
 				if capacity.compete(q, *r) && q.Status == "queued" && (q.StartsAt == nil || !q.StartsAt.After(now)) {
@@ -183,6 +192,16 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	group := capacity.bookings(others, node.ID)[capacity.pool(r.OwnerID)]
 	unit := queueTarget(1)
 	fits := func(from, to time.Time) bool {
+		if len(r.GPUChoices) > 0 {
+			if _, err := capacity.selectedDevices(target, r.GPUChoices, r.OwnerID); err != nil {
+				return false
+			}
+			for _, q := range group {
+				if overlapsBooking(q, from, &to) && choicesOverlap(q.GPUChoices, r.GPUChoices) {
+					return false
+				}
+			}
+		}
 		return bookingPeak(group, node.ID, from, &to)+r.GPUs <= capacity.gpuSlots(target) &&
 			bookingPeak(others, node.ID, from, &to)+r.GPUs <= min(capacity.cpu/unit.CPU, capacity.memory/unit.MemoryGiB)
 	}

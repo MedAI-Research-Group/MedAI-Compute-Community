@@ -93,6 +93,7 @@ func admitApprovedTraining(ctx context.Context, db *gorm.DB, q *model.GPURequest
 	next.CreatedAt, next.Priority = now, false
 	ctx = context.WithValue(ctx, trainingDispatchKey{}, &trainingDispatch{run: r})
 	in := trainingQueueInput(r, 2, q.AllowBorrow, q.StartsAt, q.EndsAt)
+	in.GPUChoices = q.GPUChoices
 	in.Waitlist, in.ShortJob = q.TrainingWaitlist, q.ShortJob
 	if err := prepareQueue(ctx, db, &next, in, p, now); err != nil {
 		return fail("获批后未能排队或预约：" + err.Error())
@@ -125,6 +126,7 @@ func rescheduleTraining(ctx context.Context, db *gorm.DB, q model.GPURequest, in
 	defer clear(command)
 	ctx = context.WithValue(ctx, trainingDispatchKey{}, &trainingDispatch{run: r})
 	change := trainingQueueInput(r, q.GPUs, q.AllowBorrow, in.StartsAt, in.EndsAt)
+	change.GPUChoices = q.GPUChoices
 	change.Waitlist = in.Waitlist
 	if err := prepareQueue(ctx, db, &q, change, p, now); err != nil {
 		return err
