@@ -12,13 +12,22 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 )
 
 func TestShutdownPlan(t *testing.T) {
+	t.Run("member", func(t *testing.T) { testShutdownPlan(t, false) })
+	t.Run("admin", func(t *testing.T) { testShutdownPlan(t, true) })
+}
+
+func testShutdownPlan(t *testing.T, admin bool) {
 	f := newFileFixture(t)
 	login := f.memberLogin(t)
 	owner, token := login(1)
+	if admin {
+		owner, token = f.tokenFor(t, system.MedAIAdminAuthority)
+	}
 	_, other := login(2)
 	var run, stops atomic.Int32
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +62,7 @@ func TestShutdownPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := fmt.Sprintf("/instance/shutdownPlan?ID=%d", inst.ID)
+	expectFileResponse(t, f.call("GET", url, f.admin, "", nil, nil), 7, nil)
 	expectFileResponse(t, f.call("GET", url, other, "", nil, nil), 7, nil)
 	var state struct {
 		RunKey, Revision, Status string

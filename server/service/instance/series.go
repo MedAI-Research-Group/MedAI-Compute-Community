@@ -53,7 +53,7 @@ func TrainingSeries(ctx context.Context, owner uint, run, cursor string) (Series
 	var r model.TrainingRun
 	var page SeriesPage
 	id, err := uuid.Parse(run)
-	if err != nil || id.String() != run || owner == 0 || db.First(&user, owner).Error != nil || !user.ComputeAccessEnabled() || user.ComputeRole != "member" ||
+	if err != nil || id.String() != run || owner == 0 || db.First(&user, owner).Error != nil || !user.CanUsePersonalTools() ||
 		ownedExperiments(db, user).Where("run = ?", run).First(&r).Error != nil {
 		return page, errTraining
 	}

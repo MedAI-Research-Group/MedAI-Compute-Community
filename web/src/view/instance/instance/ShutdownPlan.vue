@@ -1,5 +1,5 @@
 <template>
-  <el-button v-if="user.isSelfServiceMember && row.userId === user.userInfo.ID && ['running', 'unknown'].includes(row.containerStatus)" link type="primary" @click="load">定时关机</el-button>
+  <el-button v-if="user.canUsePersonalTools && row.userId === user.userInfo.ID && ['running', 'unknown'].includes(row.containerStatus)" link type="primary" @click="load">定时关机</el-button>
   <el-dialog v-model="open" title="本次运行的定时关机" width="min(480px, 94vw)" append-to-body destroy-on-close>
     <p>{{ row.name }} #{{ row.ID }} · {{ zone }}</p>
     <div v-if="plan" class="plan">

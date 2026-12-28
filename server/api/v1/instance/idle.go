@@ -70,7 +70,7 @@ func (*InstanceApi) Idle(c *gin.Context) {
 			return
 		}
 		if body.Action == "release" || body.Action == "stop" {
-			if !utils.GetUserInfo(c).IsSelfServiceMember() {
+			if !utils.GetUserInfo(c).CanUsePersonalTools() {
 				response.NoPermission(c)
 				return
 			}
@@ -93,6 +93,7 @@ func (*InstanceApi) Idle(c *gin.Context) {
 		}
 		response.Ok(c)
 	case "GET":
+		admin = admin && c.Query("mine") != "true"
 		if admin {
 			owner = 0
 		}

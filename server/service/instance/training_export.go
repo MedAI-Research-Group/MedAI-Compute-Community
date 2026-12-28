@@ -29,7 +29,7 @@ func exportRuns(ctx context.Context, owner uint, ids []string) ([]model.Training
 	db := global.GVA_DB.WithContext(ctx)
 	var user system.SysUser
 	var runs []model.TrainingRun
-	if db.First(&user, owner).Error != nil || !user.ComputeAccessEnabled() || user.ComputeRole != "member" ||
+	if db.First(&user, owner).Error != nil || !user.CanUsePersonalTools() ||
 		ownedExperiments(db, user).Where("run IN ?", ids).Order("id DESC").Find(&runs).Error != nil || len(runs) != len(ids) {
 		return nil, errTraining
 	}

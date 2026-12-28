@@ -12,7 +12,7 @@ func (*InstanceApi) ShutdownPlan(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	claims := utils.GetUserInfo(c)
 	id, err := strconv.ParseUint(c.Query("ID"), 10, 32)
-	if err != nil || id == 0 || claims == nil || !claims.IsSelfServiceMember() || claims.BaseClaims.ID == 0 {
+	if err != nil || id == 0 || !claims.CanUsePersonalTools() {
 		response.NoPermission(c)
 		return
 	}

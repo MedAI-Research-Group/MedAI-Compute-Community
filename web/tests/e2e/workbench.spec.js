@@ -21,7 +21,46 @@ async function enter(page, row = sample) {
   return page.getByRole('row', { name: /liver-seg/ })
 }
 
+test('管理员默认操作本人实例，切换到全部实例后保留运维权限', async ({ page }) => {
+  const other = { ...sample, ID: 8, userId: 2, name: 'other-project', userName: 'other', hasPrivateModels: true }
+  const scopes = []
+  await page.route('**/api/instance/getInstanceList*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const mine = params.get('mine') === 'true'
+    scopes.push([mine, params.get('page')])
+    const list = mine ? [sample] : [sample, other]
+    return ok(route, { list, total: list.length, page: 1, pageSize: 10 })
+  })
+  await page.route('**/api/workDirectories/list?mine=true', route => ok(route, { directories: [] }))
+  await signIn(page)
+  await page.goto('/#/layout/instance')
+  const mine = page.getByRole('tab', { name: '我的实例' })
+  const all = page.getByRole('tab', { name: '全部实例' })
+  const own = page.getByRole('row', { name: /liver-seg/ })
+  const foreign = page.getByRole('row', { name: /other-project/ })
+  await expect(mine).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: '实验档案' })).toBeVisible()
+  await expect(own).toContainText('L20 × 1')
+  for (const name of ['训练', '打开 JupyterLab', '打开 TensorBoard', '定时关机', '网页终端', '释放显卡', 'VS Code']) {
+    await expect(own.getByRole('button', { name, exact: true })).toBeVisible()
+  }
+  await expect(foreign).toHaveCount(0)
+  await all.click()
+  await expect(page.getByText('创建用户', { exact: true })).toBeVisible()
+  await expect(foreign.getByRole('button', { name: '停止' })).toBeEnabled()
+  await expect(foreign.getByRole('button', { name: /训练|JupyterLab|TensorBoard|定时关机|SSH连接|终端|日志/ })).toHaveCount(0)
+  await foreign.locator('.el-checkbox').click()
+  const batch = page.locator('.gva-btn-list').getByRole('button', { name: '删除' })
+  await expect(batch).toBeEnabled()
+  await mine.click()
+  await expect(own.getByRole('button', { name: '训练', exact: true })).toBeVisible()
+  await expect(batch).toBeDisabled()
+  await expect(foreign).toHaveCount(0)
+  expect(scopes).toEqual([[true, '1'], [false, '1'], [true, '1']])
+})
+
 test('administrator must acknowledge the exact busy preview before interrupting processes', async ({ page }) => {
+  await page.route('**/api/instance/training?ID=7', route => ok(route, []))
   const requests = []
   await page.route('**/api/instance/switchSpec?ID=7', route => {
     requests.push(route.request().postDataJSON())
@@ -55,6 +94,7 @@ for (const rollback of [false, true]) test(
   rollback ? 'switch rollback restores resource checks and stops polling' : 'switch progress recovers from a missed poll and stops on success',
   async ({ page }) => {
     await page.clock.install()
+    await page.route('**/api/instance/training?ID=7', route => ok(route, []))
     const preview = { token: 'migration-7', running: true, expires: new Date(Date.now() + 60000),
       delta: { cpu: -8, memoryGiB: -16, gpu: -1 } }
     const confirmation = Promise.withResolvers()
@@ -214,6 +254,7 @@ for (const role of ['member', 'legacy']) test.describe(role + ' access', () => {
   for (const width of [1440, 390]) test('read-only boundaries at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     const card = await enter(page, { ...sample, userId: role === 'member' ? 2 : 1 })
+    await expect(page.getByRole('tab', { name: '全部实例' })).toHaveCount(0)
     await expect(card).toContainText(role === 'member' ? '非本人实例' : '历史账号只读')
     await expect(card.getByRole('button', { name: /终端|SSH|VS Code|训练|显卡|双卡|定时|启动|切换/ })).toHaveCount(0)
     await expect(card.getByRole('button', { name: '文件' })).toHaveCount(role === 'member' ? 0 : 1)

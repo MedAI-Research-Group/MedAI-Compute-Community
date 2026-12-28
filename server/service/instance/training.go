@@ -124,7 +124,7 @@ func ChangeTraining(ctx context.Context, owner uint, c TrainingChange) error {
 			return errTraining
 		}
 		var account system.SysUser
-		if db.First(&account, owner).Error != nil || !account.ComputeAccessEnabled() || account.ComputeRole != "member" {
+		if db.First(&account, owner).Error != nil || !account.CanUsePersonalTools() {
 			return errTraining
 		}
 		r = model.TrainingRun{Run: uuid.NewString(), OwnerID: owner, OwnerUUID: account.UUID.String(), SessionVersion: account.SessionVersion, InstanceID: c.ID, NodeID: node.ID, DirectoryID: value(inst.WorkDirectoryID), Container: id, Boot: info.State.StartedAt, Status: "waiting", Action: c.Action}
@@ -138,7 +138,7 @@ func ChangeTraining(ctx context.Context, owner uint, c TrainingChange) error {
 		}
 		return db.Create(&r).Error
 	}
-	if db.Where("instance_id = ? AND owner_id = ? AND run = ? AND finished_at IS NULL", c.ID, owner, c.Run).First(&r).Error != nil || r.Claimed || !trainingMember(ctx, db, &r) {
+	if db.Where("instance_id = ? AND owner_id = ? AND run = ? AND finished_at IS NULL", c.ID, owner, c.Run).First(&r).Error != nil || r.Claimed || !trainingOwnerActive(ctx, db, &r) {
 		return errTraining
 	}
 	switch c.Op {
@@ -221,7 +221,7 @@ func reconcileTrainingRun(ctx context.Context, id uint) error {
 		}
 		return err
 	}
-	if !account.ComputeAccessEnabled() || account.ComputeRole != "member" || account.UUID.String() != r.OwnerUUID || account.SessionVersion != r.SessionVersion {
+	if !account.CanUsePersonalTools() || account.UUID.String() != r.OwnerUUID || account.SessionVersion != r.SessionVersion {
 		// Never send private results to a replacement or revoked grant.
 		return db.Model(&r).Update("notified", true).Error
 	}
@@ -342,7 +342,7 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 	}
 	if exec.Running {
 		if r.CancelRequested {
-			if !trainingMember(check, db, r) || signalTrainingCancel(check, r) != nil {
+			if !trainingOwnerActive(check, db, r) || signalTrainingCancel(check, r) != nil {
 				return trainingObservation(db, r, "unknown", "cancel", "无法确认取消信号，请检查授权和工作目录")
 			}
 			return trainingObservation(db, r, "unknown", "cancel", "已请求取消，等待进程退出")
@@ -386,8 +386,8 @@ func launchTraining(ctx context.Context, db *gorm.DB, cli *engine.Client, inst *
 		return nil
 	}
 
-	if !trainingMember(ctx, db, r) {
-		return finishTraining(db, r, "interrupted", "成员授权无法核实")
+	if !trainingOwnerActive(ctx, db, r) {
+		return finishTraining(db, r, "interrupted", "账号授权无法核实")
 	}
 	// Manual registration bypasses submission preflight. Its supervisor writes
 	// logs and events into the same project as checkpoints and exports.

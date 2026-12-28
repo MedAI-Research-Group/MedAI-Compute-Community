@@ -113,7 +113,7 @@ func TrainingBest(ctx context.Context, owner uint, run string, rule *checkpoint.
 	var user system.SysUser
 	var r model.TrainingRun
 	id, err := uuid.Parse(run)
-	if err != nil || id.String() != run || owner == 0 || db.First(&user, owner).Error != nil || !user.ComputeAccessEnabled() || user.ComputeRole != "member" ||
+	if err != nil || id.String() != run || owner == 0 || db.First(&user, owner).Error != nil || !user.CanUsePersonalTools() ||
 		ownedExperiments(db, user).Where("run = ?", run).First(&r).Error != nil || r.DirectoryID == 0 {
 		return BestResult{}, errTraining
 	}

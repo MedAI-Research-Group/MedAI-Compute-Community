@@ -445,8 +445,8 @@ func (instanceApi *InstanceApi) GetInstanceList(c *gin.Context) {
 	// 获取当前用户ID和角色ID
 	userID := utils.GetUserID(c)
 	authorityId := utils.GetUserAuthorityId(c)
-	// 判断是否是管理员（管理员的AuthorityId通常是888）
-	isAdmin := authorityId == 888
+	// 个人视图在分页和统计前按登录账号限制实例及工作目录。
+	isAdmin := authorityId == system.MedAIAdminAuthority && c.Query("mine") != "true"
 
 	list, total, err := instanceService.GetInstanceInfoList(ctx, pageInfo, userID, isAdmin)
 	if err != nil {

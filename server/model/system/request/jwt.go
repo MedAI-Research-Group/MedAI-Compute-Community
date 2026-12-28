@@ -19,6 +19,12 @@ func (c *CustomClaims) IsSelfServiceMember() bool {
 	return c != nil && c.AuthorityId == system.MedAIMemberAuthority && c.ComputeRole == "member" && c.SessionVersion > 0
 }
 
+// CanUsePersonalTools never grants access to another account's instances.
+// Callers must scope every resource lookup to BaseClaims.ID.
+func (c *CustomClaims) CanUsePersonalTools() bool {
+	return c != nil && c.BaseClaims.ID != 0 && (c.AuthorityId == system.MedAIAdminAuthority || c.IsSelfServiceMember())
+}
+
 // CanManageSSH grants access to personal SSH credentials and connection
 // settings. Every instance lookup must still be scoped to the caller.
 func (c *CustomClaims) CanManageSSH() bool {

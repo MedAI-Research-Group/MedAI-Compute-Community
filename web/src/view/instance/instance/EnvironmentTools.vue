@@ -12,7 +12,7 @@
   <div class="entries">
     <slot name="details" />
     <el-button v-if="owned" :disabled="!row.hasWorkspace" @click="$emit('files', row)">文件</el-button>
-    <template v-if="owned && user.isSelfServiceMember">
+    <template v-if="owned && user.canUsePersonalTools">
       <el-button type="primary" :disabled="!row.containerId || row.containerStatus !== 'running'" @click="$emit('terminal', row)">网页终端</el-button>
       <el-button link type="primary" :disabled="!row.containerId" @click="$emit('logs', row)">日志</el-button>
       <el-button link type="primary" @click="$emit('ssh', row)">SSH连接</el-button>

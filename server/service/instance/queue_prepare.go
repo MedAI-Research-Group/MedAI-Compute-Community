@@ -17,8 +17,7 @@ import (
 func queueOwner(db *gorm.DB, r *model.GPURequest) (model.Instance, error) {
 	var u system.SysUser
 	var inst model.Instance
-	if db.First(&u, r.OwnerID).Error != nil || !u.ComputeAccessEnabled() ||
-		(u.AuthorityId != system.MedAIAdminAuthority && (u.AuthorityId != system.MedAIMemberAuthority || u.ComputeRole != "member")) ||
+	if db.First(&u, r.OwnerID).Error != nil || !u.CanUsePersonalTools() ||
 		db.Where("id = ? AND user_id = ?", r.InstanceID, r.OwnerID).First(&inst).Error != nil ||
 		inst.ProvisionedSpec == nil || value(inst.ContainerId) == "" || value(inst.NodeId) <= 0 {
 		return inst, errQueueChanged
@@ -84,9 +83,6 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 	inst, err := queueOwner(db, r)
 	if err != nil {
 		return err
-	}
-	if in.ShortJob && grantIdentity(db, r.OwnerID, false) != nil {
-		return errors.New("短任务需使用成员账号并明确同意到点关机")
 	}
 	if err := checkSwitchSettled(ctx, inst.ID); err != nil {
 		return err

@@ -49,6 +49,7 @@ for (const role of ['member', 'second member', 'admin', 'legacy']) test.describe
     await page.goto('/#/sso?code=' + 't'.repeat(43))
     await expect(page.getByRole('heading', { name: /算力总览/ })).toBeVisible()
     await page.goto('/#/layout/instance')
+    if (role === 'admin') await page.getByRole('tab', { name: '全部实例' }).click()
     const row = name => page.getByRole('row', { name })
     await expect(row(/training-b/)).toBeVisible()
     if (second) {

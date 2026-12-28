@@ -1,5 +1,5 @@
 <template>
-  <div v-if="user.isSelfServiceMember">
+  <div v-if="user.canUsePersonalTools">
     <label>事件目录<input v-model="directory" :disabled="busy" /></label>
     <p>请选择本批次独用的目录，只读取直属事件文件。切换目录或批次会停止该实例原有的 TensorBoard。</p>
     <el-button type="primary" link :disabled="busy" @click="change('open')">打开或重连 TensorBoard</el-button>
@@ -21,7 +21,7 @@ const { busy, message, connect } = useTool('TensorBoard')
 function change(op) {
   const { instanceId: ID, run } = props.row
   connect(op, { ID, run, directory: directory.value }, () =>
-    user.isSelfServiceMember && owner === user.userInfo.ID && run === props.row.run)
+    user.canUsePersonalTools && owner === user.userInfo.ID && run === props.row.run)
 }
 </script>
 

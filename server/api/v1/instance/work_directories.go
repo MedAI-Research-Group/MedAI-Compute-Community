@@ -16,7 +16,7 @@ import (
 )
 
 func (a *InstanceApi) ListWorkDirectories(c *gin.Context) {
-	admin := utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority
+	admin := utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority && c.Query("mine") != "true"
 	list, err := instance.ListWorkDirectories(c.Request.Context(), utils.GetUserID(c), admin)
 	if err != nil {
 		respondWorkDirectoryError(c, err)

@@ -97,7 +97,7 @@ func toolTarget(ctx context.Context, owner, id uint, kind, dir, run string, stop
 	if kind == "tensorboard" {
 		var account system.SysUser
 		var record model.TrainingRun
-		if db.First(&account, owner).Error != nil || !account.ComputeAccessEnabled() || account.ComputeRole != "member" ||
+		if db.First(&account, owner).Error != nil || !account.CanUsePersonalTools() ||
 			ownedExperiments(db, account).Where("run = ? AND instance_id = ? AND directory_id = ? AND node_id = ?", run, id, workspace.ID, workspace.NodeID).First(&record).Error != nil ||
 			record.Run != run || (!stop && !tensorBoardDirectory(record.Project, record.Run, dir)) {
 			return target, nil, errors.New("请在本人的原实例中选择该批次项目下独立的事件子目录")
@@ -162,7 +162,7 @@ func toolTarget(ctx context.Context, owner, id uint, kind, dir, run string, stop
 
 func toolAuthorized(ctx context.Context, token string, t toolproxy.Target, route string) bool {
 	claims, err := utils.NewJWT().ParseToken(token)
-	if err != nil || !claims.IsSelfServiceMember() || claims.BaseClaims.ID != t.Owner || claims.ExpiresAt == nil || utils.ValidateComputeSession(ctx, claims) != nil {
+	if err != nil || !claims.CanUsePersonalTools() || claims.BaseClaims.ID != t.Owner || claims.ExpiresAt == nil || utils.ValidateComputeSession(ctx, claims) != nil {
 		return false
 	}
 	if _, revoked := global.BlackCache.Get(token); revoked {
@@ -253,7 +253,7 @@ func latestToolRun(ctx context.Context, owner, id uint) (string, string, error) 
 	db := global.GVA_DB.WithContext(ctx)
 	var account system.SysUser
 	var inst model.Instance
-	if owner == 0 || id == 0 || db.First(&account, owner).Error != nil || !account.ComputeAccessEnabled() || account.ComputeRole != "member" ||
+	if owner == 0 || id == 0 || db.First(&account, owner).Error != nil || !account.CanUsePersonalTools() ||
 		db.Where("user_id = ?", owner).First(&inst, id).Error != nil || value(inst.WorkDirectoryID) == 0 {
 		return "", "", errTool
 	}

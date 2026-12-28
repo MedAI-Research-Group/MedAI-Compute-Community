@@ -1,17 +1,21 @@
 
 <template>
   <div>
-    <header v-if="userStore.isMember" class="environment-header">
+    <el-tabs v-if="userStore.isAdmin" v-model="instanceScope">
+      <el-tab-pane label="我的实例" name="mine" />
+      <el-tab-pane label="全部实例" name="all" />
+    </el-tabs>
+    <header v-if="personalView" class="environment-header">
       <h2>我的开发环境</h2>
       <div>
-        <ExperimentArchive v-if="userStore.isSelfServiceMember" :key="userStore.userInfo.ID" />
+        <ExperimentArchive v-if="userStore.canUsePersonalTools" :key="userStore.userInfo.ID" />
         <el-button :aria-expanded="filters" @click="filters = !filters">筛选</el-button>
         <el-button :icon="RefreshRight" @click="getTableData">刷新用量</el-button>
       </div>
     </header>
-    <TrainingResult v-if="userStore.isSelfServiceMember && route.query.training" :key="userStore.userInfo.ID" />
-    <IdleActivity v-if="userStore.isSelfServiceMember || userStore.isAdmin" :admin="userStore.isAdmin" />
-    <div v-show="!userStore.isMember || filters" class="gva-search-box">
+    <TrainingResult v-if="userStore.canUsePersonalTools && route.query.training" :key="userStore.userInfo.ID" />
+    <IdleActivity v-if="userStore.canUsePersonalTools" :key="instanceScope" :admin="allInstances" />
+    <div v-show="!personalView || filters" class="gva-search-box">
       <el-form ref="elSearchFormRef" :inline="true" :model="searchInfo" class="demo-form-inline" @keyup.enter="onSubmit">
       <el-form-item label="创建日期" prop="createdAtRange">
       <template #label>
@@ -62,7 +66,7 @@
 
         <template v-if="showAllQuery">
           <!-- 将需要控制显示状态的查询条件添加到此范围内 -->
-          <el-form-item v-if="userStore.isAdmin" label="用户" prop="userId">
+          <el-form-item v-if="allInstances" label="用户" prop="userId">
   <el-select v-model="searchInfo.userId" filterable placeholder="请选择用户" :clearable="false">
     <el-option v-for="(item,key) in dataSource.userId" :key="key" :label="item.label" :value="item.value" />
   </el-select>
@@ -87,7 +91,7 @@
             <el-button v-if="userStore.canCreateInstances" type="primary" :icon="Plus" @click="openCreateDialog">新建容器</el-button>
             <el-button v-if="userStore.canCreateInstances" @click="snapshots.list()">我的快照</el-button>
             <template v-if="userStore.canCreateInstances || userStore.canManageInstances">
-              <GPUQueue :rows="tableData" @refresh="getTableData" />
+              <GPUQueue :rows="ownInstances" @refresh="getTableData" />
               <GPUGrant ref="grant" />
               <GPUUsage />
               <MyGPUs v-if="sharing?.contributor" :report="sharing" @refresh="refreshSharing" />
@@ -103,14 +107,15 @@
             </el-dropdown>
             <el-button v-if="userStore.canManageInstances" :icon="Delete" style="margin-left: 10px;" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
         </div>
-        <section v-if="userStore.canManageInstances && !userStore.isAdmin" aria-label="账号总额度" class="account">
+        <section v-if="userStore.canManageInstances && personalView" aria-label="账号总额度" class="account">
           <strong>账号总额度</strong>
-          <ComputeUsage v-if="account?.limit" :account="account" :has-g-p-u="true" />
+          <ComputeUsage v-if="account?.limit || (userStore.isAdmin && account)" :account="account" :has-g-p-u="true" />
           <p v-else>暂时无法核对额度，请刷新用量或联系管理员。</p>
           <p v-if="account?.available?.gpu === 0">账号暂无剩余显卡额度。可释放闲置显卡，或通过「多卡额度」申请限时授权。</p>
         </section>
         <el-table
-        :show-header="!userStore.isMember"
+        :key="instanceScope"
+        :show-header="!personalView"
         ref="multipleTable"
         style="width: 100%"
         tooltip-effect="dark"
@@ -118,8 +123,8 @@
         row-key="ID"
         @selection-change="handleSelectionChange"
         >
-        <el-table-column v-if="userStore.canManageInstances" :selectable="canControl" type="selection" :width="userStore.isMember ? 40 : 55" />
-        <el-table-column v-if="userStore.isMember" label="开发环境">
+        <el-table-column v-if="userStore.canManageInstances" :selectable="canControl" type="selection" :width="personalView ? 40 : 55" />
+        <el-table-column v-if="personalView" label="开发环境">
           <template #default="{ row }">
             <div class="environment" :key="row.ID">
               <EnvironmentResources :row="row" :directory="directoryFor(row)" />
@@ -250,9 +255,6 @@
             ><el-icon style="margin-right: 3px"><Monitor /></el-icon>终端</el-button>
             <template v-if="canControl(scope.row) && scope.row.containerId">
               <SwitchSpec :row="scope.row" @refresh="getTableData" />
-              <ShutdownPlan v-if="['running', 'unknown'].includes(scope.row.containerStatus)" :row="scope.row" />
-              <Training :row="scope.row" />
-              <Jupyter :row="scope.row" />
             </template>
             <el-button v-if="canSave(scope.row)" type="primary" link @click="snapshots.open(scope.row)">保存环境</el-button>
             <el-button v-if="canControl(scope.row)" type="danger" link :icon="Delete" @click="deleteRow(scope.row)">删除</el-button>
@@ -752,8 +754,8 @@
     </el-drawer>
 
     <el-drawer destroy-on-close :size="appStore.drawerSize" v-model="detailShow" :show-close="true" :before-close="closeDetailShow" title="查看">
-            <EnvironmentResources v-if="userStore.isMember" :row="detailForm" :directory="directoryFor(detailForm)" />
-            <EnvironmentTools v-if="userStore.isMember" detail :row="detailForm" @files="workspaceInstance = $event"
+            <EnvironmentResources v-if="personalView" :row="detailForm" :directory="directoryFor(detailForm)" />
+            <EnvironmentTools v-if="personalView" detail :row="detailForm" @files="workspaceInstance = $event"
               @terminal="openTerminalDialog" @logs="openLogsDialog" @ssh="showSshConnectionInfo" />
             <el-descriptions :column="1" border>
                     <el-descriptions-item label="镜像">
@@ -801,7 +803,7 @@
                     <el-descriptions-item label="容器状态">
     {{ detailForm.containerStatus }} <span v-if="detailForm.recoveryReason">{{ detailForm.recoveryReason }}</span>
     </el-descriptions-item>
-                    <el-descriptions-item label="资源使用率" v-if="!userStore.isMember && detailForm.containerId && detailForm.containerStatus === 'running'">
+                    <el-descriptions-item label="资源使用率" v-if="!personalView && detailForm.containerId && detailForm.containerStatus === 'running'">
     <div class="stats-container">
       <div class="stats-item">
         <div class="stats-label">
@@ -969,8 +971,6 @@ import BorrowConsent from './BorrowConsent.vue'
 import MyGPUs from './MyGPUs.vue'
 import { getSharing } from '@/api/instance/gpuSharing'
 import GPUUsage from './GPUUsage.vue'
-import Training from './Training.vue'
-import Jupyter from './Jupyter.vue'
 import TrainingResult from './TrainingResult.vue'
 import ExperimentArchive from './ExperimentArchive.vue'
 import SwitchSpec from './SwitchSpec.vue'
@@ -1032,6 +1032,10 @@ defineOptions({
 const btnLoading = ref(false)
 const appStore = useAppStore()
 const userStore = useUserStore()
+const instanceScope = ref('mine')
+const allInstances = computed(() => userStore.isAdmin && instanceScope.value === 'all')
+const personalView = computed(() => !allInstances.value)
+const personalParams = () => userStore.isAdmin ? { mine: true } : undefined
 const sharing = ref(null)
 provide('gpuSharing', sharing)
 let sharingRevision = 0
@@ -1135,11 +1139,13 @@ const page = ref(1)
 const total = ref(0)
 const pageSize = ref(10)
 const tableData = ref([])
+const ownInstances = computed(() => tableData.value.filter(row => row.userId === userStore.userInfo.ID))
 const searchInfo = ref(typeof route.query.name === "string" ? { name: route.query.name } : {})
 // 重置
 const onReset = () => {
   if (route.query.name) router.replace({ name: "instance" })
   searchInfo.value = {}
+  page.value = 1
   getTableData()
 }
 
@@ -1173,25 +1179,28 @@ const directoryFor = row => directories.value.find(dir => dir.ownerId === userSt
 let revision = 0
 const getTableData = async() => {
   const current = ++revision
-  const table = await getInstanceList({ page: page.value, pageSize: pageSize.value, ...searchInfo.value })
-  if (current === revision && table.code === 0) {
-    tableData.value = table.data.list || []
+  const owner = userStore.userInfo.ID
+  if (!owner) return
+  const mine = userStore.isAdmin && personalView.value
+  const params = { page: page.value, pageSize: pageSize.value, ...searchInfo.value }
+  if (mine) params.mine = true
+  const table = await getInstanceList(params)
+  if (current === revision && owner === userStore.userInfo.ID && table.code === 0) {
+    const rows = table.data.list || []
+    tableData.value = mine ? rows.filter(row => row.userId === owner) : rows
     total.value = table.data.total
     page.value = table.data.page
     pageSize.value = table.data.pageSize
-    if (!userStore.isMember) return
-    const owner = userStore.userInfo.ID
+    if (!personalView.value) return
     const [quota, storage] = await Promise.allSettled([
       userStore.canManageInstances ? getQuota() : null,
-      tableData.value.some(row => row.userId === owner && row.hasWorkspace) ? getWorkDirectories() : null
+      tableData.value.some(row => row.userId === owner && row.hasWorkspace) ? getWorkDirectories(personalParams()) : null
     ])
     if (current !== revision || owner !== userStore.userInfo.ID) return
     account.value = quota.value?.code === 0 ? quota.value.data.accounts?.find(item => item.ownerId === owner) : undefined
     directories.value = storage.value?.code === 0 ? storage.value.data.directories || [] : []
   }
 }
-
-getTableData()
 
 // ============== 表格控制部分结束 ===============
 
@@ -1210,7 +1219,23 @@ const handleSelectionChange = (val) => {
     multipleSelection.value = val
 }
 
-const canControl = row => userStore.isAdmin || (userStore.canManageInstances && row.userId === userStore.userInfo.ID)
+watch([instanceScope, () => userStore.userInfo.ID], ([scope, owner], [, lastOwner]) => {
+  if (owner !== lastOwner && scope !== 'mine') {
+    instanceScope.value = 'mine'
+    return
+  }
+  tableData.value = []
+  total.value = 0
+  multipleSelection.value = []
+  account.value = undefined
+  directories.value = []
+  filters.value = false
+  showAllQuery.value = false
+  onReset()
+}, { flush: 'sync' })
+getTableData()
+
+const canControl = row => allInstances.value || (userStore.canManageInstances && row.userId === userStore.userInfo.ID)
 const snapshots = ref(null)
 const restoreSource = ref(null)
 const canSave = row => userStore.canCreateInstances && row.userId === userStore.userInfo.ID && row.containerId
@@ -1372,9 +1397,9 @@ const openDetailShow = () => {
 
 // 打开详情
 const getDetails = async (row) => {
-  // 打开弹窗
+  const current = revision
   const res = await findInstance({ ID: row.ID })
-  if (res.code === 0) {
+  if (res.code === 0 && current === revision && (!personalView.value || res.data?.userId === userStore.userInfo.ID)) {
     detailForm.value = res.data
     openDetailShow()
   }
@@ -1529,7 +1554,7 @@ watch(() => createForm.value.nodeId, async (nodeId, _, onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })
   try {
-    const res = await getWorkDirectories()
+    const res = await getWorkDirectories(personalParams())
     if (stale) return
     if (res.code !== 0) directoryError.value = true
     else idleDirectories.value = res.data.directories.filter(dir => dir.reusable && dir.nodeId === nodeId)

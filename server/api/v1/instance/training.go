@@ -18,7 +18,7 @@ func (*InstanceApi) Training(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	raw, _ := c.Get("claims")
 	claims, _ := raw.(*request.CustomClaims)
-	if !claims.IsSelfServiceMember() || claims.BaseClaims.ID == 0 {
+	if !claims.CanUsePersonalTools() {
 		response.NoPermission(c)
 		return
 	}

@@ -57,7 +57,7 @@ func captureResearch(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 		return errTraining
 	}
 	var current system.SysUser
-	if db.Where("uuid = ? AND external_sub = ? AND session_version = ?", u.UUID, r.OwnerSubject, r.SessionVersion).First(&current, u.ID).Error != nil || !current.ComputeAccessEnabled() || current.ComputeRole != "member" {
+	if db.Where("uuid = ? AND external_sub = ? AND session_version = ?", u.UUID, r.OwnerSubject, r.SessionVersion).First(&current, u.ID).Error != nil || !current.CanUsePersonalTools() {
 		return errTraining
 	}
 	if err := db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&b).Error; err != nil {
@@ -122,7 +122,7 @@ type ExperimentRun struct {
 func ExperimentArchive(ctx context.Context, owner, before uint) ([]ExperimentRun, error) {
 	db := global.GVA_DB.WithContext(ctx)
 	var account system.SysUser
-	if owner == 0 || db.First(&account, owner).Error != nil || !account.ComputeAccessEnabled() || account.ComputeRole != "member" {
+	if owner == 0 || db.First(&account, owner).Error != nil || !account.CanUsePersonalTools() {
 		return nil, errTraining
 	}
 	q := ownedExperiments(db, account)

@@ -19,7 +19,7 @@ func serveTool(c *gin.Context, board bool) {
 	c.Header("Cache-Control", "no-store")
 	raw, _ := c.Get("claims")
 	claims, _ := raw.(*request.CustomClaims)
-	if !claims.IsSelfServiceMember() {
+	if !claims.CanUsePersonalTools() {
 		response.NoPermission(c)
 		return
 	}

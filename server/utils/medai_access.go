@@ -155,7 +155,7 @@ func MigrateSSHGrant(db *gorm.DB, user *system.SysUser) error {
 // validation. A launch cannot use an offline or previously cached assignment.
 func PulseResearchBinding(ctx context.Context, user system.SysUser) (instance.ResearchBinding, error) {
 	var binding instance.ResearchBinding
-	if user.ExternalSub == nil || !user.ComputeAccessEnabled() || user.ComputeRole != "member" {
+	if user.ExternalSub == nil || !user.CanUsePersonalTools() {
 		return binding, ErrMedAIAccessChanged
 	}
 	err := refreshPulseGrant(ctx, &user, &binding)

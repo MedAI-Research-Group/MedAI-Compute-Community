@@ -24,7 +24,7 @@ import { useTool } from './useTool'
 
 const props = defineProps({ row: { type: Object, required: true } })
 const user = useUserStore()
-const allowed = computed(() => user.isSelfServiceMember && user.userInfo.ID === props.row.userId)
+const allowed = computed(() => user.canUsePersonalTools && user.userInfo.ID === props.row.userId)
 const visible = ref(false)
 const { busy, message, connect } = useTool('Jupyter')
 const board = useTool('TensorBoard')

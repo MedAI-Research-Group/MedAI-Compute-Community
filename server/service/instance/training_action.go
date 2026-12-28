@@ -15,14 +15,27 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/audit"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
+	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"gorm.io/gorm"
 )
 
-func trainingMember(ctx context.Context, db *gorm.DB, r *model.TrainingRun) bool {
+func trainingOwner(ctx context.Context, db *gorm.DB, r *model.TrainingRun, recheck func(context.Context, *system.SysUser) error) bool {
 	var u system.SysUser
-	return db.First(&u, r.OwnerID).Error == nil && utils.ReconcileComputeGrant(ctx, &u) == nil && u.ComputeAccessEnabled() && u.UUID.String() == r.OwnerUUID && u.SessionVersion == r.SessionVersion && u.ComputeRole == "member" && u.AuthorityId == system.MedAIMemberAuthority
+	if r.OwnerID == 0 || db.First(&u, r.OwnerID).Error != nil {
+		return false
+	}
+	// For a local administrator the database is authoritative. Linked
+	// administrators must pass the same live grant checks as linked members.
+	if (u.ExternalSub != nil || u.AuthorityId != system.MedAIAdminAuthority) && recheck(ctx, &u) != nil {
+		return false
+	}
+	return u.CanUsePersonalTools() && u.UUID != uuid.Nil && u.UUID.String() == r.OwnerUUID && u.SessionVersion == r.SessionVersion
+}
+
+func trainingOwnerActive(ctx context.Context, db *gorm.DB, r *model.TrainingRun) bool {
+	return trainingOwner(ctx, db, r, utils.ReconcileComputeGrant)
 }
 
 // Only a verified, otherwise empty container may be interrupted. In
@@ -71,8 +84,8 @@ func completeTraining(ctx context.Context, db *gorm.DB, inst *model.Instance, no
 	}
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if !trainingMember(check, db, r) {
-		return skip("成员权限无法核实")
+	if !trainingOwnerActive(check, db, r) {
+		return skip("账号权限无法核实")
 	}
 	if _, err := PersonalRuntimeUser(check, inst, info); err != nil {
 		return skip("工作目录或运行身份无法核实")
@@ -149,7 +162,7 @@ type trainingSwitchKey struct{}
 // Candidate creation can be slow. A new editor, shell, boot or permission
 // change during that interval vetoes stopping the source.
 func checkTrainingSwitch(ctx context.Context, db *gorm.DB, cli *engine.Client, inst *model.Instance, r *model.TrainingRun) error {
-	if r.InstanceID != inst.ID || value(inst.ContainerId) != r.Container || !trainingMember(ctx, db, r) {
+	if r.InstanceID != inst.ID || value(inst.ContainerId) != r.Container || !trainingOwnerActive(ctx, db, r) {
 		return errSwitchChanged
 	}
 	info, err := cli.Inspect(ctx, r.Container)

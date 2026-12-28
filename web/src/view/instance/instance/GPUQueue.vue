@@ -79,7 +79,7 @@
           </template>
           <template v-else-if="!candidate">
             <p>仅暂时缺卡且符合资格时可排队。排队不扣运行资源，不会停止当前会话。</p>
-            <label v-if="!state.admin" class="check"><input v-model="draft.shortJob" type="checkbox" />短任务，允许到点中断任务并关机</label>
+            <label class="check"><input v-model="draft.shortJob" type="checkbox" />短任务，允许到点中断任务并关机</label>
             <template v-if="draft.shortJob">
               <label>短任务关机时间<input v-model="end" type="datetime-local" required /></label>
               <p>至少提前 6 分钟领取。若能在多卡任务预计开始前至少 2 分钟关机，可优先利用空卡。请提前保存检查点。</p>

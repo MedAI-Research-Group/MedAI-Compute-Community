@@ -125,6 +125,8 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 		{"shutdownPlan", "定时关机", true, true, false},
 		{"remoteSSH", "VS Code 连接配置", true, false, false},
 		{"training", "训练跟踪", true, true, false},
+		{"jupyter", "个人 JupyterLab", false, true, false},
+		{"tensorboard", "个人 TensorBoard", false, true, false},
 		{"notices", "站内消息与订阅", true, true, false},
 		{"gpuUsage", "用量报表", true, false, false},
 		{"gpuUsage", "报表查看权限", false, true, true},

@@ -100,7 +100,7 @@ func SubmitTraining(ctx context.Context, owner uint, c TrainingChange) (model.Tr
 	err := db.Where("submission = ? AND owner_id = ?", key, owner).First(&r).Error
 	if err == nil {
 		var account system.SysUser
-		if r.RequestHash != digest || db.First(&account, owner).Error != nil || account.UUID.String() != r.OwnerUUID || !account.ComputeAccessEnabled() || account.ComputeRole != "member" {
+		if r.RequestHash != digest || db.First(&account, owner).Error != nil || account.UUID.String() != r.OwnerUUID || !account.CanUsePersonalTools() {
 			return model.TrainingRun{}, errTraining
 		}
 		if r.Status == "queued" {
@@ -165,7 +165,7 @@ func validateTrainingRetry(db *gorm.DB, owner uint, c TrainingChange) error {
 	var account system.SysUser
 	var inst model.Instance
 	var source model.TrainingRun
-	if db.First(&account, owner).Error != nil || !account.ComputeAccessEnabled() || account.ComputeRole != "member" ||
+	if db.First(&account, owner).Error != nil || !account.CanUsePersonalTools() ||
 		db.Where("user_id = ?", owner).First(&inst, c.ID).Error != nil ||
 		ownedExperiments(db, account).Where("instance_id = ? AND finished_at IS NOT NULL AND submission IS NOT NULL", c.ID).First(&source, c.RetryOf).Error != nil ||
 		source.DirectoryID == 0 || source.DirectoryID != value(inst.WorkDirectoryID) {
@@ -192,7 +192,7 @@ func checkSubmission(ctx context.Context, r *model.TrainingRun, p *TrainingPrevi
 		r.OwnerUUID = account.UUID.String()
 		r.SessionVersion = account.SessionVersion
 	}
-	if !trainingMember(ctx, db, r) {
+	if !trainingOwnerActive(ctx, db, r) {
 		return errTraining
 	}
 	if value(inst.ContainerStatus) != "running" {

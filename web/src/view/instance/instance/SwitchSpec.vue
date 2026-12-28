@@ -9,7 +9,7 @@
   >
     切换规格
   </el-button>
-  <el-button v-if="canSwitch && running && row.spec?.gpuCount && !user.isAdmin" link type="primary"
+  <el-button v-if="canSwitch && running && row.spec?.gpuCount && row.userId === user.userInfo.ID" link type="primary"
     @click="open(0)">释放显卡</el-button>
   <el-dialog
     v-model="visible"
@@ -125,7 +125,7 @@ async function showTraining(ID) {
 function open(target) {
   allowBorrow.value = false
   instanceId = props.row.ID
-  if (running.value && user.isSelfServiceMember && props.row.userId === user.userInfo.ID) showTraining(instanceId)
+  if (running.value && user.canUsePersonalTools && props.row.userId === user.userInfo.ID) showTraining(instanceId)
   releaseOnly.value = target === 0
   gpus.value = target ?? (props.row.spec?.gpuCount ? 0 : 1)
   failure.value = ''

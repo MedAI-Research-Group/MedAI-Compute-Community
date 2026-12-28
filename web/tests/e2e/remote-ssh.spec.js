@@ -31,6 +31,7 @@ test.describe('administrator', () => {
 
   test('cannot request SSH settings for another owner', async ({ page }) => {
     await enter(page, target, { ...row, userId: 2 })
+    await page.getByRole('tab', { name: '全部实例' }).click()
     const other = page.getByRole('row', { name: /liver-seg/ })
     await expect(other).toBeVisible()
     await expect(other.getByRole('button', { name: /SSH连接|VS Code/ })).toHaveCount(0)

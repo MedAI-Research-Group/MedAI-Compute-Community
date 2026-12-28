@@ -149,7 +149,7 @@ import TrainingOutcome from './TrainingOutcome.vue'
 
 const props = defineProps({ row: { type: Object, required: true } })
 const user = useUserStore()
-const allowed = computed(() => user.isSelfServiceMember && user.userInfo.ID === props.row.userId)
+const allowed = computed(() => user.canUsePersonalTools && user.userInfo.ID === props.row.userId)
 const actions = { keep: '仅通知并保留实例', cpu: '转无卡', stop: '关机' }
 const allowSwitch = ref(false)
 const states = { queued: '等待显卡', ...archiveStates }

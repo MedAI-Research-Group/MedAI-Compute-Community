@@ -82,6 +82,13 @@ func (s *SysUser) ComputeAccessEnabled() bool {
 	return *s.ExternalSub != "" && !s.PulseDisabled && s.AuthorityId != 0 && MedAIAuthority(s.ComputeRole) == s.AuthorityId && (s.ComputeRole != "member" || s.SessionVersion > 0)
 }
 
+// CanUsePersonalTools checks the current account for owner-only operations,
+// including work that continues after the HTTP session has ended.
+func (s *SysUser) CanUsePersonalTools() bool {
+	return s.ComputeAccessEnabled() && (s.AuthorityId == MedAIAdminAuthority ||
+		s.AuthorityId == MedAIMemberAuthority && s.ComputeRole == "member" && s.SessionVersion > 0)
+}
+
 // Historical accounts share role 9002 with members. Only a separate,
 // explicit appointment may grant self-service to a local login.
 func (s *SysUser) HasLocalMemberGrant() bool {

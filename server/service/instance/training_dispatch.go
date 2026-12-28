@@ -12,7 +12,6 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
-	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"gorm.io/gorm"
 )
@@ -55,8 +54,7 @@ func trainingAAD(r *model.TrainingRun, inst model.Instance, q *model.GPURequest)
 }
 
 func currentTrainingGrant(ctx context.Context, db *gorm.DB, r *model.TrainingRun) bool {
-	var u system.SysUser
-	return db.First(&u, r.OwnerID).Error == nil && utils.RequireCurrentComputeGrant(ctx, &u) == nil && u.UUID.String() == r.OwnerUUID && u.SessionVersion == r.SessionVersion && u.ComputeRole == "member" && u.AuthorityId == system.MedAIMemberAuthority
+	return trainingOwner(ctx, db, r, utils.RequireCurrentComputeGrant)
 }
 
 func trainingQueueInput(r model.TrainingRun, cards int64, borrow bool, start, end *time.Time) QueueInput {

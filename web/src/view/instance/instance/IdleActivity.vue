@@ -109,7 +109,7 @@ async function load() {
   if (busy.value) return
   busy.value = true
   try {
-    const res = await service({ url, method: 'get', quiet: !props.admin })
+    const res = await service({ url, method: 'get', params: props.admin ? undefined : { mine: true }, quiet: !props.admin })
     rows.value = res?.data?.instances || []
     policy.value = res?.data?.policy
     saved.value = JSON.stringify(policy.value)

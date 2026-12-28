@@ -33,6 +33,7 @@ export const useUserStore = defineStore('user', () => {
   const isMember = computed(() => [9001, 9002].includes(userInfo.value.authorityId))
   const isSelfServiceMember = computed(() => userInfo.value.authorityId === 9002 && userInfo.value.computeRole === 'member')
   const isReadOnly = computed(() => isMember.value && !isSelfServiceMember.value)
+  const canUsePersonalTools = computed(() => Boolean(userInfo.value.ID) && (isAdmin.value || isSelfServiceMember.value))
   // Gate each operation separately as its server-side safeguards become available.
   const canManageInstances = computed(() => isAdmin.value || (isSelfServiceMember.value && userInfo.value.canManageInstances === true))
   const canCreateInstances = computed(() => isAdmin.value || (isSelfServiceMember.value && userInfo.value.canCreateInstances === true))
@@ -121,6 +122,6 @@ export const useUserStore = defineStore('user', () => {
     if (event.key === sessionMarker) window.location.reload()
   })
 
-  return { userInfo, menu, restoreFailed, rememberTarget, takeTarget, isAdmin, isMember, isSelfServiceMember, isReadOnly, canManageInstances, canCreateInstances, ResetUserInfo, ClearStorage, GetUserInfo, restore, LoginIn, ExchangeSSO, LoginOut }
+  return { userInfo, menu, restoreFailed, rememberTarget, takeTarget, isAdmin, isMember, isSelfServiceMember, isReadOnly, canUsePersonalTools, canManageInstances, canCreateInstances, ResetUserInfo, ClearStorage, GetUserInfo, restore, LoginIn, ExchangeSSO, LoginOut }
 })
 

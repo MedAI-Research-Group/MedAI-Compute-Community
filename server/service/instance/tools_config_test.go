@@ -61,6 +61,28 @@ func TestLatestToolRunOwnership(t *testing.T) {
 	if _, _, err := latestToolRun(ctx, user.ID+1, inst.ID); err == nil {
 		t.Fatal("foreign access")
 	}
+	admin := system.SysUser{UUID: uuid.New(), Enable: 1, AuthorityId: system.MedAIAdminAuthority}
+	add(&admin)
+	if _, _, err := latestToolRun(ctx, admin.ID, inst.ID); err == nil {
+		t.Fatal("administrator accessed a member's TensorBoard")
+	}
+	adminID, adminDir := int64(admin.ID), uint(4)
+	own := model.Instance{UserId: &adminID, NodeId: &node, WorkDirectoryID: &adminDir}
+	add(&own)
+	batch := model.TrainingRun{Run: "admin-batch", OwnerID: admin.ID, OwnerUUID: admin.UUID.String(), InstanceID: own.ID, DirectoryID: 4, NodeID: 2}
+	add(&batch)
+	if run, _, err := latestToolRun(ctx, admin.ID, own.ID); err != nil || run != batch.Run {
+		t.Fatal("missing admin batch", run, err)
+	}
+	if !trainingOwnerActive(ctx, db, &batch) || !currentTrainingGrant(ctx, db, &batch) {
+		t.Fatal("local administrator cannot run personal training")
+	}
+	if err := db.Model(&admin).Update("session_version", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if trainingOwnerActive(ctx, db, &batch) || currentTrainingGrant(ctx, db, &batch) {
+		t.Fatal("stale administrator grant accepted")
+	}
 }
 
 func TestSeparateToolOrigins(t *testing.T) {

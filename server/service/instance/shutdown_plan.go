@@ -184,7 +184,7 @@ func runShutdown(ctx context.Context, clock func() time.Time, expected model.Shu
 	if err := db.First(&user, p.OwnerID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	if !user.ComputeAccessEnabled() || user.AuthorityId != system.MedAIMemberAuthority || user.ComputeRole != "member" || user.SessionVersion == 0 {
+	if !user.CanUsePersonalTools() {
 		return finish("expired", "access_changed", "账号授权无法核实，定时关机已取消")
 	}
 	if computeReleased(value(inst.ContainerStatus)) {
