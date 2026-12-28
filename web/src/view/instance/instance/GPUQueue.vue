@@ -1,5 +1,5 @@
 <template>
-  <el-button @click="open">GPU 排队与预约</el-button>
+  <el-button :disabled="busy" @click="open()">GPU 排队与预约</el-button>
   <el-drawer v-model="visible" append-to-body title="GPU 排队与预约" size="min(100%, 560px)">
     <div class="queue">
       <header>
@@ -52,11 +52,17 @@
           </template>
         </article>
         <form v-if="!active || editing" @submit.prevent="save">
+          <p v-if="candidate">
+            节点 #{{ candidate.nodeId }} 优先分配空闲卡，不保证指定卡号。缺卡时立即复核 GPU {{ candidate.index }} 及所属实例，
+            无需原使用者确认。无法安全归还时继续排队，到号后按设置领取。
+          </p>
+          <p v-if="!editing && targetsError" role="alert">无法加载目标实例，请刷新队列重试。</p>
+          <p v-else-if="!editing && !targets.length && loadTargets">{{ candidate ? '该节点' : '' }}暂无自己的实例，请先在实例管理中创建。</p>
           <strong v-if="editing">修改实例 #{{ editing.instanceId }} 的申请</strong>
           <label v-else>目标实例
             <select v-model="draft.instanceId" required @change="draft.allowSwitch = draft.allowBorrow = false">
-              <option disabled value="">请选择当前页实例</option>
-              <option v-for="row in rows" :key="row.ID" :value="row.ID">{{ row.name }} (#{{ row.ID }})</option>
+              <option disabled value="">{{ loadTargets ? '请选择实例' : '请选择当前页实例' }}</option>
+              <option v-for="row in targets" :key="row.ID" :value="row.ID">{{ row.name }} (#{{ row.ID }})</option>
             </select>
           </label>
           <label>申请卡数
@@ -64,7 +70,7 @@
           </label>
           <BorrowConsent v-model="draft.allowBorrow" :count="draft.gpus" :disabled="locked" />
           <p v-if="editing && editing.gpus !== draft.gpus">修改卡数将重新排队。</p>
-          <label class="check"><input v-model="booking" type="checkbox" :disabled="!!editing" />预约时段</label>
+          <label v-if="!candidate" class="check"><input v-model="booking" type="checkbox" :disabled="!!editing" />预约时段</label>
           <template v-if="booking">
             <label>开始时间<input v-model="start" type="datetime-local" required /></label>
             <label>结束时间<input v-model="end" type="datetime-local" required /></label>
@@ -85,7 +91,7 @@
             <label class="check"><input v-model="draft.allowSwitch" type="checkbox" />允许自动中断运行中的无卡会话并切换 GPU</label>
           </template>
           <div class="actions">
-            <el-button native-type="submit" type="primary" :disabled="locked || (!editing && !instance(draft.instanceId))">
+            <el-button native-type="submit" type="primary" :disabled="locked || (!editing && !validTarget)">
               {{ editing ? '保存修改' : booking ? '提交预约' : '加入队列' }}
             </el-button>
             <el-button v-if="editing" @click="reset">放弃修改</el-button>
@@ -114,7 +120,7 @@ import BorrowConsent from './BorrowConsent.vue'
 import service from '@/utils/request'
 import { newCreationRequestId } from '@/api/instance/instance'
 
-const props = defineProps({ rows: { type: Array, default: () => [] } })
+const props = defineProps({ rows: { type: Array, default: () => [] }, loadTargets: Function })
 const emit = defineEmits(['refresh'])
 const instance = id => props.rows.find(row => row.ID === id)
 const labels = { authorization: '待授权', queued: '排队中', booked: '预约已确认', held: '等待领取', starting: '启动中', started: '已启动', cancelled: '已取消', expired: '已过期', failed: '启动失败' }
@@ -130,6 +136,11 @@ const reasons = ref({})
 const consents = ref({})
 const editing = ref(null)
 const draft = ref({})
+const candidate = ref(null)
+let lastApplication
+const targetsError = ref(false)
+const targets = computed(() => candidate.value ? props.rows.filter(row => row.nodeId === candidate.value.nodeId) : props.rows)
+const validTarget = computed(() => !targetsError.value && targets.value.some(row => row.ID === draft.value.instanceId))
 const booking = ref(false)
 const start = ref('')
 const end = ref('')
@@ -164,6 +175,8 @@ watch(visible, (opened, _, onCleanup) => {
 })
 
 function reset() {
+  candidate.value = null
+  lastApplication = undefined
   editing.value = null
   draft.value = { instanceId: '', gpus: 1, allowBorrow: false, autoStart: false, allowSwitch: false }
   booking.value = false
@@ -172,14 +185,17 @@ function reset() {
   error.value = notice.value = ''
 }
 
-function open() {
+function open(card = null) {
+  if (busy.value) return
   visible.value = true
   now.value = Date.now()
   reset()
+  candidate.value = card
   reasons.value = {}
   state.value = null
   load()
 }
+defineExpose({ open, busy })
 
 function settings(item) {
   const { instanceId, gpus, allowBorrow, autoStart, allowSwitch, startsAt, endsAt, shortJob } = item
@@ -196,7 +212,9 @@ function edit(item) {
 }
 
 function save() {
+  if (!editing.value && !validTarget.value) return
   const fields = { ...draft.value }
+  if (candidate.value) fields.idleCandidate = candidate.value.idleCandidate
   if (booking.value) {
     const from = new Date(start.value)
     const to = new Date(end.value)
@@ -217,6 +235,11 @@ function save() {
   } else {
     delete fields.endsAt
   }
+  if (fields.idleCandidate) {
+    const payload = JSON.stringify(fields)
+    if (lastApplication?.payload !== payload) lastApplication = { payload, requestId: newCreationRequestId() }
+    fields.requestId = lastApplication.requestId
+  }
   submit(editing.value ? 'update' : booking.value ? 'book' : 'join', editing.value, fields)
 }
 
@@ -233,6 +256,9 @@ async function load(background = false) {
   if (busy.value) return
   busy.value = true
   try {
+    if (props.loadTargets && (!background || !state.value)) {
+      targetsError.value = !(await props.loadTargets().catch(() => false))
+    }
     const result = await service.get(url, { quiet: true, params: draft.value.allowBorrow ? { allowBorrow: true } : undefined })
     if (result?.code !== 0 || !Array.isArray(result.data?.requests)) {
       loadError.value = result?.msg || '无法加载队列，请刷新重试'
@@ -241,6 +267,10 @@ async function load(background = false) {
     if (!background || !state.value) policy.value = { ...result.data.policy }
     state.value = result.data
     loadError.value = ''
+    if (candidate.value && active.value) {
+      candidate.value = null
+      notice.value = '已有进行中的申请，请查看当前进度。'
+    }
     if (editing.value && !state.value.requests.some(item => waiting(item) && key(item) === key(editing.value))) {
       reset()
       notice.value = '申请状态已变化，请核对最新记录'
@@ -258,8 +288,8 @@ async function submit(action, item, fields = {}) {
   error.value = notice.value = ''
   try {
     const result = await service.post(url, {
-      action, requestId: newCreationRequestId(), id: item?.id, version: item?.version, ...fields
-    }, { quiet: true, ...(action === 'claim' ? { timeout: 600_000 } : {}) })
+      action, requestId: fields.requestId || newCreationRequestId(), id: item?.id, version: item?.version, ...fields
+    }, { quiet: true, ...(action === 'claim' || fields.idleCandidate ? { timeout: 600_000 } : {}) })
     if (result?.code !== 0) {
       error.value = result?.msg || '操作失败，请核对队列后重试'
     } else {

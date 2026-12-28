@@ -40,6 +40,7 @@ type SwitchPreview struct {
 }
 
 type switchHold struct {
+	demand                 *demandReview
 	Blockers               []switchProcessID
 	BorrowedGPUs           int
 	Owner, Actor           uint
@@ -192,11 +193,15 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 // SwitchSpecLocked is used by admission jobs which already hold provisionMu
 // and have validated their owner and interruption policy.
 func SwitchSpecLocked(ctx context.Context, id uint, gpus int64, allowRunning bool) error {
+	return switchSpecLocked(ctx, id, gpus, allowRunning, switchHold{})
+}
+
+func switchSpecLocked(ctx context.Context, id uint, gpus int64, allowRunning bool, hold switchHold) error {
 	expireSwitchPreviews()
 	if _, held := switchPreviews[id]; held {
 		return errors.New("该实例正在等待切换确认")
 	}
-	_, err := prepareSwitch(ctx, id, gpus, allowRunning, 0, 0, false, switchHold{})
+	_, err := prepareSwitch(ctx, id, gpus, allowRunning, 0, 0, false, hold)
 	return err
 }
 
@@ -205,6 +210,9 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 	var out SwitchPreview
 	db := global.GVA_DB.WithContext(ctx)
 	if id == 0 || db.First(&inst, id).Error != nil || value(inst.ContainerId) == "" || inst.ProvisionedSpec == nil || value(inst.UserId) <= 0 {
+		return out, errSwitchChanged
+	}
+	if h.demand != nil && !h.demand.matches(inst) {
 		return out, errSwitchChanged
 	}
 	owner := uint(*inst.UserId)
@@ -230,6 +238,9 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 		return out, err
 	}
 	running := state == "running"
+	if h.demand != nil && !running {
+		return out, errSwitchChanged
+	}
 	if running && !allowRunning || !running && state != "exited" && state != "stopped" && state != "created" || !slices.Equal(devices, inst.GPUDeviceIDs) {
 		return out, errSwitchChanged
 	}
@@ -255,7 +266,9 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 	run := ""
 	var processes switchProcesses
 	if running {
-		if actor == 0 {
+		if h.demand != nil {
+			run, err = h.demand.review(ctx, inst, node)
+		} else if actor == 0 {
 			run, err = switchActivity(ctx, &inst, node)
 		} else {
 			run, err = inspectSwitchActivity(ctx, &inst, node, &processes)

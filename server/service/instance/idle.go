@@ -113,6 +113,21 @@ func RecordActivity(ctx context.Context, inst model.Instance, s model.ActivitySa
 	return recordActivity(ctx, inst, s)
 }
 
+// Include bursts between snapshots. A backwards counter invalidates the reading.
+func includeIntervalCPU(prev model.ActivitySample, s *model.ActivitySample) {
+	if s.CPUTime == nil || prev.CPUTime == nil || s.Run != prev.Run {
+		return
+	}
+	if *s.CPUTime < *prev.CPUTime || !s.At.After(prev.At) {
+		s.CPU = nil
+		return
+	}
+	avg := 100 * float64(*s.CPUTime-*prev.CPUTime) / float64(s.At.Sub(prev.At))
+	if s.CPU != nil && avg > *s.CPU {
+		s.CPU = &avg
+	}
+}
+
 func recordActivity(ctx context.Context, inst model.Instance, s model.ActivitySample) error {
 	db := global.GVA_DB.WithContext(ctx)
 	var notice model.Activity
@@ -144,16 +159,7 @@ func recordActivity(ctx context.Context, inst model.Instance, s model.ActivitySa
 		if !s.At.After(prev.At) {
 			return errors.New("out of order activity")
 		}
-		if s.CPUTime != nil && prev.CPUTime != nil && s.Run == prev.Run {
-			if *s.CPUTime < *prev.CPUTime {
-				s.CPU = nil
-			} else {
-				avg := 100 * float64(*s.CPUTime-*prev.CPUTime) / float64(s.At.Sub(prev.At))
-				if s.CPU != nil && avg > *s.CPU {
-					s.CPU = &avg
-				}
-			}
-		}
+		includeIntervalCPU(prev, &s)
 		a.History = append(a.History, s)
 		if n := len(a.History); n > 120 {
 			a.History = a.History[n-120:]

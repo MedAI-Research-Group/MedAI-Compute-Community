@@ -561,6 +561,58 @@ func TestIdleGPUReview(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleGPUReviewProtectsRecentWork(t *testing.T) {
+	f := newFileFixture(t)
+	ctx := context.Background()
+	owner, _ := f.memberLogin(t)(1)
+	p := model.IdlePolicy{WindowMinutes: 1, IdleMinutes: 1, GraceMinutes: 1, ExemptIDs: []uint{}}
+	if err := service.SetIdlePolicy(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, work := range []string{"cpu burst", "counter reset", "disk write", "claimed training", "brief session"} {
+		t.Run(work, func(t *testing.T) {
+			inst := model.Instance{UserId: ptr(int64(owner)), ContainerId: ptr(work), ContainerStatus: ptr("running")}
+			if err := f.db.Create(&inst).Error; err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Add(-time.Second)
+			s := model.ActivitySample{Run: "boot", CPU: ptr(0.0), CPUTime: ptr(uint64(100)), IO: ptr(uint64(0)),
+				Tasks: ptr(false), GPUState: "available", GPU: ptr(0.0), GPUMemory: ptr(0.0)}
+			for i := 4; i >= 0; i-- {
+				s.At = now.Add(-time.Duration(i) * 30 * time.Second)
+				if err := service.RecordActivity(ctx, inst, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, rows, err := service.IdleReports(ctx, owner, now)
+			if err != nil || len(rows) != 1 || rows[0].InstanceID != inst.ID {
+				t.Fatal(rows, err)
+			}
+			s.At = now.Add(time.Second)
+			switch work {
+			case "cpu burst":
+				s.CPUTime = ptr(uint64(100 + 10_000_000)) // 1% of a core despite an instantaneous zero
+			case "counter reset":
+				s.CPUTime = ptr(uint64(0))
+			case "disk write":
+				s.IO = ptr(uint64(4096))
+			case "claimed training":
+				if err := f.db.Create(&model.TrainingRun{InstanceID: inst.ID, Claimed: true}).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "brief session":
+				closeSession := service.OpenActivitySession(inst.ID)
+				closeSession()
+			}
+			r, err := service.ReviewIdle(ctx, inst, rows[0].Round, s)
+			if err != nil || r.Round != "" || !r.GPUIdle {
+				t.Fatalf("idle GPU must not override recent work: %+v %v", r, err)
+			}
+		})
+	}
+}
+
 func TestGPUIdleRenewal(t *testing.T) {
 	f := newFileFixture(t)
 	owner, token := f.memberLogin(t)(1)
