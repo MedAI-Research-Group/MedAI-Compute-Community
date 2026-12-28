@@ -124,6 +124,17 @@ func processQueueLocked(ctx context.Context, clock func() time.Time) error {
 	return nil
 }
 func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time.Time, p model.GPUQueuePolicy, blocked map[uint][]protectedQueue) error {
+	// A durable stop intent without a published result survived an interruption.
+	// Resolve it before ordinary admission can clear the candidate or end the request.
+	if r.IdleClaim != nil && r.IdleCandidate != "" {
+		var a model.GPUAllocation
+		if err := db.First(&a, r.IdleAllocation).Error; err != nil {
+			return err
+		}
+		if err := finishDemandReview(db, r, a, "failed", "switch_unverified"); err != nil {
+			return err
+		}
+	}
 	inst, err := queueOwner(db, r)
 	if err != nil {
 		finishRequest(r, now, "cancelled", "账号授权或实例归属已变化")

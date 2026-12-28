@@ -21,6 +21,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/gpustatus"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/google/uuid"
 )
@@ -224,6 +225,18 @@ func checkIdleDemandDocker(t *testing.T, tag string, protected bool) {
 	default:
 		t.Fatal("source release was never confirmed by Docker inspect")
 	}
+	if err := service.RecoverSwitches(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ProcessQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkDemandNotices(t, f, original, "idle", fmt.Sprintf("实例 #%d 于 ", source.ID), 1)
+	checkDemandNotices(t, f, original, "idle", "因其他成员申请用卡", 1)
+	checkDemandNotices(t, f, requester, "queue", "已到号", 1)
+	checkDemandAudit(t, f, admin, source.ID, owner, request.ID, "success", "gpu_returned")
+	checkDemandUsage(t, f, original, owner, source.ID, request.HeldAt)
+	checkDemandUsage(t, f, requester, applicant, target.ID, nil)
 	next := detail.ContainerId
 	if next == "" || next == id || detail.Spec.GpuCount != 0 || len(detail.ActualGPUDeviceIDs) != 0 {
 		t.Fatal("expected CPU replacement")
@@ -297,5 +310,5 @@ func seedDemandIdle(t *testing.T, f fileFixture, node *computenode.ComputeNode, 
 	if err := service.RefreshDashboardGPUs(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return service.IdleCandidateToken(allocation, sample.Run)
+	return gpustatus.CandidateToken(allocation, sample.Run)
 }

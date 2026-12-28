@@ -20,13 +20,17 @@ type idleCandidate struct {
 	allocation model.GPUAllocation
 	source     model.Instance
 	run        string
-	batch      uint
+	// The smallest active allocation ID gives every card of this instance
+	// the same unique stop claim. Zero means the group cannot be released.
+	claimAllocationID uint
 }
 
-// IdleCandidateToken binds an application to a device allocation and container run.
-// Possession alone never authorizes a return.
-func IdleCandidateToken(a model.GPUAllocation, run string) string {
-	return gpustatus.CandidateToken(a, run)
+func (cap *nodeResources) idleCardFor(device string, instanceID uint) *GPUCard {
+	c := cap.card(device)
+	if c == nil || c.instanceID != instanceID || !idlePublicCard(*c) || !cap.eligible(device, 0, false) {
+		return nil
+	}
+	return c
 }
 
 func idlePublicCard(c GPUCard) bool {
@@ -61,11 +65,11 @@ func resolveIdleCandidate(ctx context.Context, db *gorm.DB, r model.GPURequest, 
 	for _, a := range rows {
 		run := snap.IdleRun(a.ID)
 		if run == "" || a.OwnerID == r.OwnerID || a.Pending || (r.IdleAllocation != 0 && a.ID != r.IdleAllocation) ||
-			IdleCandidateToken(a, run) != r.IdleCandidate || slices.Contains(p.ExemptIDs, a.InstanceID) {
+			gpustatus.CandidateToken(a, run) != r.IdleCandidate || slices.Contains(p.ExemptIDs, a.InstanceID) {
 			continue
 		}
-		c := cap.card(a.Device)
-		if c == nil || !idlePublicCard(*c) || c.instanceID != a.InstanceID || !cap.eligible(a.Device, 0, false) {
+		c := cap.idleCardFor(a.Device, a.InstanceID)
+		if c == nil {
 			return miss, false
 		}
 		snap.Devices[a.Device] = gpustatus.Device{State: c.State, InstanceID: a.InstanceID, Requestable: true}
@@ -80,24 +84,24 @@ func resolveIdleCandidate(ctx context.Context, db *gorm.DB, r model.GPURequest, 
 			inst.ProvisionedSpec == nil || inst.ProvisionedSpec.GpuCount != int64(len(inst.GPUDeviceIDs)) || !slices.Contains(inst.GPUDeviceIDs, a.Device) {
 			return miss, false
 		}
-		target := idleCandidate{allocation: a, source: inst, run: run, batch: a.ID}
+		target := idleCandidate{allocation: a, source: inst, run: run, claimAllocationID: a.ID}
 		// A single idle card is sufficient to join. Switching requires the entire group.
 		seen := 0
 		for _, other := range rows {
 			if other.InstanceID != inst.ID {
 				continue
 			}
-			card := cap.card(other.Device)
+
 			if other.OwnerID != a.OwnerID || other.Pending || !slices.Contains(inst.GPUDeviceIDs, other.Device) || snap.IdleRun(other.ID) != run ||
-				card == nil || card.instanceID != inst.ID || !idlePublicCard(*card) || !cap.eligible(other.Device, 0, false) {
-				target.batch = 0
+				cap.idleCardFor(other.Device, inst.ID) == nil {
+				target.claimAllocationID = 0
 				break
 			}
-			target.batch = min(target.batch, other.ID)
+			target.claimAllocationID = min(target.claimAllocationID, other.ID)
 			seen++
 		}
 		if seen != len(inst.GPUDeviceIDs) {
-			target.batch = 0
+			target.claimAllocationID = 0
 		}
 		return target, true
 	}
@@ -140,7 +144,7 @@ func demandStillNeeded(ctx context.Context, db *gorm.DB, r model.GPURequest, spe
 		return false
 	}
 	current, ok := resolveIdleCandidate(ctx, db, r, cap)
-	if !ok || current.batch == 0 || current.batch != expected.batch || value(current.source.ContainerId) != value(expected.source.ContainerId) ||
+	if !ok || current.claimAllocationID == 0 || current.claimAllocationID != expected.claimAllocationID || value(current.source.ContainerId) != value(expected.source.ContainerId) ||
 		!slices.Equal(current.source.GPUDeviceIDs, expected.source.GPUDeviceIDs) {
 		return false
 	}
@@ -161,8 +165,8 @@ func demandStillNeeded(ctx context.Context, db *gorm.DB, r model.GPURequest, spe
 	cap.cpu += old.CpuCores - cpu.CpuCores
 	cap.memory += old.MemoryGb - cpu.MemoryGb
 	for _, id := range current.source.GPUDeviceIDs {
-		c := cap.card(id)
-		if c == nil || !idlePublicCard(*c) || c.instanceID != current.source.ID {
+		c := cap.idleCardFor(id, current.source.ID)
+		if c == nil {
 			return false
 		}
 		c.State = "available"
@@ -187,52 +191,54 @@ func tryDemandRelease(ctx context.Context, db *gorm.DB, r *model.GPURequest, app
 	}
 	status, reason := "skipped", "candidate_changed"
 	candidate, ok := resolveIdleCandidate(ctx, db, *r, cap)
-	if ok && candidate.batch != 0 && checkSwitchSettled(ctx, a.InstanceID) == nil && demandStillNeeded(ctx, db, *r, spec, p, candidate) {
-		claim := func() bool {
-			if !demandStillNeeded(ctx, db, *r, spec, p, candidate) {
-				return false
-			}
-			result := db.Model(&model.GPURequest{}).Where("id = ? AND version = ? AND status = 'queued' AND idle_claim IS NULL", r.ID, r.Version).Update("idle_claim", candidate.batch)
-			if result.Error != nil || result.RowsAffected != 1 {
-				return false
-			}
-			r.IdleClaim = &candidate.batch
-			return true
+	if ok && candidate.claimAllocationID != 0 && checkSwitchSettled(ctx, a.InstanceID) == nil && demandStillNeeded(ctx, db, *r, spec, p, candidate) {
+		d := &demandReview{idleCandidate: candidate, request: r, needed: func() bool {
+			return demandStillNeeded(ctx, db, *r, spec, p, candidate)
+		}}
+		status, reason = d.release(ctx)
+		if status == "released" {
+			return true, nil
 		}
-		status, reason = releaseDemandIdle(ctx, candidate.source, candidate.run, claim)
 	} else if ok {
 		reason = "capacity_or_group_protected"
 	}
-	released := status == "released"
-	if released || status == "failed" || r.IdleClaim != nil || a.ReleasedAt != nil {
-		r.IdleCandidate = ""
+	return false, finishDemandReview(db.WithContext(context.WithoutCancel(ctx)), r, a, status, reason)
+}
+
+func finishDemandReview(db *gorm.DB, r *model.GPURequest, a model.GPUAllocation, status, reason string) error {
+	if r.IdleDecision == reason && status == "skipped" && a.ReleasedAt == nil {
+		return nil
 	}
-	if r.IdleDecision == reason && r.IdleCandidate != "" {
-		return false, nil
-	}
-	r.IdleDecision = reason
-	if !released {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if status == "failed" || a.ReleasedAt != nil {
+			r.IdleCandidate = ""
+		}
 		r.Reason = "暂未获得可用显卡，继续排队"
+		return recordDemandDecision(tx, r, a, status, reason)
+	})
+}
+
+func recordDemandDecision(tx *gorm.DB, r *model.GPURequest, a model.GPUAllocation, status, reason string) error {
+	r.IdleDecision = reason
+	if err := saveRequest(tx, r); err != nil {
+		return err
 	}
 	event := IdleOutcome{InstanceID: a.InstanceID, owner: a.OwnerID, Status: status, release: true, code: reason}.Event()
 	event.Target = fmt.Sprintf("queue.%d/%d", r.ID, a.ID)
 	event.Policy = "idle.demand.v1"
-	durable := context.WithoutCancel(ctx)
-	err := db.WithContext(durable).Transaction(func(tx *gorm.DB) error {
-		if err := saveRequest(tx, r); err != nil {
-			return err
-		}
-		return audit.RecordSystemTx(tx, event)
-	})
-	if err != nil {
-		return false, err
+	return audit.RecordSystemTx(tx, event)
+}
+
+// Publish the queue decision and outbox entry with the verified CPU binding.
+// Keep the caller's version intact until the outer transaction commits.
+func (d *demandReview) publish(tx *gorm.DB) error {
+	d.published = *d.request
+	d.published.IdleCandidate = ""
+	a := d.allocation
+	if err := recordDemandDecision(tx, &d.published, a, "released", "gpu_returned"); err != nil {
+		return err
 	}
-	if released {
-		key := fmt.Sprintf("idle-demand:%d:%d", r.ID, a.ID)
-		msg := fmt.Sprintf("实例 #%d 于 %s 因其他成员申请用卡，已归还闲置 GPU 并切回无卡开发，环境和工作目录已保留。", a.InstanceID, planTime(time.Now()))
-		if err := Notify(durable, a.OwnerID, "idle", key, msg); err != nil {
-			return false, err
-		}
-	}
-	return released, nil
+	key := fmt.Sprintf("idle-demand:%d:%d", d.request.ID, a.ID)
+	msg := fmt.Sprintf("实例 #%d 于 %s 因其他成员申请用卡，已归还闲置 GPU 并切回无卡开发，环境和工作目录已保留。", a.InstanceID, planTime(tx.NowFunc()))
+	return notifyTx(tx, a.OwnerID, "idle", key, msg, true, 0)
 }

@@ -53,7 +53,7 @@ func clearSwitch(db *gorm.DB, j model.SwitchHandoff) error {
 
 // A crash exposes either the original binding plus journal, or the verified
 // running binding without a journal. Never replay a completed handoff.
-func commitSwitch(ctx context.Context, j model.SwitchHandoff, next *model.Instance) error {
+func commitSwitch(ctx context.Context, j model.SwitchHandoff, next *model.Instance, demand *demandReview) error {
 	if !j.StartRequested || j.CandidateID == "" || j.CandidateID != value(next.ContainerId) || j.InstanceID != next.ID || j.NodeID != value(next.NodeId) || j.UserID != value(next.UserId) || j.WorkDirectoryID != value(next.WorkDirectoryID) {
 		return errSwitchChanged
 	}
@@ -72,6 +72,12 @@ func commitSwitch(ctx context.Context, j model.SwitchHandoff, next *model.Instan
 			if err := saveShutdown(tx, *plan); err != nil {
 				return err
 			}
+		}
+		if demand != nil {
+			if demand.request.IdleClaim == nil || demand.source.ID != next.ID || len(next.GPUDeviceIDs) != 0 {
+				return errSwitchChanged
+			}
+			return demand.publish(tx)
 		}
 		if len(next.GPUDeviceIDs) > 0 {
 			return SyncGPUAllocation(tx, *next, time.Now(), "running")

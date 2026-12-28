@@ -3,28 +3,34 @@ package integration
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/gpustatus"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"gorm.io/gorm"
 )
 
-func demandFixture(t *testing.T) (contentionFixture, service.QueueInput) {
+func demandFixture(t *testing.T, overrides ...func(http.ResponseWriter, *http.Request) bool) (contentionFixture, service.QueueInput) {
 	t.Helper()
 	const device = "GPU-12345678-aaaa-aaaa-aaaa-000000000000"
-	f := newContentionFixture(t, 3, func(w http.ResponseWriter, r *http.Request) bool {
+	overrides = append(overrides, func(w http.ResponseWriter, r *http.Request) bool {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			fmt.Fprint(w, `[{"Id":"fixture0"}]`)
 		case strings.HasSuffix(r.URL.Path, "/containers/fixture0/json"):
-			fmt.Fprint(w, `{"Id":"fixture0","State":{"Status":"running","Running":true,"StartedAt":"boot"},"HostConfig":{"DeviceRequests":[{"Driver":"nvidia","DeviceIDs":["`+device+`"]}]}}`)
+			fmt.Fprint(w, `{"Id":"fixture0","Path":"sleep","Args":["infinity"],"State":{"Pid":42,"Status":"running","Running":true,"StartedAt":"boot"},"HostConfig":{"DeviceRequests":[{"Driver":"nvidia","DeviceIDs":["`+device+`"]}]}}`)
 		default:
 			return false
 		}
 		return true
 	})
+	f := newContentionFixture(t, 3, overrides...)
 	f.free(t, 1)
 	var inst model.Instance
 	if err := f.db.First(&inst, f.members[0].id).Error; err != nil {
@@ -54,7 +60,7 @@ func demandFixture(t *testing.T) (contentionFixture, service.QueueInput) {
 	if err := f.db.Create(&samples).Error; err != nil {
 		t.Fatal(err)
 	}
-	return f, service.QueueInput{Action: "join", RequestID: "demand", GPUs: 1, IdleCandidate: service.IdleCandidateToken(a, "boot")}
+	return f, service.QueueInput{Action: "join", RequestID: "demand", GPUs: 1, IdleCandidate: gpustatus.CandidateToken(a, "boot")}
 }
 
 func TestIdleDemandFreeFirst(t *testing.T) {
@@ -96,4 +102,209 @@ func TestIdleDemandExempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.change(t, f.members[1], in, 7)
+}
+
+func TestIdleDemandConcurrentRetries(t *testing.T) {
+	f, in := demandFixture(t)
+	a, b := f.members[1], f.members[2]
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 4)
+	for _, m := range []contender{a, b, a, b} {
+		go func() {
+			input := in
+			input.InstanceID = m.id
+			<-start
+			results <- f.json("POST", contentionPath, m.token, input)
+		}()
+	}
+	close(start)
+	for range 4 {
+		expectFileResponse(t, <-results, 0, nil)
+	}
+	first, second := f.request(t, a, "queued"), f.request(t, b, "queued")
+	if first.Ahead == 1 {
+		a, b = b, a
+		first, second = second, first
+	}
+	if first.Ahead != 0 || second.Ahead != 1 {
+		t.Fatal(first, second)
+	}
+	f.free(t, 2)
+	f.tick(t)
+	f.tick(t)
+	if f.request(t, a, "held").ID != first.ID || f.request(t, b, "queued").ID != second.ID {
+		t.Fatal("retry changed queue identity")
+	}
+	checkDemandNotices(t, f.fileFixture, a.token, "queue", "已到号", 1)
+	checkDemandNotices(t, f.fileFixture, b.token, "queue", "已到号", 0)
+}
+
+func checkDemandNotices(t *testing.T, f fileFixture, token, kind, fragment string, want int) {
+	t.Helper()
+	var inbox struct{ Rows []model.Notice }
+	expectFileResponse(t, f.call("GET", "/instance/notices", token, "", nil, nil), 0, &inbox)
+	count := 0
+	for _, n := range inbox.Rows {
+		if n.Kind == kind && strings.Contains(n.Message, fragment) {
+			count++
+		}
+	}
+	if count != want {
+		t.Fatalf("wanted %d %s notices matching %q, got %+v", want, kind, fragment, inbox.Rows)
+	}
+}
+
+func checkDemandAudit(t *testing.T, f fileFixture, admin string, source, owner, request uint, result, reason string) {
+	t.Helper()
+	var events struct{ List []system.ComputeEvent }
+	expectFileResponse(t, f.call("GET", "/hostSystem/audit?action=idle.release&result="+result, admin, "", nil, nil), 0, &events)
+	if len(events.List) != 1 {
+		t.Fatalf("expected one %s review, got %+v", result, events.List)
+	}
+	e := events.List[0]
+	if e.Policy != "idle.demand.v1" || e.InstanceID != source || e.OwnerID != owner || e.Reason != reason || !strings.HasPrefix(e.Target, fmt.Sprintf("queue.%d/", request)) {
+		t.Fatal(e)
+	}
+}
+
+// Resume from a crash after the durable stop intent but before recording its
+// result. Even a later healthy inspection cannot authorize a second stop.
+func TestIdleDemandInterruptedSwitch(t *testing.T) {
+	for _, unknown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unknown=%t", unknown), func(t *testing.T) {
+			var offline atomic.Bool
+			var stops, samples, removals atomic.Int32
+			f, in := demandFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/replacement/json"):
+					fmt.Fprint(w, `{"Id":"replacement","Name":"/prepared","Config":{"Labels":{"medai.switch.previous":"fixture0"}},"HostConfig":{"RestartPolicy":{"Name":"no"}},"State":{"Status":"created"}}`)
+				case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/replacement"):
+					removals.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				case strings.HasSuffix(r.URL.Path, "/fixture0/stop"):
+					stops.Add(1)
+					http.Error(w, "unexpected stop", 500)
+				case strings.HasSuffix(r.URL.Path, "/fixture0/stats"):
+					samples.Add(1)
+					http.Error(w, "missing sample", 500)
+				case offline.Load() && strings.HasSuffix(r.URL.Path, "/fixture0/json"):
+					http.Error(w, "unverified release", 500)
+				default:
+					return false
+				}
+				return true
+			})
+			source, m := f.members[0], f.members[1]
+			f.change(t, m, in, 0)
+			queued := f.request(t, m, "queued")
+			// Seed the persisted state a restarting worker would find.
+			if err := f.db.Model(&model.GPURequest{}).Where("id = ?", queued.ID).Update("idle_claim", gorm.Expr("idle_allocation")).Error; err != nil {
+				t.Fatal(err)
+			}
+			handoff := model.SwitchHandoff{InstanceID: source.id, NodeID: int64(f.node), UserID: int64(source.owner), WorkDirectoryID: 100, SourceID: "fixture0", CandidateID: "replacement", CandidateName: "prepared"}
+			if err := f.db.Create(&handoff).Error; err != nil {
+				t.Fatal(err)
+			}
+			offline.Store(unknown)
+			samples.Store(0)
+			if err := service.RecoverSwitches(t.Context()); (err != nil) != unknown {
+				t.Fatalf("unexpected recovery result: %v", err)
+			}
+			f.tick(t)
+			f.request(t, m, "queued")
+			checkDemandNotices(t, f.fileFixture, m.token, "queue", "已到号", 0)
+			if unknown {
+				if removals.Load() != 0 {
+					t.Fatal("removed candidate before verifying source")
+				}
+				offline.Store(false)
+			}
+			if err := service.RecoverSwitches(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if removals.Load() != 1 {
+				t.Fatal("expected exactly one prepared candidate cleanup")
+			}
+			f.change(t, m, in, 0)
+			f.tick(t)
+			f.tick(t)
+			if f.request(t, m, "queued").ID != queued.ID || stops.Load() != 0 || samples.Load() != 0 {
+				t.Fatal("replayed interrupted handoff")
+			}
+			checkDemandAudit(t, f.fileFixture, f.admin, source.id, source.owner, queued.ID, "failure", "switch_unverified")
+			checkDemandNotices(t, f.fileFixture, m.token, "queue", "已到号", 0)
+			checkDemandNotices(t, f.fileFixture, source.token, "idle", "归还", 0)
+		})
+	}
+}
+
+func checkDemandUsage(t *testing.T, f fileFixture, token string, owner, instance uint, held *time.Time) {
+	t.Helper()
+	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	path := fmt.Sprintf("/instance/gpuUsage?period=custom&from=%s&to=%s&ownerId=%d", now.AddDate(0, 0, -1).Format(time.DateOnly), now.Format(time.DateOnly), owner)
+	var report service.GPUReport
+	expectFileResponse(t, f.call("GET", path, token, "", nil, nil), 0, &report)
+	allocations := 0
+	for _, row := range report.Rows {
+		if row.Kind != "分配" {
+			continue
+		}
+		allocations++
+		if held == nil || row.OwnerID != owner || row.InstanceID != instance || row.Device != demandDevice || row.Status != "已释放" || row.End.After(*held) || row.CardHours <= 0 {
+			t.Fatal(row)
+		}
+	}
+	if held == nil && (allocations != 0 || report.CardHours != 0) || held != nil && allocations != 1 {
+		t.Fatalf("incorrect allocation attribution: %+v", report.Rows)
+	}
+}
+
+func TestIdleDemandActivityRetryAndFailedPreparation(t *testing.T) {
+	var busy atomic.Bool
+	var stops, checks atomic.Int32
+	busy.Store(true)
+	f, in := demandFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/fixture0/stats"):
+			fmt.Fprint(w, `{"cpu_stats":{"cpu_usage":{"total_usage":1}},"blkio_stats":{"io_service_bytes_recursive":[]}}`)
+		case strings.HasSuffix(r.URL.Path, "/fixture0/top"):
+			checks.Add(1)
+			if busy.Load() {
+				fmt.Fprint(w, `{"Processes":[["42","1","sleep"],["43","42","python3"]]}`)
+			} else {
+				fmt.Fprint(w, `{"Processes":[["42","1","sleep"]]}`)
+			}
+		case strings.HasSuffix(r.URL.Path, "/fixture0/stop"):
+			stops.Add(1)
+			http.Error(w, "unexpected stop", 500)
+		default:
+			return false
+		}
+		return true
+	})
+	source, m := f.members[0], f.members[1]
+	prev := model.ActivitySample{At: time.Now().Add(-15 * time.Second), Run: "boot", CPUTime: ptr(uint64(1)), CPU: ptr(0.0), IO: ptr(uint64(0)), Tasks: ptr(false), GPUState: "available", GPU: ptr(0.0), GPUMemory: ptr(0.0)}
+	if err := f.db.Create(&model.Activity{InstanceID: source.id, OwnerID: source.owner, ContainerID: "fixture0", History: []model.ActivitySample{prev}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.change(t, m, in, 0)
+	queued := f.request(t, m, "queued")
+	f.tick(t)
+	checkDemandAudit(t, f.fileFixture, f.admin, source.id, source.owner, queued.ID, "denied", "activity_changed")
+	// Once the process exits, the same request reaches switch preparation.
+	// The fixture deliberately has no verified work directory for activation.
+	busy.Store(false)
+	checks.Store(0)
+	f.tick(t)
+	if checks.Load() == 0 {
+		t.Fatal("a transient process consumed the request")
+	}
+	checkDemandAudit(t, f.fileFixture, f.admin, source.id, source.owner, queued.ID, "failure", "switch_unverified")
+	checks.Store(0)
+	f.tick(t)
+	if checks.Load() != 0 || stops.Load() != 0 || f.request(t, m, "queued").ID != queued.ID {
+		t.Fatal("failed preparation was replayed or stopped the source")
+	}
+	checkDemandNotices(t, f.fileFixture, source.token, "idle", "归还", 0)
+	checkDemandNotices(t, f.fileFixture, m.token, "queue", "已到号", 0)
 }

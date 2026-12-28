@@ -60,10 +60,13 @@ func Notify(ctx context.Context, owner uint, kind, key, message string) error {
 }
 
 func notifyWithPreference(ctx context.Context, owner uint, kind, key, message string, external bool, trainingID uint) error {
+	return notifyTx(global.GVA_DB.WithContext(ctx), owner, kind, key, message, external, trainingID)
+}
+
+func notifyTx(db *gorm.DB, owner uint, kind, key, message string, external bool, trainingID uint) error {
 	if owner == 0 || noticeLabels[kind] == "" || key == "" {
 		return errors.New("invalid notice")
 	}
-	db := global.GVA_DB.WithContext(ctx)
 	n := model.Notice{OwnerID: owner, Kind: kind, Message: message, Event: noticeEvent(key), Status: "local", TrainingID: trainingID}
 	cfg := feishuConfig()
 	if rev, _ := channelEnabled(db, cfg); external && rev != "" {

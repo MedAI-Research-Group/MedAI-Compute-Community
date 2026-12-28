@@ -137,7 +137,7 @@ func TestSwitchCommitAtomicAndNoReplay(t *testing.T) {
 	next.ContainerId = &j.CandidateID
 	next.ContainerStatus = ptr("running")
 	next.GPUDeviceIDs = []string{""}
-	if commitSwitch(ctx, j, &next) == nil {
+	if commitSwitch(ctx, j, &next, nil) == nil {
 		t.Fatal("invalid ledger committed")
 	}
 	var source model.Instance
@@ -145,7 +145,7 @@ func TestSwitchCommitAtomicAndNoReplay(t *testing.T) {
 		t.Fatal("partial publication")
 	}
 	next.GPUDeviceIDs = []string{"GPU-1"}
-	if err := commitSwitch(ctx, j, &next); err != nil {
+	if err := commitSwitch(ctx, j, &next, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := RecoverSwitches(ctx); err != nil {

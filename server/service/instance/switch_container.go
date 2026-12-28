@@ -189,7 +189,14 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 			}
 		}
 		switchStage(ctx, "stopping")
-		if err = applyContainerState(ctx, inst, node, "stop"); err != nil {
+		if hold.demand != nil {
+			// The final review already reserved the stopping state with the claim.
+			inst.ContainerStatus = ptr("stopping")
+			err = finishContainerState(ctx, inst, node, "stop", "exited")
+		} else {
+			err = applyContainerState(ctx, inst, node, "stop")
+		}
+		if err != nil {
 			// A timeout can arrive after the daemon has already stopped the source.
 			check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -244,7 +251,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	}
 	next.ContainerStatus = ptr("running")
 	switchStage(ctx, "committing")
-	if err = commitSwitch(ctx, handoff, &next); err != nil {
+	if err = commitSwitch(ctx, handoff, &next, hold.demand); err != nil {
 		return err
 	}
 	committed = true

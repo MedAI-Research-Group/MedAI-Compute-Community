@@ -10,30 +10,31 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"gorm.io/gorm"
 )
 
 type demandReview struct {
-	source  model.Instance
-	run     string
-	claim   func() bool
-	claimed bool
-	sample  model.ActivitySample
+	idleCandidate
+	request   *model.GPURequest
+	needed    func() bool
+	published model.GPURequest
+	sample    model.ActivitySample
 }
 
 var errDemandChanged = errors.New("用卡需求已变化")
 
 // Caller holds provisionMu. Only the last check before stopping the source
 // may consume the request. Do not retry or fall back to stopping the instance.
-func releaseDemandIdle(ctx context.Context, inst model.Instance, run string, claim func() bool) (status, reason string) {
-	d := &demandReview{source: inst, run: run, claim: claim}
-	if run == "" || claim == nil || !d.matches(inst) {
+func (d *demandReview) release(ctx context.Context) (status, reason string) {
+	if d.run == "" || !d.matches(d.source) {
 		return "skipped", "unknown_state"
 	}
-	err := switchSpecLocked(ctx, inst.ID, 0, true, switchHold{demand: d})
+	err := switchSpecLocked(ctx, d.source.ID, 0, true, switchHold{demand: d})
 	switch {
-	case err == nil && d.claimed:
+	case err == nil && d.published.ID != 0:
+		*d.request = d.published
 		return "released", "gpu_returned"
-	case d.claimed || errors.Is(err, errSwitchRecovery):
+	case d.request.IdleClaim != nil || errors.Is(err, errSwitchRecovery):
 		return "failed", "switch_unverified"
 	case errors.Is(err, errDemandChanged):
 		return "skipped", "demand_changed"
@@ -75,22 +76,14 @@ func demandGPUsQuiet(ids []string) bool {
 	return quiet == len(ids)
 }
 
-// Inspect before preparing the candidate and again after preparation. The
-// observations are local to this review and cannot create or consume a reminder.
+// Each inspection is local to this review and cannot consume a reminder.
 func (d *demandReview) review(ctx context.Context, inst model.Instance, node *computenode.ComputeNode) (string, error) {
-	cid := value(inst.ContainerId)
-	stats, err := dockerService.GetContainerStats(ctx, node, cid, false)
-	if err != nil || stats == nil {
-		return "", errSwitchBusy
+	s, err := d.observe(ctx, inst, node)
+	if err != nil {
+		return "", err
 	}
-	s := SampleActivity(ctx, node, cid, inst.ProvisionedSpec.GpuCount, stats)
-	if s.Run != d.run {
-		return "", errSwitchChanged
-	}
-	if !demandGPUsQuiet(inst.GPUDeviceIDs) {
-		return "", errSwitchBusy
-	}
-	s.GPUState, s.GPU, s.GPUMemory = "available", new(float64), new(float64)
+	activityMu.Lock()
+	defer activityMu.Unlock()
 	if !d.quiet(ctx, inst, s) {
 		return "", errSwitchBusy
 	}
@@ -98,9 +91,25 @@ func (d *demandReview) review(ctx context.Context, inst model.Instance, node *co
 	return d.run, nil
 }
 
+func (d *demandReview) observe(ctx context.Context, inst model.Instance, node *computenode.ComputeNode) (model.ActivitySample, error) {
+	cid := value(inst.ContainerId)
+	stats, err := dockerService.GetContainerStats(ctx, node, cid, false)
+	if err != nil || stats == nil {
+		return model.ActivitySample{}, errSwitchBusy
+	}
+	s := SampleActivity(ctx, node, cid, inst.ProvisionedSpec.GpuCount, stats)
+	if s.Run != d.run {
+		return model.ActivitySample{}, errSwitchChanged
+	}
+	if !demandGPUsQuiet(inst.GPUDeviceIDs) {
+		return model.ActivitySample{}, errSwitchBusy
+	}
+	s.GPUState, s.GPU, s.GPUMemory = "available", new(float64), new(float64)
+	return s, nil
+}
+
+// Caller holds activityMu through the decision and any stop reservation.
 func (d *demandReview) quiet(ctx context.Context, inst model.Instance, s model.ActivitySample) bool {
-	activityMu.Lock()
-	defer activityMu.Unlock()
 	db := global.GVA_DB.WithContext(ctx)
 	p, err := idlePolicy(db)
 	if err != nil || slices.Contains(p.ExemptIDs, inst.ID) || sessions[inst.ID] != 0 {
@@ -123,7 +132,10 @@ func (d *demandReview) quiet(ctx context.Context, inst model.Instance, s model.A
 		return false
 	}
 	includeIntervalCPU(prev, &s)
-	if !d.sample.At.IsZero() && d.sample.At.Before(s.At) {
+	if !d.sample.At.IsZero() {
+		if !s.At.After(d.sample.At) {
+			return false
+		}
 		if a.LastUsed != nil && !a.LastUsed.Before(d.sample.At) {
 			return false
 		}
@@ -137,19 +149,36 @@ func (d *demandReview) quiet(ctx context.Context, inst model.Instance, s model.A
 }
 
 func (d *demandReview) commit(ctx context.Context, inst model.Instance, node *computenode.ComputeNode) error {
-	if _, run, err := shutdownRun(ctx, inst, node); err != nil || run != d.run {
-		return errSwitchChanged
-	}
-	// The queue may take locks or inspect Docker. Never hold activityMu here.
-	if !d.claim() {
+	// Rebuilding capacity may block on Docker. Sample again afterwards and
+	// consume the durable claim only when all safety checks have passed.
+	if !d.needed() {
 		return errDemandChanged
 	}
-	d.claimed = true
+	s, err := d.observe(ctx, inst, node)
+	if err != nil {
+		return err
+	}
 	if _, run, err := shutdownRun(ctx, inst, node); err != nil || run != d.run {
 		return errSwitchChanged
 	}
-	if !demandGPUsQuiet(inst.GPUDeviceIDs) || !d.quiet(ctx, inst, d.sample) {
+	activityMu.Lock()
+	defer activityMu.Unlock()
+	if !d.quiet(ctx, inst, s) {
 		return errSwitchBusy
 	}
+	r := d.request
+	err = global.GVA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.GPURequest{}).
+			Where("id = ? AND version = ? AND status = 'queued' AND finished_at IS NULL AND idle_candidate = ? AND idle_claim IS NULL", r.ID, r.Version, r.IdleCandidate).
+			Update("idle_claim", d.claimAllocationID)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return errDemandChanged
+		}
+		return markStopping(tx, inst)
+	})
+	if err != nil {
+		return errDemandChanged
+	}
+	r.IdleClaim = &d.claimAllocationID
 	return nil
 }
