@@ -39,10 +39,11 @@ import { percentage } from '@/utils/hostFormat'
 const props = defineProps({ gpus: { type: Array, required: true }, status: Object })
 const labels = {
   free: '空闲', occupied: '使用中', external: '使用中', idle: '占用但闲置',
-  reserved: '已预留', unavailable: '不可用', unknown: '待核实'
+  reserved: '已预留', checking: '复验中', failed: '复验失败', unavailable: '不可用', unknown: '待核实'
 }
 const guidance = {
-  free: '可申请', reserved: '暂不可申请', unavailable: '暂停分配', unknown: '分配状态待核实'
+  free: '可申请', reserved: '暂不可申请', checking: '正在核验，暂不分配', failed: '暂停分配，等待重新核验',
+  unavailable: '暂停分配', unknown: '分配状态待核实'
 }
 const occupied = new Set(['occupied', 'idle', 'external'])
 const cards = computed(() => props.gpus.map(gpu => {
@@ -50,7 +51,7 @@ const cards = computed(() => props.gpus.map(gpu => {
   return { ...gpu, state: status?.state || 'unknown', owner: status?.owner, seconds: status?.seconds }
 }))
 const counts = computed(() => {
-  const totals = { free: 0, occupied: 0, reserved: 0, unavailable: 0, unknown: 0 }
+  const totals = { free: 0, occupied: 0, reserved: 0, checking: 0, failed: 0, unavailable: 0, unknown: 0 }
   for (const { state } of cards.value) totals[occupied.has(state) ? 'occupied' : state]++
   return Object.entries(totals)
     .filter(([state, count]) => count || (['free', 'occupied'].includes(state) && !totals.unknown))
@@ -76,8 +77,8 @@ function memory({ memoryTotalMiB: total, memoryUsedMiB: used }) {
 .gpu-panel { container-type: inline-size; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--medai-text); }
 .free { --tone: var(--medai-success); --tint: var(--medai-success-bg); }
 .occupied, .external { --tone: var(--medai-primary); --tint: var(--medai-soft); }
-.idle, .reserved { --tone: var(--medai-warning); --tint: var(--medai-warning-bg); }
-.unavailable { --tone: var(--medai-danger); --tint: var(--medai-danger-bg); }
+.idle, .reserved, .checking { --tone: var(--medai-warning); --tint: var(--medai-warning-bg); }
+.unavailable, .failed { --tone: var(--medai-danger); --tint: var(--medai-danger-bg); }
 .unknown { --tone: var(--medai-muted); --tint: var(--medai-secondary); }
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 14px; }
 .counts span { display: flex; align-items: center; gap: 6px; }

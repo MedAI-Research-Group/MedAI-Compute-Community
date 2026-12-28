@@ -48,6 +48,7 @@ func saveControl(db *gorm.DB, control *model.GPUControl, event model.GPUControlE
 	}) != nil {
 		return errGPUControl
 	}
+	requestDashboardUpdate()
 	return nil
 }
 

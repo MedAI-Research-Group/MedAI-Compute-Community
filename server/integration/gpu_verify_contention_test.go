@@ -170,9 +170,7 @@ func TestGPUProbeExcludesQueueAndDoesNotBillMember(t *testing.T) {
 	proof.PassedAt = time.Now().UTC()
 	proof.ExpiresAt = proof.PassedAt.Add(24 * time.Hour)
 	writeGPUFixture(t, "", f.proof)
-	if _, err := conn.Write([]byte("passed\n")); err != nil {
-		t.Fatal(err)
-	}
+	refreshGPUProbeSample(t, conn)
 	wg.Wait()
 	expectFileResponse(t, result, 0, nil)
 	f.tick(t)

@@ -9,6 +9,66 @@ import (
 	"time"
 )
 
+func TestGPUProbeSampleOverlap(t *testing.T) {
+	const id = "GPU-12345678-1234-1234-1234-123456789abc"
+	const row = "0, " + id + ", NVIDIA L20, 512, 46068, 0, 31, 0"
+	path := filepath.Join(t.TempDir(), "inventory.csv")
+	if err := os.WriteFile(path, []byte(row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	sampled := now.Add(-time.Second)
+	if err := os.Chtimes(path, sampled, sampled); err != nil {
+		t.Fatal(err)
+	}
+	env := GPUEnvironment{NodeID: 1, EngineID: "engine", Generation: "boot", Driver: "580", Runtime: "runtime", Image: "sha256:" + strings.Repeat("a", 64), Policy: "single-v2"}
+	proof, err := json.Marshal(GPUProof{GPUEnvironment: env, CPUIsolated: true, CheckedAt: now, Cards: []GPUCardProof{
+		{GPUEnvironment: env, UUID: id, Result: "passed", Attempt: "current", PassedAt: now, ExpiresAt: now.Add(time.Hour)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A valid host proof and an in-range inventory can describe different
+	// instants. The probe's own CUDA allocation is still in this sample.
+	data, at, err := gpuFileSnapshot(path, 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards, err := parseGPUCards(data)
+	if err != nil || QualifyGPUCards(cards, string(proof), env, now) != nil {
+		t.Fatal("invalid probe fixture", err)
+	}
+	c := &cards[0]
+	ApplyGPUControl(c, false, "checking", "")
+	t.Logf("proof=%s state=%s used=%d MiB", c.Verification, c.State, c.UsedMiB)
+	if c.Verification != "passed" || c.State != "external" || c.UsedMiB != 512 || !at.Before(c.Proof.PassedAt) {
+		t.Fatal(c)
+	}
+	// The collector publishes a new file after the success reply.
+	next := path + ".next"
+	if err := os.WriteFile(next, []byte(strings.Replace(row, "512", "0", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fresh := time.Now()
+	if err := os.Chtimes(next, fresh, fresh); err != nil {
+		t.Fatal(err)
+	}
+	published := make(chan error, 1)
+	go func() { published <- os.Rename(next, path) }()
+	waitForGPUInventory(path, now, 2*time.Second)
+	if err := <-published; err != nil {
+		t.Fatal(err)
+	}
+	data, at, err = gpuFileSnapshot(path, 20*time.Second)
+	if err != nil || !at.After(now) {
+		t.Fatal("missing fresh inventory", at, err)
+	}
+	cards, err = parseGPUCards(data)
+	if err != nil || cards[0].State != "available" {
+		t.Fatal(cards, err)
+	}
+}
+
 func TestGPUProof(t *testing.T) {
 	const id = "GPU-12345678-1234-1234-1234-123456789abc"
 	const row = "0, " + id + ", NVIDIA L20, 0, 46068, 0, 30, 0"

@@ -107,7 +107,7 @@ func TestGPUChecksYieldToBookingDuringEarlierProbe(t *testing.T) {
 	p.Cards[1].PassedAt = now
 	p.Cards[1].ExpiresAt = now.Add(24 * time.Hour)
 	writeGPUFixture(t, "", p)
-	conn.Write([]byte("passed\n"))
+	refreshGPUProbeSample(t, conn)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

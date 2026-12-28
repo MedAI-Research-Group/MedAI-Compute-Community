@@ -78,11 +78,12 @@ func gpuInventoryForLocked(ctx context.Context, owner uint) ([]GPUNode, error) {
 }
 
 func (r *nodeResources) probeGPUs(ctx context.Context, excludeCID string) {
-	sample, err := gpuFile(os.Getenv("MEDAI_GPU_INVENTORY_FILE"), 20*time.Second)
+	sample, at, err := gpuFileSnapshot(os.Getenv("MEDAI_GPU_INVENTORY_FILE"), 20*time.Second)
 	if err != nil {
 		r.freeze("未收到有效 GPU 身份采样，请检查宿主机采集器")
 		return
 	}
+	r.inventoryAt = at
 	r.cards, err = parseGPUCards(sample)
 	if err != nil {
 		r.freeze(err.Error())

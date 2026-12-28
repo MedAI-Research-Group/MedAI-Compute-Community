@@ -18,6 +18,7 @@ const localDockerAddress = "unix:///var/run/docker.sock"
 
 type nodeResources struct {
 	environment                       GPUEnvironment
+	inventoryAt                       time.Time
 	node                              *computenode.ComputeNode
 	cpu, memory, systemDisk, dataDisk int64
 	gpuCount, perCardMemory           int64

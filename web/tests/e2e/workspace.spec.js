@@ -28,13 +28,13 @@ test.describe('group GPU dashboard', () => {
     }))
     const gpuStatus = {
       0: { state: 'occupied', owner: '张三', seconds: 12360 }, 1: { state: 'idle', owner: '李四', seconds: 3600 },
-      2: { state: 'free' }, 3: { state: 'reserved' }, 4: { state: 'unavailable' }, 5: { state: 'free' },
-      6: { state: 'external' }, 7: { state: 'free' }
+      2: { state: 'free' }, 3: { state: 'reserved' }, 4: { state: 'unavailable' }, 5: { state: 'checking' },
+      6: { state: 'external' }, 7: { state: 'failed' }
     }
     await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
     await signIn(page)
     const panel = page.getByRole('region', { name: 'GPU 状态' })
-    for (const text of ['共 8 张', '空闲 3 张', '占用 3 张', '已预留 1 张', '不可用 1 张']) {
+    for (const text of ['共 8 张', '空闲 1 张', '占用 3 张', '已预留 1 张', '复验中 1 张', '复验失败 1 张', '不可用 1 张']) {
       await expect(panel.getByText(text, { exact: true })).toBeVisible()
     }
     const first = panel.getByRole('article', { name: 'GPU 0' })
@@ -44,7 +44,9 @@ test.describe('group GPU dashboard', () => {
     const idle = panel.getByRole('article', { name: 'GPU 1' })
     await expect(idle).toContainText('李四')
     await expect(idle).toContainText('占用但闲置')
-    await expect(panel.getByText('可申请', { exact: true })).toHaveCount(3)
+    await expect(panel.getByRole('article', { name: 'GPU 5' })).toContainText('复验中')
+    await expect(panel.getByRole('article', { name: 'GPU 7' })).toContainText('复验失败')
+    await expect(panel.getByText('可申请', { exact: true })).toHaveCount(1)
     expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 })

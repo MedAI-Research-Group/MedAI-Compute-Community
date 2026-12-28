@@ -2,10 +2,12 @@ package integration
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,118 @@ import (
 
 const gpuAdminPath = "/instance/gpuInventory"
 const verifyUUID = "GPU-12345678-aaaa-aaaa-aaaa-123456789abc"
+
+// The real collector publishes independently of the verifier. EOF means the
+// manager has read the success reply and recorded its wall-clock timestamp.
+func replyGPUProbePassed(t *testing.T, conn net.Conn) {
+	t.Helper()
+	if _, err := conn.Write([]byte("passed\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatal("expected manager to close verifier connection", err)
+	}
+}
+
+func refreshGPUProbeSample(t *testing.T, conn net.Conn) {
+	t.Helper()
+	replyGPUProbePassed(t, conn)
+	now := time.Now()
+	if err := os.Chtimes(os.Getenv("MEDAI_GPU_INVENTORY_FILE"), now, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGPUProbeWaitsForPostProbeSample(t *testing.T) {
+	for _, tc := range []struct {
+		name, during, after string
+		wantFailure         bool
+	}{
+		{"probe released", "512", "0", false},
+		{"new allocation", "0", "512", true},
+		{"collector stalled", "0", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFileFixture(t)
+			node := mockGPUNode(t, f)
+			path := filepath.Join(t.TempDir(), "probe.sock")
+			l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			t.Setenv("MEDAI_GPU_VERIFIER_SOCKET", path)
+			inventory := os.Getenv("MEDAI_GPU_INVENTORY_FILE")
+			idle, err := os.ReadFile(inventory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sample := func(used string) {
+				t.Helper()
+				data := strings.Replace(string(idle), "L20, 0,", "L20, "+used+",", 1)
+				if err := os.WriteFile(inventory+".next", []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+				// Kernel write timestamps can be rounded down to the last clock tick.
+				now := time.Now()
+				if err := os.Chtimes(inventory+".next", now, now); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(inventory+".next", inventory); err != nil {
+					t.Fatal(err)
+				}
+			}
+			op := service.GPUOperation{NodeID: node, UUID: verifyUUID, Action: "verify", Reason: "sampling"}
+			done := make(chan error, 1)
+			go func() { done <- service.ReverifyGPU(t.Context(), 1, op) }()
+			l.SetDeadline(time.Now().Add(5 * time.Second))
+			conn, err := l.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			conn.Write([]byte("ready\n"))
+			var req service.GPUProbeRequest
+			if err := json.NewDecoder(conn).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			sample(tc.during)
+			raw, err := os.ReadFile(os.Getenv("MEDAI_GPU_PROOF_FILE"))
+			var proof service.GPUProof
+			if err != nil || json.Unmarshal(raw, &proof) != nil {
+				t.Fatal("invalid proof fixture", err)
+			}
+			c := &proof.Cards[0]
+			c.Attempt, c.PassedAt = req.Attempt, time.Now().UTC()
+			c.ExpiresAt = c.PassedAt.Add(24 * time.Hour)
+			writeGPUFixture(t, "", proof)
+			replyGPUProbePassed(t, conn)
+			// Other admissions can still read inventory. This card must stay held.
+			if card := inventoryCards(t, node)[0]; card.Probe != "checking" || card.State == "available" {
+				t.Fatal("released before a post-probe sample", card)
+			}
+			if tc.after != "" {
+				sample(tc.after)
+			}
+			if err := <-done; (err != nil) != tc.wantFailure {
+				t.Fatal("wrong verification outcome", err)
+			}
+			card := inventoryCards(t, node)[0]
+			if tc.wantFailure {
+				if card.Probe != "failed" || card.ConsecutiveFailures != 1 || card.State == "available" {
+					t.Fatal(card)
+				}
+				if tc.after == "" && !strings.Contains(card.ProbeFailure, "未收到新的 GPU 采样") ||
+					tc.after != "" && card.State != "external" {
+					t.Fatal(card)
+				}
+			} else if card.Probe != "" || card.State != "available" || card.ConsecutiveFailures != 0 {
+				t.Fatal(card)
+			}
+		})
+	}
+}
 
 func TestGPUAdministrativeHold(t *testing.T) {
 	f := newFileFixture(t)
@@ -89,7 +203,7 @@ func TestGPUVerificationExcludesOtherAdmissions(t *testing.T) {
 	proof.Cards[0].PassedAt = time.Now().UTC()
 	proof.Cards[0].ExpiresAt = proof.Cards[0].PassedAt.Add(24 * time.Hour)
 	writeGPUFixture(t, "", proof)
-	conn.Write([]byte("passed\n"))
+	refreshGPUProbeSample(t, conn)
 	expectFileResponse(t, <-done, 0, nil)
 	isolate.Action = "release"
 	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, isolate), 7, nil)

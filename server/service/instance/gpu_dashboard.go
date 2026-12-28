@@ -67,7 +67,12 @@ func RefreshDashboardGPUs(ctx context.Context) error {
 		}
 		snapshot = &gpustatus.Snapshot{At: at, NodeID: n.ID, Devices: make(map[string]gpustatus.Device)}
 		for _, c := range n.Cards {
-			snapshot.Devices[c.UUID] = gpustatus.Device{State: c.State, InstanceID: c.instanceID}
+			state := c.State
+			if state == "external" && c.Probe == "checking" && c.container == "" && !c.Isolated {
+				// The collector can see the verifier's own CUDA allocation.
+				state = "checking"
+			}
+			snapshot.Devices[c.UUID] = gpustatus.Device{State: state, InstanceID: c.instanceID}
 		}
 	}
 	if snapshot != nil {

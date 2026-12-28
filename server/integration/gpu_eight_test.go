@@ -90,7 +90,7 @@ func TestGPUEightCardRenewal(t *testing.T) {
 				c := &proof.Cards[i]
 				c.Attempt, c.PassedAt, c.ExpiresAt = req.Attempt, at, at.Add(24*time.Hour)
 				writeGPUFixture(t, "", proof)
-				fmt.Fprint(conn, "passed\n")
+				refreshGPUProbeSample(t, conn)
 			}
 			conn.Close()
 		}

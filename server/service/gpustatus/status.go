@@ -126,7 +126,7 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 			if found {
 				status.State = "unknown"
 			}
-		case "reserved", "external", "unknown":
+		case "reserved", "external", "unknown", "checking", "failed":
 			status.State = card.State
 		case "allocated":
 			status.State = "unknown"

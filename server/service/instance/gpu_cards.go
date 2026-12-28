@@ -82,20 +82,46 @@ func parseGPUCards(sample string) ([]GPUCard, error) {
 }
 
 func gpuFile(path string, maxAge time.Duration) (string, error) {
+	data, _, err := gpuFileSnapshot(path, maxAge)
+	return data, err
+}
+
+// The collector replaces the inventory by rename. Take the timestamp from
+// the same open file as the data, even if the next sample arrives mid-read.
+func gpuFileSnapshot(path string, maxAge time.Duration) (string, time.Time, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 || time.Since(info.ModTime()) < 0 || time.Since(info.ModTime()) > maxAge {
-		return "", invalidGPU
+		return "", time.Time{}, invalidGPU
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 65537))
 	if err != nil || len(data) > 65536 {
-		return "", invalidGPU
+		return "", time.Time{}, invalidGPU
 	}
-	return string(data), nil
+	return string(data), info.ModTime(), nil
+}
+
+// Poll only the file metadata outside the scheduler lock. The full inventory
+// check still validates the actual file and its timestamp under the lock.
+func waitForGPUInventory(path string, after time.Time, timeout time.Duration) {
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		if info, err := os.Stat(path); err == nil && info.ModTime().After(after) {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			return
+		}
+	}
 }
 
 type GPUEnvironment struct {

@@ -92,21 +92,23 @@ func beginProbe(ctx context.Context, actor uint, in GPUOperation) (GPUProbeReque
 	return req, saveControl(global.GVA_DB.WithContext(ctx), &control, event)
 }
 
-func requestProbe(ctx context.Context, in GPUOperation, req GPUProbeRequest) bool {
+// Return the wall-clock time of the verifier's success reply, or zero on failure.
+// Inventory timestamps use the host clock, independently of the scheduling clock.
+func requestProbe(ctx context.Context, in GPUOperation, req GPUProbeRequest) time.Time {
 	path := os.Getenv("MEDAI_GPU_VERIFIER_SOCKET")
 	if path == "" {
-		return false
+		return time.Time{}
 	}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	conn, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
-		return false
+		return time.Time{}
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	reader := bufio.NewReaderSize(conn, 128)
 	if line, err := reader.ReadSlice('\n'); err != nil || string(line) != "ready\n" {
-		return false
+		return time.Time{}
 	}
 	conn.SetDeadline(time.Now().Add(110 * time.Second))
 	// Re-read actual grants and reservations after connecting. The socket never
@@ -120,10 +122,13 @@ func requestProbe(ctx context.Context, in GPUOperation, req GPUProbeRequest) boo
 	}
 	provisionMu.Unlock()
 	if !ready {
-		return false
+		return time.Time{}
 	}
 	line, err := reader.ReadSlice('\n')
-	return err == nil && string(line) == "passed\n"
+	if err != nil || string(line) != "passed\n" {
+		return time.Time{}
+	}
+	return time.Now()
 }
 
 // ReverifyGPU is shared by administrators and the timer (actor zero). A
@@ -137,7 +142,12 @@ func ReverifyGPU(ctx context.Context, actor uint, in GPUOperation) error {
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
-	passed := requestProbe(ctx, in, req)
+	repliedAt := requestProbe(ctx, in, req)
+	if !repliedAt.IsZero() {
+		// The last five-second sample can still include the probe's own CUDA
+		// process. Keep the checking hold, but let other admissions proceed.
+		waitForGPUInventory(os.Getenv("MEDAI_GPU_INVENTORY_FILE"), repliedAt, 12*time.Second)
+	}
 	provisionMu.Lock()
 	defer provisionMu.Unlock()
 	db := global.GVA_DB.WithContext(ctx)
@@ -150,14 +160,23 @@ func ReverifyGPU(ctx context.Context, actor uint, in GPUOperation) error {
 		return errGPUControl
 	}
 	event := model.GPUControlEvent{Actor: actor, NodeID: in.NodeID, UUID: req.UUID, Action: "verify", Reason: in.Reason, Attempt: req.Attempt, Result: "failed"}
-	control.Probe, control.Failure = "failed", "探针超时、未通过或未返回有效结果"
-	if err != nil || !probeIdle(r, c) || r.environment != req.Environment {
-		control.Failure = "复验结束时无法确认设备空闲或环境一致"
-	} else if passed && c.Verification == "passed" && c.Proof.Attempt == req.Attempt && !c.Proof.PassedAt.Before(control.StartedAt) {
+	control.Probe = "failed"
+	switch {
+	case repliedAt.IsZero():
+		control.Failure = "探针超时、未通过或未返回有效结果"
+	case err != nil:
+		control.Failure = "复验结束时无法读取设备状态"
+	case !r.inventoryAt.After(repliedAt):
+		control.Failure = "复验结束后未收到新的 GPU 采样"
+	case r.gpuUnavailable || r.environment != req.Environment:
+		control.Failure = "复验结束时无法确认节点或验证环境一致"
+	case c.Verification != "passed" || c.Proof == nil || c.Proof.Attempt != req.Attempt || c.Proof.PassedAt.Before(control.StartedAt):
+		control.Failure = "未收到本轮有效的逐卡证明"
+	case !probeIdle(r, c):
+		control.Failure = "复验结束后设备未确认空闲：" + c.Reason
+	default:
 		control.Probe, control.Failure, control.VerifiedAttempt = "", "", req.Attempt
 		event.Result = "passed"
-	} else if passed {
-		control.Failure = "未收到本轮有效的逐卡证明"
 	}
 	if control.Failure == "" {
 		control.ConsecutiveFailures = 0

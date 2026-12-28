@@ -39,6 +39,7 @@ func TestDashboardGPU(t *testing.T) {
 	check(db.Create(&a).Error)
 	snap := Snapshot{At: now, NodeID: 1, Devices: map[string]Device{
 		"uuid-a": {State: "allocated", InstanceID: 10}, "uuid-b": {State: "available"}, "uuid-c": {State: "reserved"}, "uuid-d": {State: "isolated"}, "uuid-e": {State: "external"},
+		"uuid-f": {State: "checking"}, "uuid-g": {State: "failed"},
 	}}
 	view := func(u system.SysUser) map[string]Status {
 		t.Helper()
@@ -53,6 +54,9 @@ func TestDashboardGPU(t *testing.T) {
 		return result
 	}
 	got := view(peer)
+	if got["uuid-f"].State != "checking" || got["uuid-g"].State != "failed" {
+		t.Fatal("lost probe status", got)
+	}
 	b, err := json.Marshal(got["uuid-a"])
 	check(err)
 	if string(b) != `{"state":"occupied","owner":"张三","seconds":3600}` || got["uuid-b"].State != "free" || got["uuid-c"].State != "reserved" || got["uuid-d"].State != "unavailable" || got["uuid-e"].State != "external" {
