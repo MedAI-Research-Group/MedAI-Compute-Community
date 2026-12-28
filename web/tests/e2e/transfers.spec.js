@@ -35,6 +35,42 @@ async function open(page, jobs, handle) {
 const local = { name: 'weights.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('abcdefg') }
 const manifest = { path: local.name, size: 7, sha256: createHash('sha256').update(local.buffer).digest('hex') }
 
+test('公开发布和原始导入分开计数，详情随后台进度更新', async ({ page }) => {
+  const model = { id: 'model-1', kind: 'model', name: '模型甲', version: '1', state: 'running', stage: 'copying',
+    ownerId: 1, size: 100, received: 60, speed: 10 }
+  const dataset = { id: 'dataset-1', kind: 'dataset', name: '样本乙', version: 'v1', state: 'verifying',
+    stage: 'verifying', size: 200, received: 200, ownerId: 1 }
+  const original = { id: 1, kind: 'model', name: model.name, source: 'workspace', version: '1', ownerId: 1,
+    state: 'done', size: 100, received: 100 }
+  await page.route('**/api/instance/transfers**', route => {
+    expect(route.request().method()).toBe('GET')
+    expect(new URL(route.request().url()).searchParams.has('id')).toBe(false)
+    return ok(route, { ...overview, jobs: [original], publications: [model, dataset] })
+  })
+  await signIn(page)
+  await page.goto('/#/layout/transfers')
+  const active = page.getByText('正在传输或校验', { exact: true }).locator('..')
+  await expect(active).toContainText('2 项')
+  await expect(page.getByRole('article')).toHaveCount(3)
+  const copy = page.getByRole('article').filter({ hasText: '私有模型库 → 公开模型库' })
+  await expect(copy).toContainText('60%')
+  await expect(copy).toContainText('10 B/s')
+  await expect(copy).toContainText('复制预计还需 4 秒')
+  await expect(page.getByText(/私有数据集 → 公开数据集/)).toBeVisible()
+  await expect(page.getByText(/工作目录 → 模型库/)).toBeVisible()
+  await button(copy, '详情').click()
+  await expect(page).toHaveURL(/publication=model-1/)
+  await expect(page.getByRole('button', { name: /暂停|取消传输|继续传输/ })).toHaveCount(0)
+  Object.assign(model, { state: 'done', stage: '', received: 100, result: '/layout/models?versionId=10' })
+  Object.assign(dataset, { state: 'failed', stage: '', message: '公开库容量不足' })
+  await expect(page.getByRole('link', { name: '打开结果' })).toHaveAttribute('href', '#/layout/models?versionId=10', { timeout: 12000 })
+  await button(page, '返回列表').click()
+  await expect(active).toContainText('0 项')
+  await page.getByLabel('按状态筛选').selectOption('failed')
+  await expect(page.getByRole('article')).toHaveCount(1)
+  await expect(page.getByRole('alert')).toContainText('公开库容量不足')
+})
+
 test.describe('成员传输', () => {
   test.use({ role: 'member' })
   test('本地申请只登记摘要，待审可撤回', async ({ page }) => {

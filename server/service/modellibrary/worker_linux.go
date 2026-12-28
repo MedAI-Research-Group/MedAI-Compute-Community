@@ -3,8 +3,6 @@ package modellibrary
 import (
 	"context"
 	"fmt"
-	"io"
-	"sync"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
@@ -15,38 +13,6 @@ import (
 // The database owns the queue. Only the live byte counter is ephemeral:
 // after a restart we discard the partial copy and verify the source again.
 var publicationWake = make(chan struct{}, 1)
-var progressByReview sync.Map // review ID -> *publicationProgress
-
-type publicationProgress struct {
-	mu     sync.Mutex
-	stage  string
-	copied int64
-}
-
-func (p *publicationProgress) setStage(stage string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.stage = stage
-}
-
-func (p *publicationProgress) snapshot() (string, int64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.stage, p.copied
-}
-
-type progressWriter struct {
-	dst      io.Writer
-	progress *publicationProgress
-}
-
-func (w progressWriter) Write(b []byte) (int, error) {
-	n, err := w.dst.Write(b)
-	w.progress.mu.Lock()
-	w.progress.copied += int64(n)
-	w.progress.mu.Unlock()
-	return n, err
-}
 
 func QueuePublication(db *gorm.DB, actor, id uint, action string) error {
 	if actor == 0 || id == 0 || (action != "approve" && action != "retry") {

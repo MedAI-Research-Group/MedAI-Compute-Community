@@ -30,6 +30,7 @@ export async function scan(files, progress, signal) {
   return manifest
 }
 export const progressValue = job => job.state === 'done' ? 1 : (job.received || 0) / (job.size || 1)
+export const publicationRoute = item => item.kind === 'dataset' ? '私有数据集 → 公开数据集' : '私有模型库 → 公开模型库'
 export const kinds = { dataset: '数据集', model: '模型库', workspace: '工作目录' }
 export const sources = { local: '本地上传', ssh: 'SSH 直传', workspace: '工作目录', server: '服务器目录', remote: '远程服务器' }
 export const states = { preparing: '等待清单', pending: '待审批', rejected: '已驳回', withdrawn: '已撤回', waiting: '待开始', running: '传输中',

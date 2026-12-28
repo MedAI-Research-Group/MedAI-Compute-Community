@@ -8,11 +8,77 @@ import (
 	"testing"
 
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 )
 
 const transferRoute = "/instance/transfers"
+
+func TestTransferCenterPublications(t *testing.T) {
+	f := newFileFixture(t)
+	login := f.memberLogin(t)
+	owner, member := login(1)
+	_, other := login(2)
+	m := modellibrary.Review{ID: 1, VersionID: 4, OwnerID: owner, Name: "模型甲", Size: 10, Status: "publishing", Source: "private-notes"}
+	d := model.DatasetReview{ID: 1, VersionID: 6, OwnerID: owner, Name: "样本乙", Number: 2, Status: "publishing", License: "private-notes"}
+	for _, row := range []any{&m, &d, &model.DatasetVersion{ID: 6, OwnerID: owner, Size: 20, Visibility: model.DatasetPrivate},
+		&model.DatasetReview{ID: 2, OwnerID: owner, Status: "pending", Name: "private-notes"}} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	type summary struct {
+		ID, State, Stage, Message, Result string
+		Size, Received                    int64
+	}
+	read := func(token string) map[string]summary {
+		t.Helper()
+		var res struct{ Publications []summary }
+		response := f.call("GET", transferRoute, token, "", nil, nil)
+		expectFileResponse(t, response, 0, &res)
+		if strings.Contains(response.Body.String(), "private-notes") {
+			t.Fatal("review metadata exposed")
+		}
+		rows := map[string]summary{}
+		for _, p := range res.Publications {
+			rows[p.ID] = p
+		}
+		return rows
+	}
+	if len(read(other)) != 0 {
+		t.Fatal("foreign publication exposed")
+	}
+	for _, kind := range []string{"model", "dataset"} {
+		ctx, finish := filemanager.TrackPublication(t.Context(), kind, 1)
+		defer finish()
+		filemanager.SetPublicationStage(ctx, "copying")
+		var b bytes.Buffer
+		if _, err := filemanager.PublicationWriter(ctx, &b).Write([]byte(kind)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, token := range []string{member, f.admin} {
+		rows := read(token)
+		a, b := rows["model-1"], rows["dataset-1"]
+		if len(rows) != 2 || a.State != "running" || a.Received != 5 || a.Size != 10 ||
+			b.Stage != "copying" || b.Received != 7 || b.Size != 20 {
+			t.Fatalf("unexpected publication progress: %+v", rows)
+		}
+	}
+	if err := f.db.Model(&m).Updates(map[string]any{"status": "published", "published_id": 9}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&d).Updates(map[string]any{"status": "failed", "reason": "容量不足"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows := read(member)
+	if rows["model-1"].Result != "/layout/models?versionId=9" || rows["model-1"].Received != 10 ||
+		rows["dataset-1"].State != "failed" || rows["dataset-1"].Message != "容量不足" {
+		t.Fatalf("unexpected results: %+v", rows)
+	}
+}
 
 func workspaceUpload(dir uint, name string, body []byte) transfer.Request {
 	return transfer.Request{

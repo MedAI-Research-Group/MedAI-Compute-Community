@@ -13,11 +13,14 @@
     <article v-for="item in filtered.slice(0, limit)" :key="item.id" class="row task">
       <div class="summary">
         <strong>{{ item.name }}</strong>
-        <div class="hint">#{{ item.id }} · {{ sources[item.source] }} → {{ kinds[item.kind] }} {{ item.version }}
-          <span v-if="admin"> · {{ item.owner }}</span>
+        <div class="hint">
+          <template v-if="item.publication">{{ publicationRoute(item) }} · {{ item.version }}</template>
+          <template v-else>#{{ item.id }} · {{ sources[item.source] }} → {{ kinds[item.kind] }} {{ item.version }}</template>
+          <span v-if="admin"> · {{ item.owner || '#' + item.ownerId }}</span>
         </div>
       </div>
-      <div class="progress">
+      <PublicationProgress v-if="item.publication" :item="item" />
+      <div v-else class="progress">
         <progress :value="progressValue(item)" max="1" />
         <small v-if="item.state === 'preparing'">{{ item.ownerId === actor ? '打开详情，复制 SSH 命令' : '等待申请人提交清单' }}</small>
         <small v-else-if="item.state === 'pending'">尚未传输</small>
@@ -26,7 +29,7 @@
       </div>
       <span class="status" :class="item.state">{{ states[item.state] }}</span>
       <button v-if="item.ownerId === actor && ['preparing', 'pending'].includes(item.state)" :disabled="busy" @click="$emit('withdraw', item)">撤回</button>
-      <button @click="$emit('detail', item.id)">详情</button>
+      <button @click="$emit('detail', item.id, item.publication)">详情</button>
     </article>
     <button v-if="filtered.length > limit" @click="limit += 50">加载更多任务</button>
     <div v-if="!filtered.length" class="empty">
@@ -38,7 +41,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { displayBytes } from '@/utils/hostFormat'
-import { kinds, sources, states, progressValue } from './transfer'
+import { kinds, sources, states, progressValue, publicationRoute } from './transfer'
+import PublicationProgress from './PublicationProgress.vue'
 
 const props = defineProps({ jobs: Array, actor: Number, admin: Boolean, busy: Boolean })
 defineEmits(['withdraw', 'detail'])
@@ -50,5 +54,5 @@ watch([search, state, view], () => { limit.value = 50 })
 const filtered = computed(() => props.jobs.filter(j =>
   (!search.value || j.name.toLowerCase().includes(search.value.toLowerCase())) &&
   (!state.value || j.state === state.value) &&
-  (view.value === 'all' || (view.value === 'pending' ? j.state === 'pending' : j.approvedBy || j.state === 'rejected'))))
+  (view.value === 'all' || (view.value === 'pending' ? j.state === 'pending' : j.publication || j.approvedBy || j.state === 'rejected'))))
 </script>

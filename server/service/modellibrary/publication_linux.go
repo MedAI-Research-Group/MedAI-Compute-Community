@@ -77,10 +77,7 @@ func Reviews(db *gorm.DB) ([]Review, error) {
 			r.Reason = "旧版未记录具体失败原因。原申请已保留，可直接重试发布。"
 		}
 		if r.Status == "publishing" {
-			r.Stage = "queued"
-			if p, ok := progressByReview.Load(r.ID); ok {
-				r.Stage, r.Copied = p.(*publicationProgress).snapshot()
-			}
+			r.Stage, r.Copied, _ = filemanager.PublicationStatus("model", r.ID)
 		}
 		if _, ok := byVersion[r.VersionID]; !ok {
 			ids = append(ids, r.VersionID)
@@ -238,18 +235,17 @@ func Decide(ctx context.Context, db *gorm.DB, actor, id uint, action, reason str
 func runPublication(ctx context.Context, db *gorm.DB, r Review, space PublicSpace) error {
 	// Reclaim an interrupted copy before admission counts its blocks.
 	cleanUnpublished(r.ID)
-	progress := &publicationProgress{stage: "checking"}
-	progressByReview.Store(r.ID, progress)
-	defer progressByReview.Delete(r.ID)
+	ctx, finish := filemanager.TrackPublication(ctx, "model", r.ID)
+	defer finish()
 	err := space(ctx, r.Size, func(ctx context.Context, publicRoot string) error {
-		return publish(ctx, db, r, publicRoot, progress)
+		return publish(ctx, db, r, publicRoot)
 	})
 	if err != nil {
 		if ctx.Err() != nil {
 			// Leave the durable claim intact for the next worker scan.
 			return ctx.Err()
 		}
-		stage, _ := progress.snapshot()
+		stage, _, _ := filemanager.PublicationStatus("model", r.ID)
 		reason := publicationFailure(stage, err)
 		res := db.WithContext(context.WithoutCancel(ctx)).Model(&Review{}).Where("id = ? AND status = ?", r.ID, "publishing").Updates(map[string]any{"status": "failed", "reason": reason.Error()})
 		if res.Error != nil || res.RowsAffected != 1 {
@@ -300,8 +296,8 @@ func cleanUnpublished(id uint) {
 	}
 }
 
-func publish(ctx context.Context, db *gorm.DB, r Review, root string, progress *publicationProgress) error {
-	progress.setStage("source")
+func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
+	filemanager.SetPublicationStage(ctx, "source")
 	v, src, err := reviewed(db, r)
 	if err != nil {
 		return err
@@ -309,7 +305,7 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string, progress *
 	if _, err = VerifyDirectory(ctx, src, v.Files); err != nil {
 		return ErrContent
 	}
-	progress.setStage("copying")
+	filemanager.SetPublicationStage(ctx, "copying")
 	name := fmt.Sprintf("review-%d", r.ID)
 	store := filepath.Join(root, ".models")
 	if err = os.Mkdir(store, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -333,19 +329,19 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string, progress *
 		}
 	}()
 	for _, file := range v.Files {
-		if err = copyFile(ctx, src, dest, file, progress); err != nil {
+		if err = copyFile(ctx, src, dest, file); err != nil {
 			return err
 		}
 	}
-	progress.setStage("verifying")
+	filemanager.SetPublicationStage(ctx, "verifying")
 	if _, err = VerifyDirectory(ctx, dest, v.Files); err != nil {
 		return err
 	}
-	progress.setStage("permissions")
+	filemanager.SetPublicationStage(ctx, "permissions")
 	if err = grantRead(dest); err != nil {
 		return err
 	}
-	progress.setStage("registering")
+	filemanager.SetPublicationStage(ctx, "registering")
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var public Model
 		q := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("visibility = ? AND owner_id = 0 AND name = ?", "public", r.Name).Take(&public)
@@ -379,7 +375,7 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string, progress *
 	return err
 }
 
-func copyFile(ctx context.Context, src, dst string, file File, progress *publicationProgress) error {
+func copyFile(ctx context.Context, src, dst string, file File) error {
 	path := filepath.Join(dst, file.Path)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -393,7 +389,7 @@ func copyFile(ctx context.Context, src, dst string, file File, progress *publica
 	if err != nil {
 		return err
 	}
-	writer := progressWriter{filemanager.PublicationWriter(ctx, out), progress}
+	writer := filemanager.PublicationWriter(ctx, out)
 	_, err = io.CopyN(writer, contextReader{ctx, f}, file.Size)
 	if err == nil {
 		err = out.Sync()

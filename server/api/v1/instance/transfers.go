@@ -116,6 +116,10 @@ func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
 	for i, j := range jobs {
 		jobs[i] = transferView(j, actor, false)
 	}
+	publications, err := transferPublications(global.GVA_DB.WithContext(ctx), actor, admin)
+	if err != nil {
+		return nil, errors.New("暂时无法读取公开发布记录，请刷新重试")
+	}
 	sources, err := transfer.Grants(ctx, actor, admin)
 	if err != nil {
 		return nil, err
@@ -128,7 +132,7 @@ func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
 		return nil, errors.New("工作目录不可用")
 	}
 	space, reasons := transfer.Space(ctx, actor, admin)
-	return gin.H{"jobs": jobs, "sources": sources, "directories": dirs, "space": space, "spaceReasons": reasons, "chunkSize": transfer.ChunkSize, "ssh": jumpbox.Status()}, nil
+	return gin.H{"jobs": jobs, "publications": publications, "sources": sources, "directories": dirs, "space": space, "spaceReasons": reasons, "chunkSize": transfer.ChunkSize, "ssh": jumpbox.Status()}, nil
 }
 
 func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {

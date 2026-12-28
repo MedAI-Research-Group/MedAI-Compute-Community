@@ -2,7 +2,7 @@
   <section class="transfers">
     <header class="row">
       <h1>传输中心</h1>
-      <template v-if="!creating && !job && !grants">
+      <template v-if="!creating && !job && !publication && !grants">
         <button v-if="user.isAdmin" @click="grants = true">来源授权</button>
         <button @click="refresh()">刷新</button>
         <button class="primary" @click="create({})">新建传输</button>
@@ -12,6 +12,22 @@
     <p v-else-if="refreshError" role="alert">刷新传输信息失败，{{ refreshError }}</p>
     <SourceGrants v-if="grants" :sources="overview.sources" @close="grants = false" @changed="refresh" />
     <TransferForm v-else-if="creating" :key="formKey" :initial="initial" :overview="overview" @close="back" @submitted="submitted" />
+    <div v-else-if="publication" class="panel">
+      <header class="row">
+        <h2>{{ publication.name }} · {{ publication.version }}</h2>
+        <span class="status" :class="publication.state">{{ states[publication.state] }}</span>
+        <button @click="refresh">刷新</button>
+        <button @click="back">返回列表</button>
+      </header>
+      <p>{{ publicationRoute(publication) }}</p>
+      <PublicationProgress :item="publication" />
+      <p v-if="user.isAdmin">申请人 {{ publication.owner }} #{{ publication.ownerId }}</p>
+      <p v-if="publication.state === 'failed'" class="hint">
+        {{ user.isAdmin ? '请在对应资源库的公开审核中重试发布或终止。' : '请联系管理员在公开审核中处理。' }}
+      </p>
+      <p v-else-if="publication.stage" class="hint">后台发布中，关闭页面不会中断任务。</p>
+      <router-link v-if="publication.result" :to="publication.result">打开结果</router-link>
+    </div>
     <div v-else-if="job" class="panel">
       <header class="row">
         <h2>{{ job.name }} · #{{ job.id }}</h2>
@@ -94,9 +110,9 @@
         <div><small>私有库可用 · 数据集与模型共用</small>{{ free('private') }}</div>
         <div><small>工作目录可用</small>{{ free('workspace') }}</div>
         <div><small>待审批</small>{{ jobs.filter(j => j.state === 'pending').length }} 项</div>
-        <div><small>正在传输或校验</small>{{ jobs.filter(j => ['running','verifying'].includes(j.state)).length }} 项</div>
+        <div><small>正在传输或校验</small>{{ tasks.filter(inProgress).length }} 项</div>
       </div>
-      <TaskList :jobs="jobs" :admin="user.isAdmin" :actor="user.userInfo.ID" :busy="busy" @detail="detail" @withdraw="act('withdraw', $event)" />
+      <TaskList :jobs="tasks" :admin="user.isAdmin" :actor="user.userInfo.ID" :busy="busy" @detail="detail" @withdraw="act('withdraw', $event)" />
     </template>
   </section>
 </template>
@@ -109,10 +125,11 @@ import { useUserStore } from '@/pinia/modules/user'
 import { displayBytes, localDateTime } from '@/utils/hostFormat'
 import TransferForm from './TransferForm.vue'
 import TaskList from './TaskList.vue'
+import PublicationProgress from './PublicationProgress.vue'
 import SourceGrants from './SourceGrants.vue'
 import LocalFiles from './LocalFiles.vue'
 import SshUpload from './SshUpload.vue'
-import { request, sources, kinds, states, progressValue, spaceMessage } from './transfer'
+import { request, sources, kinds, states, progressValue, spaceMessage, publicationRoute } from './transfer'
 import { match, upload } from './upload'
 
 const active = ['waiting', 'running', 'paused', 'failed']
@@ -140,6 +157,12 @@ let selectedId
 
 const router = useRouter()
 const route = useRoute()
+const publications = computed(() => (overview.value.publications || []).map(item => ({ ...item, publication: true })))
+const publication = computed(() => publications.value.find(item => item.id === route.query.publication))
+const inProgress = item => ['running', 'verifying'].includes(item.state)
+const tasks = computed(() => [...jobs.value, ...publications.value].sort((a, b) =>
+  Number(inProgress(b)) - Number(inProgress(a)) ||
+  Date.parse(b.updatedAt || b.submitted) - Date.parse(a.updatedAt || a.submitted)))
 const reason = ref('')
 const grants = ref(false)
 const initial = shallowRef({})
@@ -167,8 +190,8 @@ async function refresh() {
     if (key === generation) refreshing = false
   }
 }
-function detail(id) {
-  router.push({ name: 'transfers', query: { id } })
+function detail(id, isPublication = false) {
+  router.push({ name: 'transfers', query: isPublication ? { publication: id } : { id } })
 }
 function back() {
   if (Object.keys(route.query).length) router.replace({ name: 'transfers' })
@@ -185,7 +208,7 @@ function show(q) {
   job.value = chosen.value = undefined
   grants.value = creating.value = false
   reason.value = error.value = ''
-  selectedId = Number(q.id) || undefined
+  selectedId = q.publication ? undefined : Number(q.id) || undefined
   if (selectedId !== issued.value?.id) issued.value = undefined
   else if (issued.value) job.value = issued.value.job
   chosen.value = cache.get(selectedId)
@@ -273,10 +296,16 @@ async function start() {
   }
 }
 
+let idleTicks = 0
 const timer = setInterval(() => {
-  if (!refreshing && !creating.value && !uploading.value && !busy.value && !document.hidden &&
-    jobs.value.some(j => ['preparing','pending','running','verifying'].includes(j.state) ||
-      (j.source === 'ssh' && j.state === 'waiting'))) refresh()
+  if (refreshing || creating.value || uploading.value || busy.value || document.hidden || grants.value) return
+  const activePublication = publications.value.some(p => p.stage)
+  const activeJob = jobs.value.some(j => ['preparing','pending','running','verifying'].includes(j.state) ||
+    (j.source === 'ssh' && j.state === 'waiting'))
+  if (activePublication || activeJob || (!selectedId && ++idleTicks >= 4)) {
+    idleTicks = 0
+    refresh()
+  }
 }, 5000)
 onBeforeUnmount(() => {
   clearInterval(timer)

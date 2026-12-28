@@ -223,6 +223,8 @@ func discardCopy(reviewID uint) error {
 }
 
 func publish(ctx context.Context, r *model.DatasetReview) error {
+	ctx, finish := filemanager.TrackPublication(ctx, "dataset", r.ID)
+	defer finish()
 	db := global.GVA_DB.WithContext(ctx)
 	var original model.DatasetVersion
 	var dataset model.Dataset
@@ -255,11 +257,28 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 		return errUnavailable
 	}
 	err = transfer.WithPublicSpace(ctx, required, func(ctx context.Context) error {
+		if required == 0 {
+			filemanager.SetPublicationStage(ctx, "verifying")
+		} else {
+			filemanager.SetPublicationStage(ctx, "copying")
+		}
 		return destination.CopyDatasetVersion(ctx, source, original.ID, id, original.Manifest)
 	})
 	if err != nil {
-		return errors.New("发布失败，请核对公开库容量、硬配额与版本完整性后重试")
+		if errors.Is(err, filemanager.ErrTransferContent) || errors.Is(err, filemanager.ErrExists) {
+			return errors.New("数据集文件与版本清单不符，请核对原件和公开副本")
+		}
+		stage, _, _ := filemanager.PublicationStatus("dataset", r.ID)
+		switch stage {
+		case "checking":
+			return errors.New("无法为数据集预留公开库空间，请检查硬配额和可用容量")
+		case "verifying":
+			return errors.New("无法校验已复制的数据集，请检查文件和存储权限")
+		default:
+			return errors.New("复制数据集失败，请检查磁盘剩余空间和读写权限")
+		}
 	}
+	filemanager.SetPublicationStage(ctx, "registering")
 	err = filemanager.WithDatasetMutation(func() error {
 		return db.Transaction(func(tx *gorm.DB) error {
 			var d model.Dataset
