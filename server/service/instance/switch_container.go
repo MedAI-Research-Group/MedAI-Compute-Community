@@ -158,7 +158,12 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 		if hold.Actor != 0 {
 			manual = &switchProcesses{}
 		}
-		current, e := inspectSwitchActivity(ctx, inst, node, manual)
+		var current string
+		if hold.demand != nil {
+			current, e = hold.demand.review(ctx, *inst, node)
+		} else {
+			current, e = inspectSwitchActivity(ctx, inst, node, manual)
+		}
 		if e != nil {
 			return e
 		}
@@ -175,6 +180,11 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 		}
 		if trainingRun != nil {
 			if err = checkTrainingSwitch(ctx, global.GVA_DB.WithContext(ctx), cli, inst, trainingRun); err != nil {
+				return err
+			}
+		}
+		if hold.demand != nil {
+			if err = hold.demand.commit(ctx, *inst, node); err != nil {
 				return err
 			}
 		}
