@@ -153,17 +153,42 @@ for (const width of [1440, 390]) {
       await form.getByText(/文件清单/).click()
       await expect(form).toContainText('weights/net.pt')
       await expect(form).not.toContainText('new.pt')
-      await form.getByLabel('模型来源').fill(application.source)
-      await form.getByLabel('许可证或授权依据').fill(application.license)
-      await form.getByLabel('用途').fill(application.purpose)
-      await form.getByLabel('使用限制').fill(application.restrictions)
+      await expect(form.getByRole('textbox')).toHaveCount(0)
       await button(form, '提交审核').click()
       await expect(form).toHaveCount(0)
-      expect(requests).toEqual([{ ...application, versionId: 31 }])
+      expect(requests).toEqual([{ versionId: 31 }])
       await button(card, '申请公开').click()
       await expect(form).toContainText('分割网络 · v2')
       await expect(form.getByLabel('申请公开的版本')).toHaveCount(0)
-      await expect(form.getByLabel('模型来源')).toHaveValue('')
+      await expect(form.getByRole('textbox')).toHaveCount(0)
+    })
+
+    test('单版本卡片一键申请，提交期间禁止重复申请，失败可重试', async ({ page }) => {
+      const requests = []
+      const pending = Promise.withResolvers()
+      await page.route('**/api/models/reviews', async route => {
+        requests.push(route.request().postDataJSON())
+        if (requests.length === 1) {
+          await pending.promise
+          return route.fulfill({ json: { code: 7, msg: '暂时无法提交' } })
+        }
+        return reply(route, { id: 51, status: 'pending' })
+      })
+      await openLibrary(page, [{ ...personal, versions: [latest] }])
+      const card = page.getByRole('article')
+      const apply = button(card, '申请公开')
+      try {
+        await apply.click()
+        await expect(apply).toBeDisabled()
+        await expect(page.getByRole('dialog', { name: '申请公开' })).toHaveCount(0)
+      } finally {
+        pending.resolve()
+      }
+      await expect(page.getByText('暂时无法提交')).toBeVisible()
+      await apply.click()
+      await expect(card).toContainText('公开待审核')
+      await expect(apply).toHaveCount(0)
+      expect(requests).toEqual([{ versionId: 32 }, { versionId: 32 }])
     })
 
     test('审核中和已公开的版本不再提供申请入口', async ({ page }) => {
@@ -175,7 +200,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('button', { name: /申请公开/ })).toHaveCount(0)
     })
 
-    test('指定历史版本申请公开，必填授权信息并在提交后锁定申请', async ({ page }) => {
+    test('详情中一键申请公开当前历史版本，提交后锁定申请', async ({ page }) => {
       const item = structuredClone(personal)
       await page.route('**/api/models/reviews', route => {
         item.versions[1].reviewStatus = 'pending'
@@ -184,17 +209,10 @@ for (const width of [1440, 390]) {
       })
       await openLibrary(page, [item])
       const detail = await historyDetail(page)
-      await button(detail, '申请公开').click()
-      const form = page.getByRole('dialog', { name: '申请公开' })
-      await expect(form).toContainText('分割网络 · v1')
-      await form.getByLabel('模型来源').fill(application.source)
-      await form.getByLabel('用途').fill(application.purpose)
-      await form.getByLabel('使用限制').fill(application.restrictions)
-      await expect(button(form, '提交审核')).toBeDisabled()
-      await form.getByLabel('许可证或授权依据').fill(application.license)
       const request = page.waitForRequest('**/api/models/reviews')
-      await button(form, '提交审核').click()
-      expect((await request).postDataJSON()).toEqual({ ...application, versionId: 31 })
+      await button(detail, '申请公开').click()
+      expect((await request).postDataJSON()).toEqual({ versionId: 31 })
+      await expect(page.getByRole('dialog', { name: '申请公开' })).toHaveCount(0)
       await expect(detail).toContainText('公开待审核')
       await expect(button(detail, '申请公开')).toHaveCount(0)
     })

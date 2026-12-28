@@ -119,7 +119,7 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if err != nil || len(privateList) != 1 || len(privateList[0].Versions) != 1 || privateList[0].Versions[0].ReviewStatus != "removed" || privateList[0].Versions[0].ReviewActive {
 		t.Fatal(privateList, err)
 	}
-	next, err := lib.Apply(db, 7, in)
+	next, err := lib.Apply(db, 7, lib.Application{VersionID: id})
 	if err != nil || next.ID == r.ID {
 		t.Fatal(next, err)
 	}
@@ -137,7 +137,7 @@ func TestModelPublicationIsolation(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	published := got[0].Versions[0]
-	if published.Training != nil || published.Source != "synthetic" || published.ID == id {
+	if published.Training != nil || published.Source != "私有模型共享" || published.ID == id {
 		t.Fatal(published)
 	}
 	refs, err := lib.ResolveMounts(db, 8, []uint{published.ID})

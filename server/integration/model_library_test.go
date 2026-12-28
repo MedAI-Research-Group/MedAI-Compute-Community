@@ -107,7 +107,7 @@ func TestModelLibrary(t *testing.T) {
 	if err := f.db.Save(&rec).Error; err != nil {
 		t.Fatal(err)
 	}
-	review := map[string]any{"versionId": id, "source": "synthetic", "license": "CC0", "purpose": "training", "restrictions": "none"}
+	review := map[string]any{"versionId": id}
 	post := func(path, token string, body any, code int, dst any) {
 		t.Helper()
 		expectFileResponse(t, f.json("POST", "/models/reviews"+path, token, body), code, dst)
@@ -115,6 +115,10 @@ func TestModelLibrary(t *testing.T) {
 	var r modellibrary.Review
 	post("", other, review, 7, nil)
 	post("", member, review, 0, &r)
+	post("", member, review, 7, nil)
+	if r.Status != "pending" || r.VersionID != id || r.License != "" || r.Purpose != "" || r.Restrictions != "" {
+		t.Fatal("expected a pending version-only application")
+	}
 	if !get(member)[0].Versions[0].ReviewActive {
 		t.Fatal("pending review did not protect the selected version")
 	}

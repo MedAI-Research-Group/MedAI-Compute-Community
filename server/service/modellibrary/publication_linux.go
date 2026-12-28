@@ -33,9 +33,14 @@ var (
 
 func Apply(db *gorm.DB, owner uint, in Application) (Review, error) {
 	var r Review
-	for _, s := range []string{in.Source, in.License, in.Purpose, in.Restrictions} {
-		if strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 2000 {
-			return r, Message("请填写来源、授权依据、用途与限制")
+	// The source is shown on the public copy. Never infer it from private
+	// training metadata or transfer paths. Accept notes from older clients.
+	if in.Source == "" {
+		in.Source = "私有模型共享"
+	}
+	for _, s := range []string{in.License, in.Purpose, in.Restrictions} {
+		if utf8.RuneCountInString(s) > 2000 {
+			return r, Message("授权依据、用途与限制每项最多 2000 字")
 		}
 	}
 	if !validLabel(in.Source, 200) {

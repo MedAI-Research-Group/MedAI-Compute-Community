@@ -5,10 +5,10 @@
     <el-empty v-else-if="!loading && !reviews.length" description="暂无公开申请" />
     <article v-for="item in reviews" :key="item.id">
       <h3>{{ item.name }} · {{ item.version }} <ReviewStatus :status="item.status" /></h3>
-      <p>来源&emsp;{{ item.source }}</p>
-      <p>许可证或授权依据&emsp;{{ item.license }}</p>
-      <p>用途&emsp;{{ item.purpose }}</p>
-      <p>限制&emsp;{{ item.restrictions || '未填写' }}</p>
+      <p v-if="item.source">来源&emsp;{{ item.source }}</p>
+      <p v-if="item.license">许可证或授权依据&emsp;{{ item.license }}</p>
+      <p v-if="item.purpose">用途&emsp;{{ item.purpose }}</p>
+      <p v-if="item.restrictions">限制&emsp;{{ item.restrictions }}</p>
       <p v-if="item.reason">原因&emsp;{{ item.reason }}</p>
       <ModelFiles :files="item.files" :size="item.size" :review-id="item.status === 'pending' && busyId !== item.id ? item.id : undefined" />
       <p v-if="busyId === item.id" role="status">{{ progress }}</p>

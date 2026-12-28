@@ -36,7 +36,7 @@
           <p v-if="quota.enforced === false">硬配额未生效，磁盘用量为估算值。{{ quota.reason }}</p>
           <p>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
         </template>
-        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '仅自己可见，上传和导入须经管理员批准。可按版本申请公开，审核通过后保留私有原件。' }}</p>
+        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '上传和导入须经管理员批准。申请公开后，管理员可核验所选版本的文件。审核通过后发布公开副本，原件和训练记录保持私有。' }}</p>
       </div>
       <el-button v-if="canManage" @click="transfer('workspace')">从工作目录导入</el-button>
     </div>
@@ -47,7 +47,7 @@
         <el-option value="size" label="容量优先" />
         <el-option value="name" label="名称排序" />
       </el-select>
-      <el-button :loading="loading" :icon="Refresh" @click="load">刷新</el-button>
+      <el-button :loading="loading" :disabled="!!applyingId" :icon="Refresh" @click="load">刷新</el-button>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-skeleton v-else-if="loading && !models.length" animated :rows="4" />
@@ -70,7 +70,7 @@
           <div class="actions">
             <el-button link type="primary" @click="showVersion(item.versions[0].id)">查看详情</el-button>
             <el-button v-if="canManage && item.visibility === 'private' && item.versions.some(canPublish)"
-              :disabled="loading" @click="apply(item)">
+              :disabled="loading || !!applyingId" :loading="applyingId === item.versions[0].id" @click="apply(item)">
               {{ canPublish(item.versions[0]) ? '申请公开' : '申请公开其他版本' }}
             </el-button>
             <el-button v-if="user.canCreateInstances" @click="create(item.versions[0].id)">挂载</el-button>
@@ -113,20 +113,21 @@
           <el-button v-if="canManage" @click="transfer('local', model)">上传新版本</el-button>
           <el-button v-if="canManage" @click="transfer('workspace', model)">从工作目录导入</el-button>
           <el-button v-if="canManage && model.visibility === 'private' && canPublish(version)"
-            :disabled="loading || busy" @click="apply(model, version)">申请公开</el-button>
+            :disabled="loading || busy || !!applyingId" :loading="applyingId === version.id"
+            @click="submitApplication(model.name, version)">申请公开</el-button>
         </div>
         <template v-if="canManage">
           <el-divider />
           <p v-if="model.versions.some(protectedVersion)">仍有实例引用或公开审核、发布尚未结束，受保护版本及整个模型暂不可删除。</p>
           <div class="actions">
-            <el-button type="danger" plain :disabled="busy || protectedVersion(version)" @click="remove(false)">删除此版本</el-button>
-            <el-button type="danger" plain :disabled="busy || model.versions.some(protectedVersion)" @click="remove(true)">删除整个模型</el-button>
+            <el-button type="danger" plain :disabled="busy || !!applyingId || protectedVersion(version)" @click="remove(false)">删除此版本</el-button>
+            <el-button type="danger" plain :disabled="busy || !!applyingId || model.versions.some(protectedVersion)" @click="remove(true)">删除整个模型</el-button>
           </div>
         </template>
       </div>
     </el-drawer>
     <PublicationForm v-if="application" :name="application.name" :versions="application.versions"
-      @closed="application = undefined" @submitted="publicationSubmitted" />
+      :busy="!!applyingId" @closed="application = undefined" @submit="submitApplication(application.name, $event)" />
   </section>
 </template>
 
@@ -138,7 +139,7 @@ import { Box, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { useUserStore } from '@/pinia/modules/user'
 import { displayBytes, localDateTime } from '@/utils/hostFormat'
 import { copyText } from '@/utils/copyText'
-import { listModels, getModelQuota, deleteModel } from '@/api/modelLibrary'
+import { listModels, getModelQuota, deleteModel, applyForPublication } from '@/api/modelLibrary'
 import ModelFiles from './ModelFiles.vue'
 import ReviewQueue from './ReviewQueue.vue'
 import ReviewStatus from './ReviewStatus.vue'
@@ -157,6 +158,7 @@ const error = ref('')
 const busy = ref(false)
 const reviewing = ref(false)
 const application = ref()
+const applyingId = ref()
 const canPublish = v => !v.reviewActive && v.reviewStatus !== 'published'
 const sourceLabel = source => ({ local: '本地上传', workspace: '工作目录', remote: '远程服务器', server: '服务器目录' }[source] || source || '未记录')
 const protectedVersion = v => v.reviewActive || !!v.instances?.length
@@ -176,13 +178,24 @@ const matches = computed(() => models.value
 watch(model, item => { if (item) visibility.value = item.visibility })
 watch(versionId, () => { application.value = undefined })
 
-function apply(item, selected) {
-  application.value = { name: item.name, versions: selected ? [selected] : item.versions.filter(canPublish) }
+function apply(item) {
+  if (item.versions.length === 1) return submitApplication(item.name, item.versions[0])
+  application.value = { name: item.name, versions: item.versions.filter(canPublish) }
 }
-function publicationSubmitted(target) {
-  target.reviewStatus = 'pending'
-  target.reviewActive = true
-  target.reviewReason = ''
+async function submitApplication(name, target) {
+  if (applyingId.value || !canPublish(target)) return
+  applyingId.value = target.id
+  try {
+    const res = await applyForPublication({ versionId: target.id })
+    if (res.code !== 0) return
+    target.reviewStatus = 'pending'
+    target.reviewActive = true
+    target.reviewReason = ''
+    application.value = undefined
+    ElMessage.success(name + ' · ' + target.version + ' 的公开申请已提交，等待管理员审核')
+  } finally {
+    applyingId.value = undefined
+  }
 }
 
 async function load() {
