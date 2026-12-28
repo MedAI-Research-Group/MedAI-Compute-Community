@@ -43,6 +43,7 @@ for (const width of [1440, 390]) {
     test('本地模型保留目录结构，批准前只提交文件清单', async ({ page }, testInfo) => {
       const actions = await prepare(page)
       await page.goto('/#/layout/models')
+      await page.getByRole('tab', { name: '私有模型' }).click()
       await button(page, '上传模型').click()
       const folder = testInfo.outputPath('classifier')
       await mkdir(join(folder, 'nested'), { recursive: true })

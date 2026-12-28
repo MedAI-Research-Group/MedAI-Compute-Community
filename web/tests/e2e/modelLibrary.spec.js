@@ -37,6 +37,14 @@ async function openLibrary(page, models = [personal, shared], publicQuota = { ..
   await signIn(page)
   await page.goto('/#/layout/models')
   await expect(page.getByRole('heading', { name: '模型库', exact: true })).toBeVisible()
+  const tabs = page.getByRole('tab', { name: /^(公开|私有)模型$/ })
+  await expect(tabs).toHaveText(['公开模型', '私有模型'])
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+}
+
+async function openPrivateLibrary(page, models) {
+  await openLibrary(page, models)
+  await page.getByRole('tab', { name: '私有模型' }).click()
 }
 
 async function historyDetail(page) {
@@ -69,7 +77,6 @@ for (const width of [1440, 390]) {
     test('公开库只有数据集时模型用量为零', async ({ page }) => {
       const GiB = 1024 ** 3
       await openLibrary(page, [personal], { modelUsed: 0, datasetUsed: 90 * GiB, used: 98 * GiB, reserved: 0, limit: 1024 * GiB })
-      await page.getByRole('tab', { name: '公开模型' }).click()
       await expect(page.getByText('暂无就绪模型')).toBeVisible()
       await expect(page.getByText('模型文件 0 B', { exact: true })).toBeVisible()
       await expect(page.getByText('数据集文件 90.0 GB', { exact: true })).toBeVisible()
@@ -79,6 +86,11 @@ for (const width of [1440, 390]) {
 
     test('搜索历史版本并核对文件和已停止实例的删除保护', async ({ page }) => {
       await openLibrary(page)
+      await expect(page.getByRole('heading', { name: shared.name })).toBeVisible()
+      await expect(page.getByRole('heading', { name: personal.name })).toHaveCount(0)
+      await page.getByRole('tab', { name: '私有模型' }).click()
+      await expect(page.getByRole('heading', { name: personal.name })).toBeVisible()
+      await expect(page.getByRole('heading', { name: shared.name })).toHaveCount(0)
       for (const text of ['模型文件 768 B', '数据集文件 128 B', '共享磁盘已用 1.0 KB', '上限 4.0 KB', '预留 512 B', '剩余 2.5 KB']) {
         await expect(page.getByText(text, { exact: true })).toBeVisible()
       }
@@ -114,7 +126,7 @@ for (const width of [1440, 390]) {
         }] : [] })
       })
       await page.route('**/api/instance/createInstance', route => route.fulfill({ json: { code: 7, msg: '测试拒绝' } }))
-      await openLibrary(page)
+      await openPrivateLibrary(page)
       const detail = await historyDetail(page)
       await button(detail, '创建实例').click()
       const dialog = page.getByRole('dialog', { name: '新建容器' })
@@ -143,7 +155,7 @@ for (const width of [1440, 390]) {
         requests.push(route.request().postDataJSON())
         return reply(route, { id: 51, status: 'pending' })
       })
-      await openLibrary(page)
+      await openPrivateLibrary(page)
       const card = page.getByRole('article')
       await button(card, '申请公开').click()
       const form = page.getByRole('dialog', { name: '申请公开' })
@@ -174,7 +186,7 @@ for (const width of [1440, 390]) {
         }
         return reply(route, { id: 51, status: 'pending' })
       })
-      await openLibrary(page, [{ ...personal, versions: [latest] }])
+      await openPrivateLibrary(page, [{ ...personal, versions: [latest] }])
       const card = page.getByRole('article')
       const apply = button(card, '申请公开')
       try {
@@ -192,7 +204,7 @@ for (const width of [1440, 390]) {
     })
 
     test('审核中和已公开的版本不再提供申请入口', async ({ page }) => {
-      await openLibrary(page, [{ ...personal, versions: [
+      await openPrivateLibrary(page, [{ ...personal, versions: [
         { ...latest, reviewStatus: 'pending', reviewActive: true },
         { ...previous, reviewStatus: 'published' }
       ] }])
@@ -207,7 +219,7 @@ for (const width of [1440, 390]) {
         item.versions[1].reviewActive = true
         return reply(route, { id: 51 })
       })
-      await openLibrary(page, [item])
+      await openPrivateLibrary(page, [item])
       const detail = await historyDetail(page)
       const request = page.waitForRequest('**/api/models/reviews')
       await button(detail, '申请公开').click()
@@ -219,6 +231,8 @@ for (const width of [1440, 390]) {
 
     test('普通成员只能查看和挂载公开副本', async ({ page }) => {
       await openLibrary(page, [shared])
+      await expect(page.getByRole('heading', { name: shared.name })).toBeVisible()
+      await page.getByRole('tab', { name: '私有模型' }).click()
       await expect(page.getByText('暂无就绪模型')).toBeVisible()
       await page.getByRole('tab', { name: '公开模型' }).click()
       await expect(button(page, '审核公开申请')).toHaveCount(0)
@@ -234,13 +248,13 @@ for (const width of [1440, 390]) {
 
     for (const [label, source] of [['上传模型', 'local'], ['从工作目录导入', 'workspace']]) {
       test(label + '预选传输来源与私有模型目标', async ({ page }) => {
-        await openLibrary(page)
+        await openPrivateLibrary(page)
         await transferDestination(page, button(page, label), { source })
       })
     }
 
     test('上传新版本预选已有模型', async ({ page }) => {
-      await openLibrary(page)
+      await openPrivateLibrary(page)
       const detail = await historyDetail(page)
       await transferDestination(page, button(detail, '上传新版本'), {
         source: 'local', resourceId: '8', name: personal.name
@@ -312,7 +326,6 @@ for (const width of [1440, 390]) {
 
     test('管理员直接上传预选公开模型目标', async ({ page }) => {
       await openLibrary(page, [shared])
-      await page.getByRole('tab', { name: '公开模型' }).click()
       await transferDestination(page, button(page, '上传公开模型'), { source: 'local', visibility: 'public' })
     })
   })

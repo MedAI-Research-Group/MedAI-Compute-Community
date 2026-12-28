@@ -1,6 +1,6 @@
 <template>
   <div class="picker">
-    <el-input v-model="search" clearable placeholder="搜索我的模型和公开模型" aria-label="搜索挂载模型" />
+    <el-input v-model="search" clearable placeholder="搜索公开模型和私有模型" aria-label="搜索挂载模型" />
     <p v-if="loading" role="status">正在读取模型…</p>
     <p v-else-if="error" role="alert">{{ error }} <el-button size="small" @click="load">重试</el-button></p>
     <p v-else-if="!matches.length">没有匹配的就绪模型</p>

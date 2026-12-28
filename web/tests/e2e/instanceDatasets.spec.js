@@ -29,6 +29,7 @@ async function openCreation(page, reference) {
     await page.goto('/#/layout/instance?create=1&datasetReference=' + encodeURIComponent(reference))
   } else {
     await page.goto('/#/layout/datasets')
+    await page.getByRole('tab', { name: '私有数据集' }).click()
     await page.getByRole('button', { name: '分割', exact: true }).click()
     await page.getByLabel('选择版本').selectOption({ label: 'v1' })
     await page.getByRole('button', { name: '创建实例', exact: true }).click()

@@ -11,8 +11,8 @@
     </header>
     <p v-if="user.isReadOnly">当前账号仅可浏览数据集，无法上传、删除或申请公开。</p>
     <el-tabs v-model="visibility">
-      <el-tab-pane label="我的数据集" name="private" />
       <el-tab-pane label="公开数据集" name="public" />
+      <el-tab-pane label="私有数据集" name="private" />
     </el-tabs>
     <div v-if="quota" class="quota medai-card">
       <div class="amounts">
@@ -122,7 +122,7 @@ import PublicationReviews from './PublicationReviews.vue'
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
-const visibility = ref(user.isReadOnly && !route.query.versionId ? 'public' : 'private')
+const visibility = ref('public')
 const personal = computed(() => visibility.value === 'private')
 const canTransfer = computed(() => user.isAdmin || user.isSelfServiceMember)
 const manage = computed(() => user.isAdmin || (personal.value && user.isSelfServiceMember))
@@ -185,8 +185,8 @@ async function refresh() {
     library.value = response.code === 0 ? response.data : undefined
     if (locating && library.value) {
       const item = datasets.value.find(item => item.versions?.some(v => v.id === locating))
-      if (!item && personal.value) {
-        visibility.value = 'public'
+      if (!item && !personal.value) {
+        visibility.value = 'private'
         return
       }
       if (item) select(item, locating)
@@ -204,8 +204,8 @@ async function refresh() {
 watch(() => route.query.versionId, id => {
   locating = Number(id) || undefined
   if (locating) {
-    if (personal.value) refresh()
-    else visibility.value = 'private'
+    if (personal.value) visibility.value = 'public'
+    else refresh()
   }
 })
 locating = Number(route.query.versionId) || undefined

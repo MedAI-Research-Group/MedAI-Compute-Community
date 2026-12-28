@@ -15,14 +15,23 @@ const registered = {
 const quota = { total: 11 * GiB, used: 4 * GiB, datasetUsed: 3 * GiB, modelUsed: GiB, reserved: GiB, remaining: 6 * GiB }
 const reply = (route, data) => route.fulfill({ json: { code: 0, data } })
 
-async function openLibrary(page, library = {}) {
+async function openLibrary(page, library = {}, scope = 'public') {
   await page.route('**/api/instance/datasetLibrary?*', route => {
     const visibility = new URL(route.request().url()).searchParams.get('visibility')
-    return reply(route, { datasets: visibility === 'private' ? [dataset] : [], tasks: [], reviews: [], quota, ...library })
+    return reply(route, { datasets: visibility === 'private' ? [dataset] : [registered], tasks: [], reviews: [], quota,
+      ...(visibility === scope ? library : {}) })
   })
   await signIn(page)
   await page.goto('/#/layout/datasets')
   await expect(page.getByRole('heading', { name: '数据集库' })).toBeVisible()
+  const tabs = page.getByRole('tab', { name: /^(公开|私有)数据集$/ })
+  await expect(tabs).toHaveText(['公开数据集', '私有数据集'])
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+}
+
+async function openPrivateLibrary(page, library) {
+  await openLibrary(page, library, 'private')
+  await page.getByRole('tab', { name: '私有数据集' }).click()
 }
 
 for (const width of [1440, 390]) {
@@ -31,6 +40,11 @@ for (const width of [1440, 390]) {
 
     test('筛选并浏览指定历史版本，保留已停止实例的引用', async ({ page }) => {
       await openLibrary(page)
+      await expect(button(page, registered.name)).toBeVisible()
+      await expect(button(page, dataset.name)).toHaveCount(0)
+      await page.getByRole('tab', { name: '私有数据集' }).click()
+      await expect(button(page, dataset.name)).toBeVisible()
+      await expect(button(page, registered.name)).toHaveCount(0)
       await expect(page.getByText('剩余 6.0 GB')).toBeVisible()
       await expect(page.getByText('数据集文件 3.0 GB', { exact: true })).toBeVisible()
       await expect(page.getByText('模型文件 1.0 GB', { exact: true })).toBeVisible()
@@ -89,6 +103,7 @@ for (const width of [1440, 390]) {
       })
       await openLibrary(page)
       await page.goto('/#/layout/datasets?versionId=11')
+      await expect(page.getByRole('tab', { name: '私有数据集' })).toHaveAttribute('aria-selected', 'true')
       await button(page, 'train').click()
       await button(page, 'labels.md').click()
       await expect(page.getByText('合成标注 11')).toBeVisible()
@@ -110,7 +125,7 @@ for (const width of [1440, 390]) {
       await page.route('**/api/instance/transfers**', route => reply(route, {
         directories: [], sources: [], space: {}, jobs: []
       }))
-      await openLibrary(page, { datasets: [{ ...dataset, lastNumber: 4 }],
+      await openPrivateLibrary(page, { datasets: [{ ...dataset, lastNumber: 4 }],
         tasks: [{ id: 31, name: '待审样本', number: 1, status: 'pending' }] })
       await page.getByLabel('按状态筛选').selectOption({ label: '待审批' })
       await expect(button(page, '影像样本')).toHaveCount(0)
@@ -150,7 +165,7 @@ for (const width of [1440, 390]) {
         submission = route.request().postDataJSON()
         return reply(route, {})
       })
-      await openLibrary(page, { reviews: [{ ...review, status: 'rejected', reason: '请补充授权' }] })
+      await openPrivateLibrary(page, { reviews: [{ ...review, status: 'rejected', reason: '请补充授权' }] })
       await expect(page.getByText('请补充授权')).toBeVisible()
       await button(page, dataset.name).click()
       await page.getByLabel('选择版本').selectOption({ label: 'v1' })
@@ -165,7 +180,7 @@ for (const width of [1440, 390]) {
 }
 
 test('原地登记的公开数据集仅可浏览，管理员也不能删除或同名追加', async ({ page }) => {
-  await openLibrary(page)
+  await openPrivateLibrary(page)
   await page.route('**/api/instance/datasetLibrary?visibility=public', route => reply(route, {
     datasets: [registered], reviews: [], tasks: [],
     quota: { ...quota, datasetUsed: GiB, modelUsed: 0, used: GiB, remaining: 9 * GiB }
@@ -199,7 +214,6 @@ test('管理员只核验申请版本并批准公开', async ({ page }) => {
     return reply(route, reviews[0])
   })
   await openLibrary(page, { reviews })
-  await page.getByRole('tab', { name: '公开数据集' }).click()
   await button(page, '核验申请').click()
   await button(page, 'train').click()
   const request = page.waitForRequest('**/api/datasets/files/content?*')
@@ -222,7 +236,6 @@ test('管理员可重试发布，核验权限已收回', async ({ page }) => {
     return reply(route, {})
   })
   await openLibrary(page, { reviews: [{ ...review, status: 'failed', reason: '容量不足' }] })
-  await page.getByRole('tab', { name: '公开数据集' }).click()
   await button(page, '处理发布失败').click()
   await expect(page.getByRole('region', { name: '在线文件管理器' })).toHaveCount(0)
   await button(page, '重试发布').click()

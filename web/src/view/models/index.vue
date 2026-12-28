@@ -11,8 +11,8 @@
       </div>
     </header>
     <el-tabs v-model="visibility" @tab-change="search = ''">
-      <el-tab-pane label="我的模型" name="private" />
       <el-tab-pane label="公开模型" name="public" />
+      <el-tab-pane label="私有模型" name="private" />
     </el-tabs>
     <div class="row summary">
       <div class="usage">
@@ -148,7 +148,7 @@ import PublicationForm from './PublicationForm.vue'
 const user = useUserStore()
 const router = useRouter()
 const route = useRoute()
-const visibility = ref(user.isReadOnly ? 'public' : 'private')
+const visibility = ref('public')
 const search = ref('')
 const sort = ref('date')
 const models = ref([])
