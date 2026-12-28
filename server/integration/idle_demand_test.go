@@ -154,7 +154,10 @@ func TestAdminIdleDemand(t *testing.T) {
 	f.free(t, 2)
 	f.tick(t)
 	held := f.request(t, first, "held")
-	mine("queued", 1)
+	// The earlier member now holds the slot and no longer counts as waiting.
+	if next := mine("queued", 0); next.Position != 1 || next.HeldAt != nil {
+		t.Fatal("administrator must wait at the front until the held slot is released")
+	}
 	f.change(t, first, service.QueueInput{Action: "cancel", RequestID: "cancel", ID: held.ID, Version: held.Version}, 0)
 	f.tick(t)
 	if mine("held", 0).ID != queued.ID {
