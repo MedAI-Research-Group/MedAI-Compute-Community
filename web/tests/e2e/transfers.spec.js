@@ -250,6 +250,7 @@ test.describe('审批和来源授权', () => {
       return ok(route, job)
     })
     await button(page, '详情').click()
+    await expect(page.getByRole('heading', { name: '远端影像 · #42' })).toBeVisible()
     await expect(page.getByText('等待清单', { exact: true })).toBeVisible()
     await expect(button(page, '批准')).toHaveCount(0)
     await expect(button(page, '撤回')).toHaveCount(0)
