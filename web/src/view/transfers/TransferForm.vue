@@ -54,7 +54,7 @@
             <p v-if="draft.sourceId">已选 {{ draft.sourcePath || '当前授权根目录' }}</p>
           </template>
           <button type="button" :disabled="!draft.sourceId || loading" @click="inspect">{{ loading ? '正在读取…' : '核对清单' }}</button>
-          <p class="hint">获批后由服务器自动复制，关闭网页不影响传输，原件会保留。</p>
+          <p class="hint">{{ selfService ? '创建任务' : '获批' }}后由服务器自动复制，关闭网页不影响传输，原件会保留。</p>
         </template>
         <details v-if="selection">
           <summary>{{ selection.files.length }} 个文件 · {{ displayBytes(size) }}</summary>
@@ -100,15 +100,18 @@
         <p v-if="space === -1 || space < peak" role="alert">{{ space === -1 ? spaceMessage(overview, pool) : '空间不足，请减少文件或清理存储' }}</p>
       </section>
     </div>
-    <h3>03&emsp;用途与授权</h3>
-    <label>申请用途<textarea v-model.trim="draft.reason" :disabled="saving" required maxlength="600" placeholder="描述研究用途及数据授权范围" /></label>
-    <label><input v-model="draft.confirmed" :disabled="saving" type="checkbox" required> 我已取得授权，并按要求完成脱敏</label>
+    <template v-if="!selfService">
+      <h3>03&emsp;用途与授权</h3>
+      <label>申请用途<textarea v-model.trim="draft.reason" :disabled="saving" required maxlength="600" placeholder="描述研究用途及数据授权范围" /></label>
+      <label><input v-model="draft.confirmed" :disabled="saving" type="checkbox" required> 我已取得授权，并按要求完成脱敏</label>
+    </template>
     <p v-if="error" role="alert">{{ error }}</p>
     <footer class="row">
-      <span v-if="saving" class="hint" role="status">{{ ssh ? '正在创建 SSH 任务…' : '正在提交申请，请勿重复提交。' }}</span>
-      <span v-else class="hint">{{ ssh ? '创建后获取命令和临时上传码，提交清单后进入审批。' : '审批前只登记清单，私有上传同样需要审批。' }}</span>
-      <button class="primary" :disabled="!ready || saving || loading || !draft.confirmed || !draft.reason || space < peak">
-        {{ saving ? (ssh ? '创建中…' : '提交中…') : (ssh ? '创建 SSH 任务' : '提交申请') }}
+      <span v-if="selfService" class="hint" role="status">{{ saving ? '正在预留空间…' : '传入本人工作目录无需审批。' }}</span>
+      <span v-else-if="saving" class="hint" role="status">{{ ssh ? '正在创建 SSH 任务…' : '正在提交申请，请勿重复提交。' }}</span>
+      <span v-else class="hint">{{ ssh ? '创建后获取命令和临时上传码，提交清单后进入审批。' : '审批前只登记清单，获批后才能传输。' }}</span>
+      <button class="primary" :disabled="!canSubmit">
+        {{ saving ? (ssh || selfService ? '创建中…' : '提交中…') : (ssh ? '创建 SSH 任务' : selfService ? '创建传输' : '提交申请') }}
       </button>
     </footer>
   </form>
@@ -139,6 +142,7 @@ const draft = reactive({
 const fixedModel = !!draft.resourceId && draft.kind === 'model'
 const ssh = computed(() => draft.source === 'ssh')
 const workspace = computed(() => draft.kind === 'workspace')
+const selfService = computed(() => workspace.value && ['local', 'workspace'].includes(draft.source))
 const roots = computed(() => draft.source === 'workspace' ? props.overview.directories || []
   : (props.overview.sources || []).filter(s => s.source === draft.source && s.ownerId === user.userInfo.ID))
 const selection = shallowRef()
@@ -156,6 +160,8 @@ const archive = computed(() => draft.kind === 'dataset' && !selection.value?.fol
 const peak = computed(() => size.value + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
 const pool = computed(() => workspace.value ? 'workspace' : draft.visibility)
 const space = computed(() => props.overview.space?.[pool.value] ?? -1)
+const canSubmit = computed(() => ready.value && !saving.value && !loading.value && space.value >= peak.value &&
+  (selfService.value || (draft.confirmed && !!draft.reason)))
 let revision = 0
 function resetSource() {
   revision++
@@ -209,13 +215,14 @@ function choose(entry) {
   selection.value = null
 }
 async function submit() {
-  if (saving.value || loading.value || !ready.value || !draft.confirmed || !draft.reason || space.value < peak.value) return
+  if (!canSubmit.value) return
   saving.value = true
   error.value = ''
   try {
     const selected = ssh.value ? { files: [], folder: false } : selection.value
     const { files, folder } = selected
     const job = await request('submit', { ...draft, files, folder, sourceId: Number(draft.sourceId),
+      reason: selfService.value ? '' : draft.reason, confirmed: !selfService.value && draft.confirmed,
       directoryId: workspace.value ? Number(draft.directoryId) : 0, visibility: workspace.value ? 'private' : draft.visibility,
       destination: workspace.value ? draft.destination : '',
       extract: archive.value && draft.extract, expandedSize: archive.value && draft.extract ? Number(draft.expandedSize) : 0 })

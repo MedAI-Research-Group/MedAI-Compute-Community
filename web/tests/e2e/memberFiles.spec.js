@@ -20,6 +20,11 @@ for (const role of ['member', 'legacy', 'old-server']) test.describe(role, () =>
       const url = new URL(route.request().url())
       if (url.searchParams.get('id') !== String(id)) return route.fallback()
       if (url.pathname.endsWith('/list')) return ok(route, { writable: true, path: '', entries })
+      if (url.pathname.endsWith('/upload')) {
+        expect(route.request().postDataBuffer().toString()).toContain('filename="input.txt"')
+        entries.push({ name: 'input.txt', path: 'input.txt', size: 5 })
+        return ok(route, {})
+      }
       if (url.pathname.endsWith('/delete') && route.request().postDataJSON().path === 'train.py') {
         entries.pop()
         return ok(route, {})
@@ -48,14 +53,18 @@ for (const role of ['member', 'legacy', 'old-server']) test.describe(role, () =>
     await prompt.getByRole('textbox').fill('train.py')
     await prompt.getByRole('button', { name: '确定' }).click()
     await expect(manager.getByRole('button', { name: 'train.py 操作' })).toBeVisible()
-    await expect(manager.locator('input[type=file]')).toHaveCount(0)
+    await expect(manager.locator('input[type=file]')).toHaveCount(1)
     await manager.getByRole('button', { name: 'train.py 操作' }).click()
     await expect(page.getByRole('menuitem', { name: '重命名 / 移动' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '下载' })).toBeVisible()
     await page.getByRole('menuitem', { name: '删除' }).click()
     await page.getByRole('dialog', { name: '删除确认' }).getByRole('button', { name: '确定' }).click()
     await expect(manager.getByText('目录为空')).toBeVisible()
-    await manager.getByRole('button', { name: '上传' }).click()
+    const chooser = page.waitForEvent('filechooser')
+    await manager.getByRole('button', { name: '上传', exact: true }).click()
+    await (await chooser).setFiles({ name: 'input.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
+    await expect(manager.getByRole('button', { name: 'input.txt', exact: true })).toBeVisible()
+    await manager.getByRole('button', { name: '大文件或文件夹' }).click()
     await expect(page).toHaveURL(/#\/layout\/transfers\?/)
     expect(transferQuery(page)).toMatchObject({ kind: 'workspace', directoryId: '12', parent: '' })
   })
@@ -80,14 +89,20 @@ test.describe('工作目录传输', () => {
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
   })
 
-  test('拖入单个文件填入相对落点', async ({ page }) => {
+  test('拖入单个文件直接上传到当前工作目录', async ({ page }) => {
+    await page.route('**/api/workDirectories/files/upload**', route => {
+      const params = new URL(route.request().url()).searchParams
+      expect(params.get('id')).toBe('12')
+      expect(params.get('path')).toBe(path)
+      return ok(route, {})
+    })
     await page.getByRole('region', { name: '在线文件管理器' }).evaluate((manager, filename) => {
       const dataTransfer = new DataTransfer()
       dataTransfer.items.add(new File(['x'], filename))
       manager.dispatchEvent(new DragEvent('drop', { dataTransfer }))
-    }, name)
-    await expect(page).toHaveURL(/#\/layout\/transfers\?/)
-    expect(transferQuery(page)).toMatchObject({ kind: 'workspace', directoryId: '12', parent: path, name, destination: path + '/' + name })
+    }, 'notes.txt')
+    await expect(page.getByText('已上传 1 个文件')).toBeVisible()
+    await expect(page).toHaveURL(/#\/layout\/workDirectories\?/)
   })
 
   test('选择工作目录文件作为导入来源', async ({ page }) => {

@@ -12,7 +12,7 @@ import (
 
 // AcceptsChunk is checked before reading the HTTP body and again under the job lock.
 func (j *Job) AcceptsChunk(local bool, index int, offset int64) bool {
-	return j.State == "running" && j.approved() && j.Source != "ssh" && (j.Source == "local") == local &&
+	return j.State == "running" && j.admitted() && j.Source != "ssh" && (j.Source == "local") == local &&
 		index >= 0 && index < len(j.Files) && offset >= 0 && offset <= j.Files[index].Received
 }
 
@@ -126,7 +126,7 @@ func (r *Record) finish(ctx context.Context) error {
 	}
 	s, err := r.open(ctx)
 	if err != nil {
-		if !r.Publishing && !j.approved() {
+		if !r.Publishing && !j.admitted() {
 			return r.end(ctx, 0, "expired", "保留期限已过，存储恢复后将清理暂存")
 		}
 		return err
@@ -135,14 +135,14 @@ func (r *Record) finish(ctx context.Context) error {
 	spec := specFor(r)
 	published, err := s.TransferPublished(spec)
 	if err != nil {
-		if !r.Publishing && !j.approved() {
+		if !r.Publishing && !j.admitted() {
 			return r.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 		}
 		return errConflict
 	}
 	if !published {
 		r.Publishing = false
-		if !j.approved() {
+		if !j.admitted() {
 			return r.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 		}
 		if err = r.planAndVerify(ctx, s, spec); err != nil {
@@ -199,7 +199,7 @@ func (r *Record) publish(ctx context.Context, s *filemanager.Scope, spec fileman
 			return errSource
 		}
 	}
-	if !r.Job.approved() {
+	if !r.Job.admitted() {
 		return errState
 	}
 	if s.PublishTransfer(spec) != nil {
@@ -251,7 +251,7 @@ func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec f
 	if !r.Job.authorized(ctx) {
 		return r.failure(ctx, errDenied)
 	}
-	if !r.Job.approved() {
+	if !r.Job.admitted() {
 		if err := r.end(ctx, 0, "expired", "保留期限已过，请重新申请"); err != nil {
 			return err
 		}

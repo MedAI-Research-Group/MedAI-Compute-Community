@@ -83,7 +83,7 @@ func TestTransferCenterPublications(t *testing.T) {
 func workspaceUpload(dir uint, name string, body []byte) transfer.Request {
 	return transfer.Request{
 		Action: "submit", Kind: "workspace", Source: "local", Name: "test upload",
-		DirectoryID: dir, Destination: name, Confirmed: true, Reason: "private research purpose",
+		DirectoryID: dir, Destination: name,
 		Files: []transfer.File{{Path: name, Size: int64(len(body)), SHA256: fmt.Sprintf("%x", sha256.Sum256(body))}},
 	}
 }
@@ -95,16 +95,23 @@ func (f fileFixture) transferAction(t *testing.T, token string, r transfer.Reque
 	return j
 }
 
-func (f fileFixture) approveUpload(t *testing.T, token string, dir uint, name string, body []byte) uint {
+func (f fileFixture) checkWorkspaceTransfer(t *testing.T, token string, dir uint, body []byte) {
 	t.Helper()
-	j := f.transferAction(t, token, workspaceUpload(dir, name, body))
-	approve := transfer.Request{Action: "approve", ID: j.ID}
-	approved := f.transferAction(t, f.admin, approve)
-	if approved.State != "waiting" || approved.ApprovedBy == 0 || approved.Reserved != int64(len(body)) || approved.Received != 0 {
-		t.Fatal("invalid approval", approved)
+	j := f.transferAction(t, token, workspaceUpload(dir, "chunked.txt", body))
+	if j.State != "waiting" || j.ApprovedBy != 0 || j.Reserved != int64(len(body)) || j.Received != 0 {
+		t.Fatal("expected workspace reservation without approval", j)
 	}
-	expectFileResponse(t, f.json("POST", transferRoute, f.admin, approve), 7, nil)
-	return j.ID
+	expectFileResponse(t, f.json("POST", transferRoute, f.admin, transfer.Request{Action: "approve", ID: j.ID}), 7, nil)
+	f.transferAction(t, token, transfer.Request{ID: j.ID, Action: "start"})
+	url := fmt.Sprintf("%s?id=%d&file=0&offset=0", transferRoute, j.ID)
+	expectFileResponse(t, f.call("PUT", url, token, "application/octet-stream", bytes.NewReader(body), nil), 0, nil)
+	done := f.transferAction(t, token, transfer.Request{ID: j.ID, Action: "finish"})
+	if done.State != "done" || done.ApprovedBy != 0 || done.Reserved != 0 {
+		t.Fatal(done)
+	}
+	if res := f.call("GET", workDirectoryFile(dir, "raw", j.Destination), token, "", nil, nil); !bytes.Equal(res.Body.Bytes(), body) {
+		t.Fatal("workspace contents differ from upload")
+	}
 }
 
 func TestTransferCenter(t *testing.T) {
@@ -125,6 +132,12 @@ func TestTransferCenter(t *testing.T) {
 	req.Files[0].Received = int64(len(body))
 	expectFileResponse(t, f.json("POST", transferRoute, other, req), 7, nil)
 	expectFileResponse(t, f.json("POST", transferRoute, member, workspaceUpload(dir, "A.py", body)), 7, nil)
+	// The unprovisioned workspace cannot reserve space. It must not fall
+	// back to an approval request. Libraries still require review.
+	expectFileResponse(t, f.json("POST", transferRoute, member, req), 7, nil)
+	req.Kind, req.Version = "dataset", "1"
+	expectFileResponse(t, f.json("POST", transferRoute, member, req), 7, nil)
+	req.Confirmed, req.Reason = true, "private research purpose"
 	submitted := f.json("POST", transferRoute, member, req)
 	var j transfer.Job
 	expectFileResponse(t, submitted, 0, &j)
@@ -178,7 +191,7 @@ func TestTransferCenter(t *testing.T) {
 	req.PriorID = j.ID
 	expectFileResponse(t, f.json("POST", transferRoute, other, req), 7, nil)
 	req.Reason = "documentation supplied"
-	req.Destination = "new-private-target"
+	req.Name = "new-private-target"
 	next := f.transferAction(t, member, req)
 	if next.ID == 0 || next.ID == j.ID || next.PriorID != j.ID || next.State != "pending" {
 		t.Fatal(next)

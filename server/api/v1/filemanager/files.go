@@ -12,6 +12,7 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	files "github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
@@ -191,14 +192,11 @@ func upload(c *gin.Context, scope *files.Scope) (files.Entry, error) {
 	}
 	name := path.Join(parent, base)
 	c.Set("auditFile", name)
-	u, err := transfer.OpenLegacy(c.Request.Context(), utils.GetUserID(c), c.GetUint("workspaceDirectoryID"), name)
+	u, err := transfer.OpenWorkspaceUpload(c.Request.Context(), utils.GetUserID(c), c.GetUint("workspaceDirectoryID"), name)
 	if err != nil {
 		return files.Entry{}, err
 	}
-	if err = write(u); err != nil {
-		return files.Entry{}, err
-	}
-	if err = u.Finish(); err != nil {
+	if err = u.Finish(write(u)); err != nil {
 		return files.Entry{}, err
 	}
 	return files.Entry{Name: base, Path: name, Size: u.Size()}, nil
@@ -213,9 +211,14 @@ func respond(c *gin.Context, result any, err error) {
 	case reason != "":
 		c.Set("auditReason", reason)
 		response.FailWithMessage(message, c)
-	case errors.Is(err, transfer.ErrLegacyUpload):
-		c.Set("auditReason", "transfer_denied")
-		response.FailWithMessage(transfer.ErrLegacyUpload.Error(), c)
+	case errors.Is(err, instance.ErrStorageQuota):
+		c.Set("auditReason", "storage_quota_unavailable")
+		response.FailWithMessage(instance.ErrStorageQuota.Error(), c)
+	case errors.Is(err, transfer.ErrUploadSpace):
+		c.Set("auditReason", "quota_exceeded")
+		response.FailWithMessage(transfer.ErrUploadSpace.Error(), c)
+	case errors.Is(err, instance.ErrWorkDirectoryAccess):
+		response.NoPermission(c)
 	case errors.Is(err, files.ErrConflict):
 		c.JSON(http.StatusConflict, response.Response{Code: response.ERROR, Msg: err.Error()})
 	case errors.As(err, &oversized), errors.Is(err, files.ErrUploadLimit):

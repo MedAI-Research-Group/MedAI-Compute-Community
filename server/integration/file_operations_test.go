@@ -141,11 +141,11 @@ func (f fileFixture) testManage(t *testing.T) {
 	send := func(parent string) *httptest.ResponseRecorder {
 		return f.call("POST", f.query("upload", parent), f.admin, form.FormDataContentType(), bytes.NewReader(body.Bytes()), nil)
 	}
-	if msg := expectFileResponse(t, send(""), 7, nil); !strings.Contains(msg, "传输中心") {
+	if msg := expectFileResponse(t, send(""), 7, nil); !strings.Contains(msg, "硬配额") {
 		t.Fatal(msg)
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, "fixture.bin")); !os.IsNotExist(err) {
-		t.Fatal("unapproved multipart upload published")
+		t.Fatal("multipart upload published without a hard quota")
 	}
 	// Without a hard quota only existing outputs may be downloaded.
 	if err := os.WriteFile(filepath.Join(f.dir, "fixture.bin"), rawBytes, 0600); err != nil {

@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 )
 
 // Runs inside the supported Docker quota fixture with the member's existing
@@ -44,17 +42,12 @@ func (f fileFixture) checkTransfers(t *testing.T, id uint, name, uid, dir, token
 		}
 	}
 	write(payload)
-	workspace := f.assignedDirectory(t, token, id)
 	// Batch mode returns a nonzero exit status on a rejected put. Keep the
 	// fixture's second authentication factor enabled.
 	put := func(success bool) {
 		t.Helper()
 		run("sftp", "put source private-code\n", success, "-oBatchMode=no", "-b", "-", target)
 	}
-	put(false)
-	run("scp", "", false, "source", target+":artifact")
-	dockerOutput(t, "exec", name, "sh", "-ec", "test ! -e /data/private-code && test ! -e /data/artifact")
-	f.approveUpload(t, token, workspace, "private-code", payload)
 	put(true)
 	run("sftp", "get private-code result\nbye\n", true, target)
 	check("result", payload)
@@ -62,7 +55,6 @@ func (f fileFixture) checkTransfers(t *testing.T, id uint, name, uid, dir, token
 	if res := f.call("GET", f.query("raw", "private-code"), token, "", nil, nil); !bytes.Equal(res.Body.Bytes(), payload) {
 		t.Fatal("web workspace cannot read SFTP upload")
 	}
-	f.approveUpload(t, token, workspace, "artifact", payload)
 	run("scp", "", true, "source", target+":artifact")
 	write([]byte("overwrite"))
 	put(false)
@@ -74,17 +66,10 @@ func (f fileFixture) checkTransfers(t *testing.T, id uint, name, uid, dir, token
 	}
 	if os.Getenv("MEDAI_TEST_PROJECT_ROOT") != "" {
 		large := bytes.Repeat([]byte("x"), 16<<20)
-		job := f.approveUpload(t, token, workspace, "large", large)
 		dockerOutput(t, "exec", name, "python3", "-c", "import os\nwith open('/data/reserved','wb') as f: os.posix_fallocate(f.fileno(),0,1016<<20)")
 		write(large)
 		run("scp", "", false, "source", target+":large")
 		dockerOutput(t, "exec", name, "sh", "-ec", "test ! -e /data/large && rm /data/reserved")
-		var failed transfer.Job
-		expectFileResponse(t, f.call("GET", fmt.Sprintf("%s?id=%d", transferRoute, job), token, "", nil, nil), 0, &failed)
-		if failed.State != "failed" || !strings.Contains(failed.Message, "空间不足") {
-			t.Fatal("expected quota failure", failed)
-		}
-		f.transferAction(t, token, transfer.Request{ID: job, Action: "retry"})
 		run("scp", "", true, "source", target+":large")
 		run("scp", "", true, target+":large", "download")
 		check("download", large)

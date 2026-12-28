@@ -31,7 +31,7 @@ func (j *Job) canUseSSH() bool {
 	case "preparing", "pending":
 		return true
 	case "waiting", "running", "paused", "failed":
-		return j.approved()
+		return j.admitted()
 	}
 	return false
 }
@@ -196,7 +196,7 @@ func (s *SSHSession) receive(ctx context.Context, total int64, first *int, b []b
 		return err
 	}
 	j := &r.Job
-	if j.State != "running" || !j.approved() || j.Received != total {
+	if j.State != "running" || !j.admitted() || j.Received != total {
 		return errState
 	}
 	if len(b) == 0 {

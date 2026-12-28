@@ -98,9 +98,9 @@ func testOpenSSHTransfers(t *testing.T, addr *net.TCPAddr, host ssh.PublicKey, a
 		return client, remote
 	}
 	conn, remote := open()
-	for _, name := range []string{"unapproved.bin", "secret.bin", "second.bin"} {
-		if _, err := remote.Create(name); err == nil {
-			t.Fatal("unapproved upload or replay accepted", name)
+	for _, name := range []string{"new.bin", "secret.bin", "second.bin"} {
+		if _, err := remote.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC); err == nil {
+			t.Fatal("upload without a hard quota accepted", name)
 		}
 	}
 	must(os.Symlink(id, filepath.Join(dir.Path, "outside")))
@@ -114,6 +114,6 @@ func testOpenSSHTransfers(t *testing.T, addr *net.TCPAddr, host ssh.PublicKey, a
 	data, err := os.ReadFile(filepath.Join(dir.Path, "secret.bin"))
 	must(err)
 	if !bytes.Equal(data, body) {
-		t.Fatal("unapproved upload replaced original")
+		t.Fatal("denied upload replaced original")
 	}
 }

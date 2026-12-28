@@ -7,7 +7,7 @@
         <option v-for="(name, key) in states" :key="key" :value="key">{{ name }}</option>
       </select>
       <select v-if="admin" v-model="view" aria-label="审批视图">
-        <option value="all">全部申请</option><option value="pending">待我审批</option><option value="reviewed">已处理</option>
+        <option value="all">全部任务</option><option value="pending">待我审批</option><option value="reviewed">已处理</option>
       </select>
     </div>
     <article v-for="item in filtered.slice(0, limit)" :key="item.id" class="row task">
@@ -24,6 +24,7 @@
         <progress :value="progressValue(item)" max="1" />
         <small v-if="item.state === 'preparing'">{{ item.ownerId === actor ? '打开详情，复制 SSH 命令' : '等待申请人提交清单' }}</small>
         <small v-else-if="item.state === 'pending'">尚未传输</small>
+        <small v-else-if="item.state === 'waiting' && item.kind === 'workspace' && !item.approvedBy">{{ item.ownerId === actor ? '打开详情开始上传' : '等待本人上传' }}</small>
         <small v-else-if="item.state === 'waiting' && item.source === 'local'">{{ item.ownerId === actor ? '已批准，打开详情开始上传' : '已批准，等待申请人上传' }}</small>
         <small v-else>{{ displayBytes(item.received || 0) }} / {{ displayBytes(item.size) }}</small>
       </div>

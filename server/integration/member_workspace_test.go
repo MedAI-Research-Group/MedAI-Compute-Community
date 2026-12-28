@@ -80,7 +80,7 @@ func (f fileFixture) checkMemberWrites(t *testing.T, id, owner uint, name, token
 	if !listing.Writable {
 		t.Fatal("personal workspace read-only")
 	}
-	upload := func(filename, content string) *httptest.ResponseRecorder {
+	upload := func(actor, filename, content string) *httptest.ResponseRecorder {
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
 		part, err := form.CreateFormFile("file", filename)
@@ -93,16 +93,18 @@ func (f fileFixture) checkMemberWrites(t *testing.T, id, owner uint, name, token
 		if err := form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		return f.call("POST", f.query("upload", ""), token, form.FormDataContentType(), &body, nil)
+		return f.call("POST", f.query("upload", ""), actor, form.FormDataContentType(), &body, nil)
 	}
 	const sample = "private test data"
-	expectFileResponse(t, upload("sample.txt", sample), 7, nil)
-	f.approveUpload(t, token, dir, "sample.txt", []byte(sample))
-	up := upload("sample.txt", sample)
+	for _, actor := range []string{other, f.admin} {
+		expectFileResponse(t, upload(actor, "sample.txt", sample), 7, nil)
+	}
+	up := upload(token, "sample.txt", sample)
 	expectFileResponse(t, up, 0, nil)
-	expectFileResponse(t, upload("sample.txt", "overwrite"), 7, nil)
+	expectFileResponse(t, upload(token, "sample.txt", "overwrite"), 7, nil)
 	expectFileResponse(t, f.json("POST", transferRoute, token, workspaceUpload(dir, "sample.txt", []byte("overwrite"))), 7, nil)
 	f.checkFileAudit(t, up.Header().Get("X-Request-ID"), "file.upload", owner, "sample.txt", sample)
+	f.checkWorkspaceTransfer(t, token, dir, []byte(sample))
 	expectFileResponse(t, f.json("POST", f.query("mkdir", ""), token, map[string]string{"path": "results"}), 0, nil)
 	for _, target := range []string{"../outside", "/data/escape", "results/../escape"} {
 		expectFileResponse(t, f.json("POST", f.query("rename", ""), token, map[string]string{"path": "sample.txt", "target": target}), 7, nil)
@@ -149,10 +151,9 @@ func (f fileFixture) checkMemberWrites(t *testing.T, id, owner uint, name, token
 	set(2)
 	dockerOutput(t, "exec", name, "python3", "-c", "import os; f=open('/data/fill','wb'); os.posix_fallocate(f.fileno(),0,1100<<20)")
 	overflow := strings.Repeat("x", 65536)
-	f.approveUpload(t, token, dir, "overflow", []byte(overflow))
 	set(nil)
 	edit := map[string]string{"path": path, "content": "after cleanup"}
-	expectFileResponse(t, upload("overflow", overflow), 7, nil)
+	expectFileResponse(t, upload(token, "overflow", overflow), 7, nil)
 	res := f.json("PUT", f.query("content", ""), token, edit)
 	if msg := expectFileResponse(t, res, 7, nil); !strings.Contains(msg, "清理") {
 		t.Fatal(msg)

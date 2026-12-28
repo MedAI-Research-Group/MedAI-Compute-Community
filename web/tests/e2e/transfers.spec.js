@@ -73,6 +73,28 @@ test('公开发布和原始导入分开计数，详情随后台进度更新', as
 
 test.describe('成员传输', () => {
   test.use({ role: 'member' })
+  test('本地分片上传到本人工作目录，无需申请即可开始', async ({ page }) => {
+    const jobs = []
+    await open(page, jobs, (route, data) => {
+      expect(data).toMatchObject({ action: 'submit', kind: 'workspace', source: 'local', directoryId: 12,
+        destination: local.name, confirmed: false, reason: '', files: [manifest] })
+      jobs.push({ ...data, id: 13, ownerId: 1, state: 'waiting', size: 7 })
+      return ok(route, jobs[0])
+    })
+    await button(page, '新建传输').click()
+    await page.getByLabel('目标类型').selectOption('workspace')
+    await page.getByLabel('目标工作目录').selectOption('12')
+    await page.getByLabel('选择文件', { exact: true }).setInputFiles(local)
+    await expect(page.getByLabel('相对落点')).toHaveValue(local.name)
+    await expect(page.getByLabel('申请用途')).toHaveCount(0)
+    await expect(page.getByLabel(/已取得授权/)).toHaveCount(0)
+    await page.getByLabel('目标类型').selectOption('model')
+    await expect(button(page, '提交申请')).toBeDisabled()
+    await expect(page.getByLabel('申请用途')).toBeVisible()
+    await page.getByLabel('目标类型').selectOption('workspace')
+    await button(page, '创建传输').click()
+    await expect(button(page, '开始上传')).toBeEnabled()
+  })
   test('本地申请只登记摘要，待审可撤回', async ({ page }) => {
     const jobs = []
     const actions = []
@@ -192,7 +214,7 @@ test.describe('本地断点', () => {
     await button(page, '详情').click()
     const input = page.getByLabel('选择文件', { exact: true })
     await input.setInputFiles({ ...local, buffer: Buffer.from('1234567') })
-    await expect(page.getByText(/与申请清单不符/)).toBeVisible()
+    await expect(page.getByText(/与文件清单不符/)).toBeVisible()
     expect(calls).toEqual([])
     await input.setInputFiles(local)
     await button(page, '开始上传').click()

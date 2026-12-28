@@ -215,7 +215,7 @@ func transferChunk(c *gin.Context, actor uint) (any, error) {
 	c.Set("transferAction", "chunk")
 	j, err := transfer.Get(ctx, actor, false, id)
 	if err != nil || !j.AcceptsChunk(true, index, offset) {
-		return nil, errors.New("需先获得审批并开始同一任务")
+		return nil, errors.New("请确认任务已开始，且文件和分片位置与任务一致")
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, transfer.ChunkSize))
 	if err != nil {

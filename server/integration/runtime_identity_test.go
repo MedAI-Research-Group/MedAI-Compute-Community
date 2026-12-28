@@ -73,11 +73,10 @@ func (f fileFixture) checkPersonalFiles(t *testing.T, id uint, name, identity, o
 	if err := form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Even an administrator needs approval. The project-quota fixture covers
-	// approved uploads. Here the editor creates the file for the ownership check.
+	// This fixture has no hard quota. Direct uploads still require one.
 	upload := f.call("POST", f.query("upload", "web"), f.admin, form.FormDataContentType(), &body, nil)
-	if msg := expectFileResponse(t, upload, 7, nil); !strings.Contains(msg, "传输中心") {
-		t.Fatalf("expected upload approval guidance, got %q", msg)
+	if msg := expectFileResponse(t, upload, 7, nil); !strings.Contains(msg, "硬配额") {
+		t.Fatalf("expected quota guidance, got %q", msg)
 	}
 	expectFileResponse(t, f.change("POST", "create", map[string]string{"path": "web/input.txt"}), 0, nil)
 	expectFileResponse(t, f.change("PUT", "content", map[string]string{"path": "web/input.txt", "content": "input"}), 0, nil)

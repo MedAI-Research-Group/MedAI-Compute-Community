@@ -67,8 +67,10 @@ func (h *transfers) audit(name, action string, err error) error {
 		switch {
 		case storageReason != "":
 			reason = storageReason
-		case errors.Is(err, transfer.ErrLegacyUpload):
+		case errors.Is(err, filemanager.ErrExists):
 			result, reason = "denied", "transfer_denied"
+		case errors.Is(err, transfer.ErrUploadSpace):
+			reason = "quota_exceeded"
 		case errors.Is(err, instances.ErrStorageQuota):
 			result, reason = "denied", "storage_quota_unavailable"
 		case errors.Is(err, os.ErrPermission):
@@ -82,9 +84,6 @@ func (h *transfers) audit(name, action string, err error) error {
 func publicError(err error) error {
 	if err == nil || err == io.EOF {
 		return err
-	}
-	if errors.Is(err, transfer.ErrLegacyUpload) {
-		return transfer.ErrLegacyUpload
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return os.ErrNotExist
@@ -125,7 +124,7 @@ func (h *transfers) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 		return nil, h.audit(name, "transfer.upload", err)
 	}
 	actor, _, _ := GetUserFromPermissions(h.p)
-	u, err := transfer.OpenLegacy(r.Context(), actor, h.directory, name)
+	u, err := transfer.OpenWorkspaceUpload(r.Context(), actor, h.directory, name)
 	if err != nil {
 		return nil, h.audit(name, "transfer.upload", err)
 	}
@@ -136,7 +135,7 @@ type transferHandle struct {
 	h      *transfers
 	name   string
 	reader *os.File
-	upload *transfer.LegacyUpload
+	upload *transfer.WorkspaceUpload
 	mu     sync.Mutex
 	err    error
 }
@@ -174,9 +173,7 @@ func (t *transferHandle) Close() error {
 	if t.err == nil {
 		t.err = t.h.allowWrite()
 	}
-	if t.err == nil {
-		t.err = t.upload.Finish()
-	}
+	t.err = t.upload.Finish(t.err)
 	return t.h.audit(t.name, "transfer.upload", t.err)
 }
 

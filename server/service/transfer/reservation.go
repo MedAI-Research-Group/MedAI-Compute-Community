@@ -167,7 +167,7 @@ func (r *Record) checkCapacity(ctx context.Context) error {
 	return nil
 }
 
-func (r *Record) approve(ctx context.Context, actor uint) error {
+func (r *Record) reserve(ctx context.Context, actor uint) error {
 	j := &r.Job
 	if err := j.plan(ctx); err != nil {
 		return err
@@ -194,10 +194,18 @@ func (r *Record) approve(ctx context.Context, actor uint) error {
 	if exists, err := s.TransferExists(specFor(r)); err != nil || exists {
 		return errConflict
 	}
-	j.ApprovedBy = actor
+	// Only a pending application has an actual reviewer. A new self-service
+	// task goes straight to reservation without fabricating an approval.
+	if j.State == "pending" {
+		j.ApprovedBy = actor
+	}
 	deadline := time.Now().UTC().Add(retention)
 	j.ExpiresAt = &deadline
-	if j.Source == "ssh" {
+	if j.selfService() && j.Source == "local" {
+		j.transition(actor, "waiting", "工作目录已预留空间，可以开始上传")
+	} else if j.selfService() {
+		j.transition(actor, "running", "正在复制到本人的工作目录")
+	} else if j.Source == "ssh" {
 		j.transition(actor, "waiting", "已批准，等待源服务器通过 SSH 上传")
 	} else if j.Source == "local" {
 		j.transition(actor, "waiting", "已批准，请在原设备确认并开始传输")

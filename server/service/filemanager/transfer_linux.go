@@ -35,6 +35,9 @@ type PendingUpload struct {
 }
 
 func (s *Scope) BeginUpload(name string, exclusive bool) (*PendingUpload, error) {
+	if err := s.checkTransferDestination(TransferSpec{Destination: name}); err != nil {
+		return nil, err
+	}
 	name, err := s.normalize(name)
 	if err != nil {
 		return nil, err
@@ -71,6 +74,19 @@ func (s *Scope) BeginUpload(name string, exclusive bool) (*PendingUpload, error)
 
 func (u *PendingUpload) WriteAt(b []byte, offset int64) (int, error) {
 	return u.file.WriteAt(b, offset)
+}
+
+// A long upload can outlive a directory rename or an ownership change.
+func (u *PendingUpload) CheckParent(s *Scope, parent string) error {
+	current, err := s.Stat(parent)
+	if err != nil {
+		return err
+	}
+	original, err := u.dir.handle.Stat()
+	if err != nil || !os.SameFile(original, current) {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (u *PendingUpload) Finish(commit bool) error {

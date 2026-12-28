@@ -103,7 +103,7 @@ var (
 	errStore    = errors.New("暂时无法保存或读取传输记录")
 	errInvalid  = errors.New("请核实来源、文件清单、目标、用途和授权声明")
 	errConflict = errors.New("目标已存在或不可写，请重新确认落点或版本")
-	errCapacity = errors.New("硬配额未生效或剩余空间不足，请检查配额与已批准的预留")
+	errCapacity = errors.New("硬配额未生效或剩余空间不足，请检查配额与其他任务的预留")
 )
 
 func (j *Job) transition(actor uint, state, text string) {

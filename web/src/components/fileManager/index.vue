@@ -27,8 +27,9 @@
         <div v-if="canWrite" class="actions">
           <el-button size="small" @click="create(false)">新建文件</el-button>
           <el-button size="small" @click="create(true)">新建文件夹</el-button>
-          <el-button size="small" type="primary" :loading="uploading || openingTransfer" @click="workspace ? openTransfer() : uploadInput?.click()"><el-icon><Upload /></el-icon>上传</el-button>
-          <input v-if="!workspace" ref="uploadInput" type="file" multiple hidden @change="picked">
+          <el-button v-if="workspace" size="small" :disabled="uploading" :loading="openingTransfer" @click="openTransfer()">大文件或文件夹</el-button>
+          <el-button size="small" type="primary" :loading="uploading" @click="uploadInput?.click()"><el-icon><Upload /></el-icon>上传</el-button>
+          <input ref="uploadInput" type="file" multiple hidden @change="picked">
         </div>
         <span v-else-if="listing && !loading && !currentDirectoryFailed" class="access-note">{{ writable ? '当前目录只读' : '只读权限' }}</span>
         <span v-if="uploading" role="status" class="access-note">上传中 {{ uploadProgress }} · 每个请求上限 100 MiB</span>
@@ -44,7 +45,7 @@
         <div v-if="loading && !listing" class="file-empty" role="status">正在读取目录…</div>
         <div v-else-if="listing && !currentDirectoryFailed && !visibleEntries.length" class="file-empty">
           <span>{{ filter ? '没有匹配的文件' : '目录为空' }}</span>
-          <small v-if="canWrite && !filter">{{ workspace ? '拖入文件后，请在传输中心重新选择文件' : '拖拽文件到此处上传' }}</small>
+          <small v-if="canWrite && !filter">拖拽文件到此处上传</small>
         </div>
         <table v-else-if="listing && !currentDirectoryFailed">
           <thead><tr><th>名称</th><th>大小</th><th v-if="canWrite">操作</th></tr></thead>
@@ -278,9 +279,9 @@ function drop(event) {
   dragging.value = false
   const files = event.dataTransfer?.files
   if (!canWrite.value || !files?.length) return
-  if (workspace) {
-    ElMessage.info('请在传输中心重新选择文件或文件夹')
-    return openTransfer(null, files.length === 1 ? files[0] : null)
+  if (workspace && Array.from(event.dataTransfer.items || []).some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+    ElMessage.info('请在传输中心选择文件夹，无需审批')
+    return openTransfer()
   }
   upload(Array.from(files))
 }
@@ -292,6 +293,10 @@ function picked(event) {
 
 async function upload(files) {
   if (!canWrite.value || uploading.value || !files.length) return
+  if (workspace && files.length === 1 && files[0].size > uploadLimit) {
+    ElMessage.info('超过 100 MiB，请在传输中心重新选择文件进行分片上传，无需审批')
+    return openTransfer(null, files[0])
+  }
   uploading.value = true
   uploadRequest = new AbortController()
   const { signal } = uploadRequest
@@ -302,7 +307,7 @@ async function upload(files) {
       if (signal.aborted) return
       uploadProgress.value = (index + 1) + ' / ' + files.length
       if (file.size > uploadLimit) {
-        ElMessage.error(file.name + ' 超出 100 MiB 上传请求限制')
+        ElMessage.error(file.name + (workspace ? ' 超过 100 MiB，请使用“大文件或文件夹”上传' : ' 超出 100 MiB 上传请求限制'))
         continue
       }
       if ((await client.upload(destination, file, signal)).code === 0) uploaded++

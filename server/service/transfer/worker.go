@@ -115,7 +115,7 @@ func runJob(ctx context.Context, id uint) {
 		_ = r.cleanup(ctx)
 	case j.State == "verifying":
 		_ = r.finish(ctx)
-	case j.ExpiresAt != nil && !j.approved():
+	case j.ExpiresAt != nil && !j.admitted():
 		_ = r.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 	case j.ExpiresAt != nil && j.revoked(ctx):
 		_ = r.end(ctx, 0, "failed", "来源授权已撤销，请重新申请")

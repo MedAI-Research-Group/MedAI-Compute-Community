@@ -43,7 +43,7 @@
         :key="job.id" :job="job" :ssh="overview.ssh" :initial-code="issued?.id === job.id ? issued.code : ''"
         @consumed="issued = undefined" @reset="refresh" />
       <div class="facts">
-        <div><small>申请人</small>{{ job.owner }} #{{ job.ownerId }}</div>
+        <div><small>提交人</small>{{ job.owner }} #{{ job.ownerId }}</div>
         <div><small>来源</small>{{ sources[job.source] }} {{ job.sourceId ? '#' + job.sourceId : '' }} {{ job.sourcePath }}</div>
         <div><small>目标</small>{{ kinds[job.kind] }} · {{ job.kind === 'workspace' ? '#' + job.directoryId + ' ' + (job.destination || '指定落点') : (job.visibility === 'public' ? '公开' : '私有') + ' · ' + job.version }}</div>
         <div><small>提交时间</small>{{ localDateTime(job.submitted) }}</div>
@@ -53,16 +53,16 @@
         <div v-if="job.expiresAt"><small>进度保留至</small>{{ localDateTime(job.expiresAt) }}</div>
       </div>
       <details v-if="job.manifestRef" :open="!own(job)">
-        <summary>申请摘要</summary>
+        <summary>传输摘要</summary>
         <div class="facts">
           <div><small>来源标识</small><code>{{ job.sourceRef }}</code></div>
           <div><small>清单标识</small><code>{{ job.manifestRef }}</code></div>
           <div><small>目标标识</small><code>{{ job.destinationRef }}</code></div>
         </div>
-        <p class="hint">可与原申请比对，确认来源、清单或落点是否变化。私有路径仅申请人可见。</p>
+        <p class="hint">可与原任务比对，确认来源、清单或落点是否变化。私有路径仅提交人可见。</p>
       </details>
       <p v-if="job.description">{{ job.description }}</p>
-      <p>用途&emsp;{{ job.reason }}</p>
+      <p v-if="job.reason">用途&emsp;{{ job.reason }}</p>
       <p v-if="job.confirmed" class="hint">申请人已确认使用授权和脱敏要求。</p>
       <p v-if="job.priorId">关联申请 <button @click="detail(job.priorId)">#{{ job.priorId }}</button></p>
       <p v-if="job.rejection" role="alert">驳回原因&emsp;{{ job.rejection }}</p>
@@ -84,9 +84,9 @@
         <template v-if="job.source === 'local' && resumable">
           <template v-if="!uploading">
             <p v-if="matched">已核对原文件，准备就绪。</p>
-            <p v-else>请选择申请时的原文件或文件夹，平台将核对摘要。</p>
+            <p v-else>请选择创建任务时的原文件或文件夹，平台将核对摘要。</p>
             <LocalFiles :folder="!!job.folder" @select="select" />
-            <p v-if="chosen && !matched" role="alert">所选内容与申请清单不符，请重新选择。</p>
+            <p v-if="chosen && !matched" role="alert">所选内容与文件清单不符，请重新选择。</p>
             <button class="primary" :disabled="!matched || busy" @click="start">
               {{ job.state === 'waiting' ? '开始上传' : job.state === 'failed' ? '重试' : '继续上传' }}
             </button>
@@ -240,6 +240,10 @@ function submitted(item, selection) {
     return detail(item.id)
   }
   if (selection.local) cache.set(item.id, selection)
+  if (item.kind === 'workspace' && ['waiting', 'running'].includes(item.state)) {
+    ElMessage.success(item.state === 'waiting' ? '传输已创建，请点击“开始上传”' : '已开始复制到工作目录')
+    return detail(item.id)
+  }
   ElMessage.success('传输申请 #' + item.id + ' 已提交，等待管理员审批')
   back()
 }

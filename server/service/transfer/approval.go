@@ -96,6 +96,12 @@ func validateTarget(ctx context.Context, owner uint, admin bool, r *Request) err
 	return nil
 }
 
+// validateTarget and Inspect check both ends as the owner, even for admins.
+// Registered server sources still require review of the actual copy.
+func (r *Request) selfService() bool {
+	return r.Kind == "workspace" && (r.Source == "local" || r.Source == "workspace")
+}
+
 func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error) {
 	var u system.SysUser
 	if actor == 0 || global.GVA_DB.WithContext(ctx).First(&u, actor).Error != nil || !u.ComputeAccessEnabled() {
@@ -103,7 +109,10 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	}
 	r.ID, r.OwnerID, r.Action, r.Label, r.Profile, r.Path = 0, 0, "", "", "", ""
 	r.Name, r.Version, r.Reason = strings.TrimSpace(r.Name), strings.TrimSpace(r.Version), strings.TrimSpace(r.Reason)
-	if !r.Confirmed || r.Reason == "" || r.Name == "" || len(r.Name) > 255 || len(r.Reason) > 2000 || len(r.Description) > 8000 {
+	if !r.selfService() && (!r.Confirmed || r.Reason == "") {
+		return Job{}, errInvalid
+	}
+	if r.Name == "" || len(r.Name) > 255 || len(r.Reason) > 2000 || len(r.Description) > 8000 {
 		return Job{}, errInvalid
 	}
 	if r.PriorID != 0 {
@@ -156,6 +165,10 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		}
 	}
 	rec := Record{Key: uuid.NewString(), Job: Job{Request: r, Size: size, OwnerID: actor, Owner: u.Username, Submitted: time.Now().UTC()}}
+	if r.selfService() {
+		err = rec.reserve(ctx, actor)
+		return rec.Job, err
+	}
 	if r.Source == "ssh" {
 		if !rec.Job.authorized(ctx) {
 			return Job{}, errDenied
@@ -181,8 +194,8 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	return rec.Job, err
 }
 
-func (j *Job) approved() bool {
-	return j.ApprovedBy != 0 && j.ExpiresAt != nil && time.Now().Before(*j.ExpiresAt)
+func (j *Job) admitted() bool {
+	return (j.ApprovedBy != 0 || j.selfService()) && j.ExpiresAt != nil && time.Now().Before(*j.ExpiresAt)
 }
 
 func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error) {
@@ -204,7 +217,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		return Job{}, err
 	}
 	j := &rec.Job
-	if j.ExpiresAt != nil && !j.approved() && j.State != "verifying" {
+	if j.ExpiresAt != nil && !j.admitted() && j.State != "verifying" {
 		return *j, rec.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 	}
 	switch r.Action {
@@ -214,7 +227,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		}
 		switch r.Action {
 		case "approve":
-			err = rec.approve(ctx, actor)
+			err = rec.reserve(ctx, actor)
 			return *j, err
 		case "withdraw":
 			j.transition(actor, "withdrawn", "申请已撤回")
@@ -226,7 +239,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 			j.transition(actor, "rejected", "申请已驳回")
 		}
 	case "start", "retry":
-		if !j.approved() || j.State != "waiting" && j.State != "paused" && j.State != "failed" {
+		if !j.admitted() || j.State != "waiting" && j.State != "paused" && j.State != "failed" {
 			return Job{}, errState
 		}
 		j.transition(actor, "running", "传输已开始")
@@ -236,7 +249,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		}
 		j.transition(actor, "paused", "已暂停，保留已确认的进度")
 	case "cancel":
-		if !j.approved() || j.State == "verifying" {
+		if !j.admitted() || j.State == "verifying" {
 			return Job{}, errState
 		}
 		err = rec.end(ctx, actor, "cancelled", "传输已取消")
@@ -248,7 +261,7 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		if j.State == "done" {
 			return *j, nil
 		}
-		if j.State != "running" || !j.approved() {
+		if j.State != "running" || !j.admitted() {
 			return Job{}, errState
 		}
 		err = rec.finish(ctx)
