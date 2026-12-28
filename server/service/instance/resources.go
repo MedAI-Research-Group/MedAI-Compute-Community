@@ -311,9 +311,7 @@ func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeN
 			}
 			for i := range r.cards {
 				c := &r.cards[i]
-				if c.Verification == "passed" && c.Probe == "" && !c.Isolated &&
-					(c.Proof.Attempt != c.verifiedAttempt || c.verifiedAttempt != c.probeAttempt ||
-						(c.Proof.Policy == "single-v2" && c.verifiedAttempt == "")) {
+				if c.Verification == "passed" && c.Probe == "" && !c.Isolated && !c.matchesVerifiedAttempt() {
 					ApplyGPUControl(c, false, "failed", "")
 					c.ProbeFailure = "证明与管理器最新复验记录不符，需重新验证"
 				}

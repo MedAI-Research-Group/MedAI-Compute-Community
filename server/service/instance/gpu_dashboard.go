@@ -84,7 +84,7 @@ func RefreshDashboardGPUs(ctx context.Context) error {
 			}
 			requestable := sharingErr == nil && policyErr == nil && n.Reason == "" && pool.eligible(c.UUID, 0, false) &&
 				!slices.Contains(policy.ExemptIDs, c.instanceID) && idlePublicCard(c)
-			snapshot.Devices[c.UUID] = gpustatus.Device{State: state, InstanceID: c.instanceID, Requestable: requestable}
+			snapshot.Devices[c.UUID] = gpustatus.Device{State: state, InstanceID: c.instanceID, Requestable: requestable, NeedsVerification: c.Verification == "expired"}
 		}
 	}
 	if snapshot != nil {

@@ -27,8 +27,9 @@
           <span>{{ memory(card) }}</span>
         </div>
         <template v-if="card.state === 'idle'">
+          <p v-if="card.idleHint">{{ card.idleHint }}</p>
           <el-button v-if="canQueue && card.idleCandidate && card.nodeId" type="primary" plain :disabled="busy" @click="$emit('apply', card)">申请使用</el-button>
-          <p v-else>不符合闲置公共卡申请条件</p>
+          <p v-else-if="!card.idleHint">不符合闲置公共卡申请条件</p>
         </template>
       </article>
     </div>
@@ -54,7 +55,7 @@ const occupied = new Set(['occupied', 'idle', 'external'])
 const cards = computed(() => props.gpus.map(gpu => {
   const status = props.status?.[gpu.index]
   return { ...gpu, state: status?.state || 'unknown', owner: status?.owner, seconds: status?.seconds,
-    nodeId: status?.nodeId, idleCandidate: status?.idleCandidate }
+    nodeId: status?.nodeId, idleCandidate: status?.idleCandidate, idleHint: status?.idleHint }
 }))
 const counts = computed(() => {
   const totals = { free: 0, occupied: 0, reserved: 0, checking: 0, failed: 0, unavailable: 0, unknown: 0 }

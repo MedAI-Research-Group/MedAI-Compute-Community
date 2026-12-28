@@ -12,11 +12,12 @@ import (
 )
 
 type GPUOperation struct {
-	NodeID  uint   `json:"nodeId"`
-	UUID    string `json:"uuid"`
-	Action  string `json:"action"`
-	Reason  string `json:"reason"`
-	Confirm bool   `json:"confirm"`
+	returned bool
+	NodeID   uint   `json:"nodeId"`
+	UUID     string `json:"uuid"`
+	Action   string `json:"action"`
+	Reason   string `json:"reason"`
+	Confirm  bool   `json:"confirm"`
 }
 
 var errGPUControl = errors.New("无法核对设备或保存操作，请刷新后重试")

@@ -106,12 +106,13 @@ func TestIdleDemandDocker(t *testing.T) {
 	if err != nil || filepath.Dir(sandbox) != "/tmp" || !strings.HasPrefix(sandbox, "/tmp/medai-docker.") || tag == "" || os.Getenv("MEDAI_TEST_ISOLATED_NETWORK") != "1" || os.Getenv("DOCKER_HOST") != "unix:///var/run/docker.sock" || strings.TrimSpace(dockerOutput(t, "info", "--format", "{{.DockerRootDir}}")) != filepath.Join(sandbox, "data") {
 		t.Fatal("requires isolated disposable Docker runner")
 	}
-	for _, name := range []string{"switch", "protected"} {
-		t.Run(name, func(t *testing.T) { checkIdleDemandDocker(t, tag, name == "protected") })
+	for _, name := range []string{"switch", "protected", "expired", "rejected"} {
+		t.Run(name, func(t *testing.T) { checkIdleDemandDocker(t, tag, name) })
 	}
 }
 
-func checkIdleDemandDocker(t *testing.T, tag string, protected bool) {
+func checkIdleDemandDocker(t *testing.T, tag, scenario string) {
+	protected := scenario == "protected"
 	f := newFileFixture(t)
 	root := os.Getenv("MEDAI_TEST_PROJECT_ROOT")
 	if root != filepath.Join(filepath.Dir(os.TempDir()), "data/medai-quota-test") {
@@ -182,6 +183,10 @@ func checkIdleDemandDocker(t *testing.T, tag string, protected bool) {
 		}
 	}
 	candidate := seedDemandIdle(t, f, &node, source)
+	var verifier *net.UnixListener
+	if scenario == "expired" || scenario == "rejected" {
+		verifier = expireDemandProof(t)
+	}
 	pythonPID := func() string {
 		t.Helper()
 		for _, line := range strings.Split(dockerOutput(t, "top", id, "-eo", "pid,comm"), "\n") {
@@ -231,6 +236,24 @@ func checkIdleDemandDocker(t *testing.T, tag string, protected bool) {
 	}
 	select {
 	case released := <-stopped:
+		if verifier != nil {
+			if request.Status != "queued" || request.HeldAt != nil || decision.IdleDecision != "gpu_returned" || detail.Spec.GpuCount != 0 || detail.ContainerId == id {
+				t.Fatal("expired GPU must be returned but unavailable before verification")
+			}
+			checkDemandNotices(t, f, requester, "queue", "已到号", 0)
+			request = finishDemandProbe(t, f, verifier, request.ID, scenario == "expired")
+			if scenario == "rejected" {
+				if err := service.ProcessQueue(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.db.First(&request, request.ID).Error; err != nil || request.Status != "queued" || request.HeldAt != nil {
+					t.Fatal("failed verification released capacity", err)
+				}
+				checkDemandNotices(t, f, requester, "queue", "已到号", 0)
+				checkDemandNotices(t, f, original, "idle", "因其他成员申请用卡", 1)
+				return
+			}
+		}
 		if request.Status != "held" || request.HeldAt == nil || request.HeldAt.Before(released) {
 			t.Fatal("expected hold after Docker release", request.Status, request.HeldAt, released)
 		}
@@ -265,6 +288,92 @@ for name, expected in [("/tmp/environment.py", "marker = 37"), ("/data/state", "
     assert path.read_text().strip() == expected
     path.write_text("resumed")
     assert path.read_text() == "resumed"`)
+}
+
+func expireDemandProof(t *testing.T) *net.UnixListener {
+	t.Helper()
+	path := filepath.Join(os.TempDir(), "return-probe.sock")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	t.Setenv("MEDAI_GPU_VERIFIER_SOCKET", path)
+	t.Setenv("MEDAI_GPU_AUTO_VERIFY", "true")
+	proof := demandProof(t)
+	proof.Cards[0].PassedAt = time.Now().UTC().Add(-25 * time.Hour)
+	proof.Cards[0].ExpiresAt = proof.Cards[0].PassedAt.Add(24 * time.Hour)
+	writeGPUFixture(t, "", proof)
+	if err := service.RefreshDashboardGPUs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	card := service.DashboardGPUs().Devices[demandDevice]
+	if !card.Requestable || !card.NeedsVerification {
+		t.Fatal("expired public card is missing from dashboard applications")
+	}
+	return l
+}
+
+func demandProof(t *testing.T) service.GPUProof {
+	t.Helper()
+	raw, err := os.ReadFile(os.Getenv("MEDAI_GPU_PROOF_FILE"))
+	var proof service.GPUProof
+	if err != nil || json.Unmarshal(raw, &proof) != nil || len(proof.Cards) != 1 {
+		t.Fatal("missing GPU fixture", err)
+	}
+	return proof
+}
+
+// Emulate only the GPU verifier's socket and proof. The real queue must start
+// this handshake itself and must not expose capacity before the reply.
+func finishDemandProbe(t *testing.T, f fileFixture, l *net.UnixListener, id uint, pass bool) model.GPURequest {
+	t.Helper()
+	l.SetDeadline(time.Now().Add(5 * time.Second))
+	conn, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprintln(conn, "ready")
+	var probe service.GPUProbeRequest
+	if err := json.NewDecoder(conn).Decode(&probe); err != nil || probe.UUID != demandDevice || probe.Attempt == "" {
+		t.Fatal("missing automatic verification", err)
+	}
+	proof := demandProof(t)
+	card := &proof.Cards[0]
+	card.Attempt, card.PassedAt = probe.Attempt, time.Now().UTC()
+	card.ExpiresAt = card.PassedAt.Add(24 * time.Hour)
+	// Even a fresh file must not admit a member without a successful reply.
+	writeGPUFixture(t, "", proof)
+	if err := service.ProcessQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var request model.GPURequest
+	if err := f.db.First(&request, id).Error; err != nil || request.Status != "queued" || request.HeldAt != nil {
+		t.Fatal("premature hold during verification", err)
+	}
+	if pass {
+		refreshGPUProbeSample(t, conn)
+	} else {
+		conn.Close()
+	}
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+		var control model.GPUControl
+		if err := f.db.Where("attempt = ?", probe.Attempt).First(&control).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.First(&request, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if pass && control.VerifiedAttempt == probe.Attempt && request.Status == "held" ||
+			!pass && control.Probe == "failed" {
+			return request
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("automatic verification did not reach expected queue state")
+	return request
 }
 
 // Seed synthetic GPU verification, readings and historical observations.

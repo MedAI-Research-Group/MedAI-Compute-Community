@@ -5,7 +5,11 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"sync"
 	"time"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"go.uber.org/zap"
 )
 
 type gpuClockKey struct{}
@@ -56,6 +60,38 @@ func nextGPUCheck(c *GPUCard, now time.Time) time.Time {
 	return next
 }
 
+// The host verifier handles a single handshake at a time. Never wait for it
+// under provisionMu. Both the periodic and return paths recheck eligibility
+// after acquiring this lock.
+var automaticProbeMu sync.Mutex
+
+func automaticProbe(ctx context.Context, op GPUOperation) error {
+	automaticProbeMu.Lock()
+	defer automaticProbeMu.Unlock()
+	return ReverifyGPU(ctx, 0, op)
+}
+
+// A return outlives the HTTP request. A failed or interrupted verification
+// stays unavailable and the regular GPU check timer handles later retries.
+func verifyReturnedGPUs(node uint, devices []string) {
+	ctx := context.Background()
+	for _, id := range devices {
+		if !GPUChecksEnabled() {
+			return
+		}
+		op := GPUOperation{NodeID: node, UUID: id, Action: "verify", Reason: "闲置公共卡归还后自动复验", returned: true}
+		if err := automaticProbe(ctx, op); err != nil {
+			if !errors.Is(err, errProbeDeferred) {
+				global.GVA_LOG.Warn("闲置显卡归还后复验未通过", zap.Error(err))
+			}
+			continue
+		}
+		if err := ProcessQueue(ctx); err != nil {
+			global.GVA_LOG.Warn("复验后等待下轮队列调度", zap.Error(err))
+		}
+	}
+}
+
 // RunGPUChecks serializes probes without holding the admission lock during
 // socket I/O. A failed device must not prevent checks on its neighbours.
 func RunGPUChecks(ctx context.Context, clock func() time.Time) error {
@@ -89,7 +125,7 @@ func RunGPUChecks(ctx context.Context, clock func() time.Time) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := ReverifyGPU(ctx, 0, op); err != nil && !errors.Is(err, errProbeDeferred) {
+		if err := automaticProbe(ctx, op); err != nil && !errors.Is(err, errProbeDeferred) {
 			failures = append(failures, err)
 		}
 	}

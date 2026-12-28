@@ -22,9 +22,10 @@ const (
 )
 
 type Device struct {
-	State       string
-	InstanceID  uint
-	Requestable bool
+	State             string
+	InstanceID        uint
+	Requestable       bool
+	NeedsVerification bool
 }
 
 type Snapshot struct {
@@ -41,6 +42,7 @@ type Status struct {
 	Owner         string `json:"owner,omitempty"`
 	Seconds       *int64 `json:"seconds,omitempty"`
 	IdleCandidate string `json:"idleCandidate,omitempty"`
+	IdleHint      string `json:"idleHint,omitempty"`
 	NodeID        uint   `json:"nodeId,omitempty"`
 }
 
@@ -158,9 +160,21 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 				}
 				if run := s.IdleRun(a.ID); run != "" {
 					status.State = "idle"
-					if card.Requestable && status.Seconds != nil && !admin && viewer.BaseClaims.ID != a.OwnerID && !s.PrivatePools[viewer.BaseClaims.ID] {
+					switch {
+					case status.Seconds == nil:
+						// Do not disclose details outside the visible workspace.
+					case viewer.BaseClaims.ID == a.OwnerID:
+						status.IdleHint = "你已占用这张卡，可在实例管理中归还"
+					case admin:
+						status.IdleHint = "闲置公共卡申请仅对成员账号开放"
+					case s.PrivatePools[viewer.BaseClaims.ID]:
+						status.IdleHint = "贡献者账号使用自己的显卡池"
+					case card.Requestable:
 						status.IdleCandidate = CandidateToken(a, run)
 						status.NodeID = s.NodeID
+						if card.NeedsVerification {
+							status.IdleHint = "验证已过期，可先申请，归还后自动复验"
+						}
 					}
 				}
 			}
@@ -185,7 +199,7 @@ func ByIndex(cards []hostmetrics.GPU, states map[string]Status) map[int]Status {
 				status.State = "unknown"
 			case "idle":
 				status.State = "occupied"
-				status.IdleCandidate, status.NodeID = "", 0
+				status.IdleCandidate, status.NodeID, status.IdleHint = "", 0, ""
 			}
 		}
 		out[c.Index] = status

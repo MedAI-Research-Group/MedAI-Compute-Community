@@ -82,6 +82,9 @@ func beginProbe(ctx context.Context, actor uint, in GPUOperation) (GPUProbeReque
 	if actor == 0 && !automaticProbeDue(c, gpuNow(ctx)) {
 		return req, errProbeDeferred
 	}
+	if in.returned && (c.State != "expired" || c.Probe != "" || !c.matchesVerifiedAttempt() || !r.eligible(c.UUID, 0, false)) {
+		return req, errProbeDeferred
+	}
 	req = GPUProbeRequest{Environment: r.environment, UUID: c.UUID, Attempt: uuid.NewString()}
 	if c.Proof != nil {
 		req.Previous = c.Proof.Attempt

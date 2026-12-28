@@ -90,14 +90,17 @@ func TestDashboardGPU(t *testing.T) {
 	if view(peer)["uuid-a"].State != "idle" {
 		t.Fatal("missing idle state")
 	}
-	snap.Devices["uuid-a"] = Device{State: "allocated", InstanceID: 10, Requestable: true}
+	snap.Devices["uuid-a"] = Device{State: "allocated", InstanceID: 10, Requestable: true, NeedsVerification: true}
 	candidate := view(peer)["uuid-a"]
+	if candidate.IdleHint != "验证已过期，可先申请，归还后自动复验" || view(other)["uuid-a"].IdleHint != "" {
+		t.Fatal("verification notice must be scoped to eligible peers")
+	}
 	if candidate.IdleCandidate == "" || candidate.NodeID != 1 || view(owner)["uuid-a"].IdleCandidate != "" || view(other)["uuid-a"].IdleCandidate != "" {
 		t.Fatal("idle application must be scoped to a different member of the same workspace")
 	}
 	busy, zeroInt := 1, 0
 	changed := ByIndex([]hostmetrics.GPU{{UUID: "uuid-a", UtilizationPercent: &busy, MemoryUsedMiB: &zeroInt}}, view(peer))[0]
-	if changed.IdleCandidate != "" || changed.State != "occupied" {
+	if changed.IdleCandidate != "" || changed.IdleHint != "" || changed.State != "occupied" {
 		t.Fatal("new telemetry must revoke the idle application", changed)
 	}
 	snap.PrivatePools = map[uint]bool{peer.ID: true}

@@ -77,6 +77,43 @@ func TestIdleDemandFreeFirst(t *testing.T) {
 	f.request(t, m, "cancelled")
 }
 
+func TestIdleDemandExpiredProof(t *testing.T) {
+	for _, scenario := range []string{"free-first", "disabled", "wrong-attempt", "failed", "missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, in := demandFixture(t)
+			f.free(t, 2)
+			t.Setenv("MEDAI_GPU_VERIFIER_SOCKET", "unused.sock")
+			t.Setenv("MEDAI_GPU_AUTO_VERIFY", "true")
+			c := &f.proof.Cards[0]
+			c.PassedAt = time.Now().UTC().Add(-25 * time.Hour)
+			c.ExpiresAt = c.PassedAt.Add(24 * time.Hour)
+			switch scenario {
+			case "disabled":
+				t.Setenv("MEDAI_GPU_AUTO_VERIFY", "false")
+			case "wrong-attempt":
+				c.Attempt = "another-attempt"
+			case "failed":
+				c.Result = "failed"
+			case "missing":
+				f.proof.Cards = f.proof.Cards[1:]
+			}
+			writeGPUFixture(t, "", f.proof)
+			m := f.members[1]
+			if scenario != "free-first" {
+				f.change(t, m, in, 7)
+				return
+			}
+			f.change(t, m, in, 0)
+			f.request(t, m, "held")
+			checkDemandNotices(t, f.fileFixture, f.members[0].token, "idle", "归还", 0)
+			var probes int64
+			if err := f.db.Model(&model.GPUControlEvent{}).Count(&probes).Error; err != nil || probes != 0 {
+				t.Fatal("free capacity must not trigger a probe", err)
+			}
+		})
+	}
+}
+
 func TestIdleDemandProtectedQueue(t *testing.T) {
 	f, in := demandFixture(t)
 	first, second := f.members[1], f.members[2]

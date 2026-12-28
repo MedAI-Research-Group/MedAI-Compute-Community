@@ -42,6 +42,11 @@ type GPUCard struct {
 	verifiedAttempt string
 }
 
+func (c GPUCard) matchesVerifiedAttempt() bool {
+	return c.Proof != nil && c.Proof.Attempt == c.verifiedAttempt && c.verifiedAttempt == c.probeAttempt &&
+		(c.Proof.Policy != "single-v2" || c.verifiedAttempt != "")
+}
+
 var gpuUUID = regexp.MustCompile("^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
 var invalidGPU = errors.New("设备身份或采样格式异常")
 

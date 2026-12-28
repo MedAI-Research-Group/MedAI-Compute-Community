@@ -34,8 +34,11 @@ func (cap *nodeResources) idleCardFor(device string, instanceID uint) *GPUCard {
 }
 
 func idlePublicCard(c GPUCard) bool {
-	return c.State == "allocated" && c.instanceID != 0 && c.Engine && c.Health == "正常" && !c.Isolated &&
-		c.Probe == "" && c.Utilization == 0 && c.UsedMiB == 0
+	// An expired, previously successful check permits a request only. The
+	// normal inventory still excludes the card from every actual allocation.
+	return c.State == "allocated" && c.instanceID != 0 && c.Health == "正常" && !c.Isolated &&
+		c.Probe == "" && c.Utilization == 0 && c.UsedMiB == 0 &&
+		(c.Engine || c.Verification == "expired" && c.matchesVerifiedAttempt() && GPUChecksEnabled())
 }
 
 // Use exactly the dashboard's sample window and live workspace visibility.
@@ -212,6 +215,17 @@ func tryDemandRelease(ctx context.Context, db *gorm.DB, r *model.GPURequest, app
 		}}
 		status, reason = d.release(ctx)
 		if status == "released" {
+			// Only the committed CPU handoff authorizes a check. Include cards
+			// whose proof expired while the replacement was being prepared.
+			var expired []string
+			for _, id := range candidate.source.GPUDeviceIDs {
+				if c := cap.card(id); c != nil && c.Proof != nil && !time.Now().Before(c.Proof.ExpiresAt) {
+					expired = append(expired, id)
+				}
+			}
+			if len(expired) != 0 {
+				go verifyReturnedGPUs(r.NodeID, expired)
+			}
 			return true, nil
 		}
 	} else if ok {
@@ -249,6 +263,7 @@ func recordDemandDecision(tx *gorm.DB, r *model.GPURequest, a model.GPUAllocatio
 func (d *demandReview) publish(tx *gorm.DB) error {
 	d.published = *d.request
 	d.published.IdleCandidate = ""
+	d.published.Reason = "闲置显卡已归还，验证通过后按队列顺序分配"
 	a := d.allocation
 	if err := recordDemandDecision(tx, &d.published, a, "released", "gpu_returned"); err != nil {
 		return err

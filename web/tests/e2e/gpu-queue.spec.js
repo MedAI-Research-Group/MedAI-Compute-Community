@@ -29,7 +29,8 @@ test.describe('成员', () => {
     const posts = []
     const requests = []
     const gpus = [{ index: 3, name: 'L20', utilizationPercent: 0, memoryUsedMiB: 0, memoryTotalMiB: 46068 }]
-    const gpuStatus = { 3: { state: 'idle', nodeId: 9, idleCandidate: 'opaque-3' } }
+    const idleHint = '验证已过期，可先申请，归还后自动复验'
+    const gpuStatus = { 3: { state: 'idle', nodeId: 9, idleCandidate: 'opaque-3', idleHint } }
     await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
     const list = [
       { ID: 6, name: '异机', nodeId: 8, userId: 1 },
@@ -51,11 +52,14 @@ test.describe('成员', () => {
       return route.fulfill({ json: { code: 0, data: { requests } } })
     })
     await signIn(page)
-    await page.getByRole('article', { name: 'GPU 3' }).getByRole('button', { name: '申请使用' }).click()
+    const card = page.getByRole('article', { name: 'GPU 3' })
+    await expect(card).toContainText(idleHint)
+    await card.getByRole('button', { name: '申请使用' }).click()
     const drawer = page.getByRole('dialog', { name: 'GPU 排队与预约' })
     await expect(drawer).toContainText('优先分配空闲卡')
     await expect(drawer).toContainText('复核 GPU 3')
     await expect(drawer).toContainText('无需原使用者确认')
+    await expect(drawer).toContainText('归还后自动复验，通过后才能分配')
     await expect(drawer.getByLabel('预约时段')).toHaveCount(0)
     const target = drawer.getByLabel('目标实例')
     await expect(target.locator('option')).toHaveText(['请选择实例', '训练 (#7)'])

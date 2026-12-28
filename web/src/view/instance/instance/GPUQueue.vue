@@ -54,7 +54,7 @@
         <form v-if="!active || editing" @submit.prevent="save">
           <p v-if="candidate">
             节点 #{{ candidate.nodeId }} 优先分配空闲卡，不保证指定卡号。缺卡时立即复核 GPU {{ candidate.index }} 及所属实例，
-            无需原使用者确认。无法安全归还时继续排队，到号后按设置领取。
+            无需原使用者确认。验证已过期的显卡归还后自动复验，通过后才能分配。无法安全归还或复验未通过时继续排队，到号后按设置领取。
           </p>
           <p v-if="!editing && targetsError" role="alert">无法加载目标实例，请刷新队列重试。</p>
           <p v-else-if="!editing && !targets.length && loadTargets">{{ candidate ? '该节点' : '' }}暂无自己的实例，请先在实例管理中创建。</p>
