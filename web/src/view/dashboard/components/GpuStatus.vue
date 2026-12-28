@@ -10,7 +10,7 @@
       <article v-for="card in cards" :key="card.index" :class="card.state" :aria-label="'GPU ' + card.index">
         <header>
           <strong>{{ card.index }} · {{ card.name }}</strong>
-          <span class="badge">{{ labels[card.state] }}</span>
+          <span class="badge">{{ card.previous ? '上次' + labels[card.previous] : labels[card.state] }}</span>
         </header>
         <div class="assignment" v-if="occupied.has(card.state)">
           <strong>{{ card.owner || (card.state === 'external' ? '外部占用' : '已占用') }}</strong>
@@ -45,23 +45,26 @@ const props = defineProps({ gpus: { type: Array, required: true }, status: Objec
 defineEmits(['apply'])
 const labels = {
   free: '空闲', occupied: '使用中', external: '使用中', idle: '占用但闲置',
-  reserved: '已预留', checking: '复验中', failed: '复验失败', unavailable: '不可用', unknown: '待核实'
+  reserved: '已预留', checking: '复验中', failed: '复验失败', unavailable: '不可用', unknown: '待核实',
+  switching: '切换中', updating: '更新中'
 }
 const guidance = {
   free: '可申请', reserved: '暂不可申请', checking: '正在核验，暂不分配', failed: '暂停分配，等待重新核验',
-  unavailable: '暂停分配', unknown: '分配状态待核实'
+  unavailable: '暂停分配', unknown: '分配状态待核实',
+  switching: '正在切换实例配置', updating: '分配状态正在更新'
 }
 const occupied = new Set(['occupied', 'idle', 'external'])
 const cards = computed(() => props.gpus.map(gpu => {
   const status = props.status?.[gpu.index]
-  return { ...gpu, state: status?.state || 'unknown', owner: status?.owner, seconds: status?.seconds,
+  return { ...gpu, state: status?.state || 'unknown', previous: status?.state === 'updating' && status.previous,
+    owner: status?.owner, seconds: status?.seconds,
     nodeId: status?.nodeId, idleCandidate: status?.idleCandidate, idleHint: status?.idleHint }
 }))
 const counts = computed(() => {
-  const totals = { free: 0, occupied: 0, reserved: 0, checking: 0, failed: 0, unavailable: 0, unknown: 0 }
+  const totals = { free: 0, occupied: 0, switching: 0, updating: 0, reserved: 0, checking: 0, failed: 0, unavailable: 0, unknown: 0 }
   for (const { state } of cards.value) totals[occupied.has(state) ? 'occupied' : state]++
   return Object.entries(totals)
-    .filter(([state, count]) => count || (['free', 'occupied'].includes(state) && !totals.unknown))
+    .filter(([state, count]) => count || (['free', 'occupied'].includes(state) && !totals.unknown && !totals.updating && !totals.switching))
     .map(([state, count]) => ({ state, count, label: state === 'occupied' ? '占用' : labels[state] }))
 })
 
@@ -84,9 +87,9 @@ function memory({ memoryTotalMiB: total, memoryUsedMiB: used }) {
 .gpu-panel { container-type: inline-size; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--medai-text); }
 .free { --tone: var(--medai-success); --tint: var(--medai-success-bg); }
 .occupied, .external { --tone: var(--medai-primary); --tint: var(--medai-soft); }
-.idle, .reserved, .checking { --tone: var(--medai-warning); --tint: var(--medai-warning-bg); }
+.idle, .reserved, .checking, .switching { --tone: var(--medai-warning); --tint: var(--medai-warning-bg); }
 .unavailable, .failed { --tone: var(--medai-danger); --tint: var(--medai-danger-bg); }
-.unknown { --tone: var(--medai-muted); --tint: var(--medai-secondary); }
+.unknown, .updating { --tone: var(--medai-muted); --tint: var(--medai-secondary); }
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 14px; }
 .counts span { display: flex; align-items: center; gap: 6px; }
 .counts span::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }

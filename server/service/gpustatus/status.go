@@ -19,6 +19,8 @@ import (
 const (
 	idleWindow = 30 * time.Minute
 	maxGap     = 55 * time.Second
+	// Historical labels are display-only. They never extend the idle window.
+	dashboardHistory = 2 * time.Minute
 )
 
 type Device struct {
@@ -29,6 +31,8 @@ type Device struct {
 }
 
 type Snapshot struct {
+	Updating     bool
+	Switching    []string
 	At           time.Time
 	NodeID       uint
 	Devices      map[string]Device
@@ -39,6 +43,7 @@ type Snapshot struct {
 // Status is the only per-card object exposed to clients.
 type Status struct {
 	State         string `json:"state"`
+	Previous      string `json:"previous,omitempty"`
 	Owner         string `json:"owner,omitempty"`
 	Seconds       *int64 `json:"seconds,omitempty"`
 	IdleCandidate string `json:"idleCandidate,omitempty"`
@@ -88,6 +93,47 @@ type account struct {
 	ID                                 uint
 	SessionVersion                     uint64
 	NickName, ExternalSub, WorkspaceID string
+}
+
+// DashboardView may show a short history during a handoff or a missed probe.
+// No stale observation is a live free card or an invitation to reclaim one.
+// Owner information and application tokens come exclusively from View.
+func (s *Snapshot) DashboardView(db *gorm.DB, viewer *request.CustomClaims, now time.Time, workspace func(context.Context, string, uint64) string) (map[string]Status, error) {
+	if s == nil || viewer == nil || !viewer.CanUsePersonalTools() || now.Before(s.At) {
+		return nil, nil
+	}
+	age := now.Sub(s.At)
+	var err error
+	if !s.Updating && age <= maxGap {
+		var current map[string]Status
+		current, err = s.View(db, viewer, now, workspace)
+		if err == nil {
+			return current, nil
+		}
+	}
+	result := make(map[string]Status)
+	if age <= dashboardHistory {
+		for id, card := range s.Devices {
+			var previous string
+			switch card.State {
+			case "available":
+				previous = "free"
+			case "allocated", "external":
+				previous = "occupied"
+			case "reserved", "checking", "failed":
+				previous = card.State
+			case "unknown":
+				continue
+			default:
+				previous = "unavailable"
+			}
+			result[id] = Status{State: "updating", Previous: previous}
+		}
+	}
+	for _, id := range s.Switching {
+		result[id] = Status{State: "switching"}
+	}
+	return result, err
 }
 
 // Recheck active allocations and current group bindings on every request.
@@ -193,6 +239,10 @@ func ByIndex(cards []hostmetrics.GPU, states map[string]Status) map[int]Status {
 		}
 		if c.UtilizationPercent == nil || c.MemoryUsedMiB == nil || *c.UtilizationPercent != 0 || *c.MemoryUsedMiB != 0 {
 			switch status.State {
+			case "updating":
+				if status.Previous == "free" {
+					status.Previous = ""
+				}
 			case "free":
 				status.State = "unknown"
 			case "idle":

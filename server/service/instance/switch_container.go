@@ -67,6 +67,14 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if verifiedSwitchDevices(old.HostConfig.DeviceRequests, inst.GPUDeviceIDs) {
 		sourceGPUs = len(inst.GPUDeviceIDs)
 	}
+	// A stopped container's previous cards may now belong to someone else.
+	var sourceIDs []string
+	if run != "" {
+		sourceIDs = inst.GPUDeviceIDs
+	}
+	if len(sourceIDs)+len(ids) > 0 {
+		defer dashboardSwitch(node.ID, sourceIDs, ids)()
+	}
 	uid := runtimeIDBase + int(value(inst.UserId))
 	if run != "" {
 		// Run before creating a candidate or stopping any user process. The

@@ -61,7 +61,7 @@
           <h2 id="status-title">GPU 状态</h2>
           <span v-if="metrics" class="freshness" :class="{ stale: unavailable }" role="status">
             <span class="status-dot" :class="{ running: !unavailable }"></span>
-            {{ unavailable ? '更新中断' : '实时' }}
+            {{ unavailable ? '更新中断' : '硬件数据实时' }}
           </span>
           <GPUQueue v-if="canQueue" ref="queue" :rows="queueRows" :load-targets="loadTargets" @refresh="refresh" />
         </div>

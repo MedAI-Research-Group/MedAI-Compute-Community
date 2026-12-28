@@ -200,3 +200,58 @@ func TestStatusFollowsDeviceAcrossReordering(t *testing.T) {
 		t.Fatalf("unexpected device projection: %+v", got)
 	}
 }
+
+func TestDashboardTransition(t *testing.T) {
+	now := time.Now().UTC()
+	viewer := &request.CustomClaims{BaseClaims: request.BaseClaims{ID: 1, AuthorityId: system.MedAIAdminAuthority}}
+	s := &Snapshot{At: now, NodeID: 1, Updating: true, Switching: []string{"old", "new"},
+		Devices: map[string]Device{
+			"old":     {State: "allocated", InstanceID: 2},
+			"new":     {State: "available"},
+			"other":   {State: "allocated", InstanceID: 3, Requestable: true},
+			"spare":   {State: "available"},
+			"held":    {State: "reserved"},
+			"unknown": {State: "unknown"},
+		}}
+	// This path must work without waiting for the ledger or identity service.
+	view := func(age time.Duration) map[string]Status {
+		t.Helper()
+		out, err := s.DashboardView(nil, viewer, now.Add(age), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, age := range []time.Duration{time.Second, 71 * time.Second} {
+		got := view(age)
+		if got["old"] != (Status{State: "switching"}) || got["new"] != (Status{State: "switching"}) ||
+			got["other"] != (Status{State: "updating", Previous: "occupied"}) ||
+			got["spare"] != (Status{State: "updating", Previous: "free"}) ||
+			got["held"] != (Status{State: "updating", Previous: "reserved"}) || len(got) != 5 {
+			t.Fatal(got)
+		}
+		zero, busy := 0, 80
+		indexed := ByIndex([]hostmetrics.GPU{
+			{Index: 0, UUID: "spare", MemoryUsedMiB: &busy, UtilizationPercent: &zero},
+			{Index: 3, UUID: "new"}, {Index: 4, UUID: "other-device"},
+		}, got)
+		if len(indexed) != 2 || indexed[0].Previous != "" || indexed[3].State != "switching" {
+			t.Fatal(indexed)
+		}
+	}
+	if got := view(dashboardHistory + time.Second); len(got) != 2 || got["new"].State != "switching" {
+		t.Fatal("stale history", got)
+	}
+	viewer.AuthorityId = 0
+	if view(time.Second) != nil {
+		t.Fatal("unauthorized viewer")
+	}
+	viewer.AuthorityId = system.MedAIAdminAuthority
+	s.Updating, s.Switching = false, nil
+	if got := view(71 * time.Second); got["new"].Previous != "free" || got["old"].State != "updating" {
+		t.Fatal("missed refresh", got)
+	}
+	if len(view(dashboardHistory+time.Second)) != 0 || view(-time.Second) != nil {
+		t.Fatal("invalid time window")
+	}
+}

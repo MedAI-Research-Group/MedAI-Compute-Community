@@ -31,10 +31,11 @@ func (s *SystemApi) HostMetrics(c *gin.Context) {
 	sample := hostmetrics.Latest()
 	var gpuStatus map[int]gpustatus.Status
 	if age := time.Since(sample.SampledAt); len(sample.GPUs) > 0 && age >= 0 && age <= hostmetrics.MaxGPUSampleAge {
-		states, err := instance.DashboardGPUs().View(global.GVA_DB.WithContext(c.Request.Context()), utils.GetUserInfo(c), time.Now().UTC(), utils.PulseGPUWorkspace)
+		states, err := instance.DashboardGPUs().DashboardView(global.GVA_DB.WithContext(c.Request.Context()), utils.GetUserInfo(c), time.Now().UTC(), utils.PulseGPUWorkspace)
 		if err != nil {
 			global.GVA_LOG.Warn("读取 GPU 占用状态失败", zap.Error(err))
-		} else if states != nil {
+		}
+		if states != nil {
 			gpuStatus = gpustatus.ByIndex(sample.GPUs, states)
 		}
 	}

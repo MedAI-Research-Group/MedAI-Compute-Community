@@ -20,7 +20,6 @@ import (
 var dashboardUpdates sync.Once
 
 func Timer() {
-	dashboardUpdates.Do(func() { go instance.RunDashboardUpdates(context.Background()) })
 	go func() {
 		var option []cron.Option
 		option = append(option, cron.WithSeconds())
@@ -48,6 +47,12 @@ func Timer() {
 
 	// Reconcile existing containers immediately, including legacy restart policies.
 	reconcileContainers(context.Background())
+	dashboardUpdates.Do(func() {
+		if err := instance.RefreshDashboardGPUs(context.Background()); err != nil {
+			global.GVA_LOG.Warn("初始化首页 GPU 分配状态失败", zap.Error(err))
+		}
+		go instance.RunDashboardUpdates(context.Background())
+	})
 	if instance.GPUChecksEnabled() {
 		if _, err := gcron.AddSingleton(context.Background(), "0 */30 * * * *", func(ctx context.Context) {
 			if err := instance.RunGPUChecks(ctx, time.Now); err != nil {
@@ -107,9 +112,6 @@ func reconcileContainers(ctx context.Context) {
 	instance.CheckAllContainerStatusAndMetrics(ctx)
 	if err := instance.ReconcileGPURecalls(ctx); err != nil {
 		global.GVA_LOG.Warn("核对显卡收回和预留失败", zap.Error(err))
-	}
-	if err := instance.RefreshDashboardGPUs(ctx); err != nil {
-		global.GVA_LOG.Warn("刷新首页 GPU 分配状态失败", zap.Error(err))
 	}
 }
 

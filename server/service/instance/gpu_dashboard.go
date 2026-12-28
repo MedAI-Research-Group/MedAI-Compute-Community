@@ -4,17 +4,16 @@ import (
 	"context"
 	"os"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/gpustatus"
+	"go.uber.org/zap"
 )
 
 var dashboardGPUs atomic.Pointer[gpustatus.Snapshot]
 var dashboardChanges = make(chan struct{}, 1)
-var dashboardProbe sync.Mutex
 
 func DashboardGPUs() *gpustatus.Snapshot { return dashboardGPUs.Load() }
 
@@ -27,34 +26,85 @@ func requestDashboardUpdate() {
 	}
 }
 
+// Don't queue behind a handoff or spend the inventory timeout waiting for it.
+// This timer is independent of the container reconciliation loop.
 func RunDashboardUpdates(ctx context.Context) {
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-timer.C:
 		case <-dashboardChanges:
-			// The periodic health check retries and logs failed probes.
-			_ = RefreshDashboardGPUs(ctx)
 		}
+		delay := 30 * time.Second
+		if ok, err := tryDashboardRefresh(ctx); err != nil {
+			global.GVA_LOG.Warn("刷新首页 GPU 分配状态失败", zap.Error(err))
+			delay = 5 * time.Second
+		} else if !ok {
+			delay = 2 * time.Second
+		}
+		timer.Reset(delay)
 	}
 }
 
-// Serialize periodic and event-driven updates so an older observation
-// cannot overwrite a newer one.
-// A failed or ambiguous probe must not advertise capacity.
+func tryDashboardRefresh(ctx context.Context) (bool, error) {
+	previous := dashboardGPUs.Load()
+	if !provisionMu.TryLock() {
+		markDashboardUpdating(previous)
+		return false, nil
+	}
+	defer provisionMu.Unlock()
+	return true, refreshDashboardLocked(ctx)
+}
+
+// Replace only the snapshot we observed. An unlocked retry must never
+// overwrite a newer inventory or the devices of an ongoing handoff.
+func markDashboardUpdating(previous *gpustatus.Snapshot) {
+	if previous == nil || previous.Updating {
+		return
+	}
+	next := *previous
+	next.Updating = true
+	dashboardGPUs.CompareAndSwap(previous, &next)
+}
+
+// Called under provisionMu. The dashboard reads immutable snapshots without
+// the lock, including during preflight, layer transfer and rollback.
+func dashboardSwitch(node uint, source, target []string) func() {
+	next := gpustatus.Snapshot{NodeID: node}
+	if current := dashboardGPUs.Load(); current != nil && current.NodeID == node {
+		next = *current
+	}
+	next.Updating = true
+	next.Switching = slices.Concat(source, target)
+	dashboardGPUs.Store(&next)
+	return func() {
+		pending := next
+		pending.Switching = nil
+		dashboardGPUs.Store(&pending)
+		requestDashboardUpdate()
+	}
+}
+
 func RefreshDashboardGPUs(ctx context.Context) error {
-	dashboardProbe.Lock()
-	defer dashboardProbe.Unlock()
+	provisionMu.Lock()
+	defer provisionMu.Unlock()
+	return refreshDashboardLocked(ctx)
+}
+
+func refreshDashboardLocked(ctx context.Context) error {
 	if os.Getenv("MEDAI_GPU_INVENTORY_FILE") == "" {
 		dashboardGPUs.Store(nil)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	nodes, err := GPUInventory(ctx)
+	nodes, err := gpuInventoryLocked(ctx)
 	at := time.Now().UTC()
 	if err != nil {
-		dashboardGPUs.Store(nil)
+		markDashboardUpdating(dashboardGPUs.Load())
 		return err
 	}
 	var snapshot *gpustatus.Snapshot
