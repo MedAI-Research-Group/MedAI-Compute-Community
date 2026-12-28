@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,14 +66,25 @@ func RefreshDashboardGPUs(ctx context.Context) error {
 			dashboardGPUs.Store(nil)
 			return nil
 		}
-		snapshot = &gpustatus.Snapshot{At: at, NodeID: n.ID, Devices: make(map[string]gpustatus.Device)}
+		snapshot = &gpustatus.Snapshot{At: at, NodeID: n.ID, Devices: make(map[string]gpustatus.Device), PrivatePools: make(map[uint]bool)}
+		db := global.GVA_DB.WithContext(ctx)
+		owners, holds, sharingErr := gpuSharingRows(db, n.ID, at)
+		policy, policyErr := idlePolicy(db)
+		pool := nodeResources{owners: owners, holds: holds}
+		for _, row := range owners {
+			if row.OwnerID != 0 {
+				snapshot.PrivatePools[row.OwnerID] = true
+			}
+		}
 		for _, c := range n.Cards {
 			state := c.State
 			if state == "external" && c.Probe == "checking" && c.container == "" && !c.Isolated {
 				// The collector can see the verifier's own CUDA allocation.
 				state = "checking"
 			}
-			snapshot.Devices[c.UUID] = gpustatus.Device{State: state, InstanceID: c.instanceID}
+			requestable := sharingErr == nil && policyErr == nil && n.Reason == "" && pool.eligible(c.UUID, 0, false) &&
+				!slices.Contains(policy.ExemptIDs, c.instanceID) && idlePublicCard(c)
+			snapshot.Devices[c.UUID] = gpustatus.Device{State: state, InstanceID: c.instanceID, Requestable: requestable}
 		}
 	}
 	if snapshot != nil {

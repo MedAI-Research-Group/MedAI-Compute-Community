@@ -77,7 +77,7 @@
             <label class="check"><input v-model="draft.waitlist" type="checkbox" />时段冲突时加入候补，到点有空卡才可领取</label>
             <p>提交后校验整个时段。以“预约已确认”为准，冲突时可改期，候补不保证容量。</p>
           </template>
-          <template v-else>
+          <template v-else-if="!candidate">
             <p>仅暂时缺卡且符合资格时可排队。排队不扣运行资源，不会停止当前会话。</p>
             <label v-if="!state.admin" class="check"><input v-model="draft.shortJob" type="checkbox" />短任务，允许到点中断任务并关机</label>
             <template v-if="draft.shortJob">

@@ -66,6 +66,7 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		others = append(others, q)
 	}
 	changed := r.AllowBorrow != in.AllowBorrow || r.InstanceID != in.InstanceID || r.GPUs != in.GPUs || !sameTime(r.StartsAt, in.StartsAt) || !sameTime(r.EndsAt, in.EndsAt)
+		r.IdleCandidate, r.IdleAllocation, r.IdleDecision = "", 0, ""
 	if changed {
 		r.CreatedAt = now
 		r.Priority = false
@@ -150,7 +151,15 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		if err := checkComputeQuota(ctx, r.OwnerID, inst.ID, target); err != nil {
 			return err
 		}
-		if changed && !in.training && capacity.checkCapacity(target) == nil && bookingPeak(others, node.ID, now, r.EndsAt) == 0 {
+		if in.IdleCandidate != "" {
+			r.IdleCandidate = in.IdleCandidate
+			candidate, ok := resolveIdleCandidate(ctx, db, *r, capacity)
+			if !ok {
+				return errors.New("闲置卡状态或申请资格已变化，请刷新总览")
+			}
+			r.IdleAllocation = candidate.allocation.ID
+		}
+		if changed && !in.training && in.IdleCandidate == "" && capacity.checkCapacity(target) == nil && bookingPeak(others, node.ID, now, r.EndsAt) == 0 {
 			ahead := false
 			for _, q := range others {
 				if capacity.compete(q, *r) && q.Status == "queued" && (q.StartsAt == nil || !q.StartsAt.After(now)) {

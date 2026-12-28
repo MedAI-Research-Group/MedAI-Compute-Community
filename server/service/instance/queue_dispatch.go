@@ -98,6 +98,10 @@ func ProcessQueue(ctx context.Context) error {
 func ProcessQueueWithClock(ctx context.Context, clock func() time.Time) error {
 	provisionMu.Lock()
 	defer provisionMu.Unlock()
+	return processQueueLocked(ctx, clock)
+}
+
+func processQueueLocked(ctx context.Context, clock func() time.Time) error {
 	ctx = context.WithValue(ctx, gpuClockKey{}, clock)
 	now := gpuNow(ctx)
 	db := global.GVA_DB.WithContext(ctx)
@@ -257,6 +261,16 @@ func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time
 			}
 		}
 		if cap.checkCapacity(spec) != nil || cap.gpuUnavailable {
+			if r.IdleCandidate != "" && r.Status == "queued" && r.StartsAt == nil && !cap.gpuUnavailable && cap.gpuSlots(spec) < spec.GpuCount {
+				released, err := tryDemandRelease(ctx, db, r, inst, spec, cap, p)
+				if err != nil {
+					return err
+				}
+				if released {
+					// Re-run normal admission against verified post-switch capacity.
+					return dispatchOne(ctx, db, r, gpuNow(ctx), p, blocked)
+				}
+			}
 			if r.Status == "booked" {
 				r.Status = "queued"
 				r.Priority = true
@@ -302,6 +316,7 @@ func dispatchOne(ctx context.Context, db *gorm.DB, r *model.GPURequest, now time
 			deadline = r.EndsAt.Add(-6 * time.Minute)
 		}
 		r.Status = "held"
+		r.IdleCandidate = ""
 		r.HeldAt = &now
 		r.Deadline = &deadline
 		r.Extra = delta

@@ -242,6 +242,22 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 }
 
 func remainingResources(ctx context.Context, localNodes []computenode.ComputeNode, exclude uint) (map[int64]*nodeResources, error) {
+	remaining, err := resourcesBeforeQueue(ctx, localNodes, exclude)
+	if err != nil {
+		return nil, err
+	}
+	if err := reserveQueue(ctx, remaining, exclude); err != nil {
+		return nil, err
+	}
+	if exclude == 0 {
+		for _, r := range remaining {
+			reconcileInterruptedProbes(global.GVA_DB.WithContext(ctx), r, gpuNow(ctx))
+		}
+	}
+	return remaining, nil
+}
+
+func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeNode, exclude uint) (map[int64]*nodeResources, error) {
 	db := global.GVA_DB.WithContext(ctx)
 	remaining := make(map[int64]*nodeResources, len(localNodes))
 	for index := range localNodes {
@@ -383,13 +399,5 @@ func remainingResources(ctx context.Context, localNodes []computenode.ComputeNod
 		}
 	}
 	reserveSwitchPreviews(remaining, exclude)
-	if err := reserveQueue(ctx, remaining, exclude); err != nil {
-		return nil, err
-	}
-	if exclude == 0 {
-		for _, r := range remaining {
-			reconcileInterruptedProbes(db, r, gpuNow(ctx))
-		}
-	}
 	return remaining, nil
 }

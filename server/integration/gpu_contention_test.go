@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,11 +29,11 @@ type contender struct {
 	token     string
 }
 
-func newContentionFixture(t *testing.T, count int) contentionFixture {
+func newContentionFixture(t *testing.T, count int, overrides ...func(http.ResponseWriter, *http.Request) bool) contentionFixture {
 	t.Helper()
 	f := contentionFixture{fileFixture: newFileFixture(t)}
 	t.Setenv("MEDAI_FEISHU_APP_ID", "")
-	f.node = mockGPUNode(t, f.fileFixture)
+	f.node = mockGPUNode(t, f.fileFixture, overrides...)
 	if err := f.db.Model(&computenode.ComputeNode{}).Where("id = ?", f.node).Update("gpu_count", 8).Error; err != nil {
 		t.Fatal(err)
 	}

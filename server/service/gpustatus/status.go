@@ -4,6 +4,8 @@ package gpustatus
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"time"
 
@@ -20,23 +22,35 @@ const (
 )
 
 type Device struct {
-	State      string
-	InstanceID uint
+	State       string
+	InstanceID  uint
+	Requestable bool
 }
 
 type Snapshot struct {
-	At      time.Time
-	NodeID  uint
-	Devices map[string]Device
-	idle    map[uint]bool
+	At           time.Time
+	NodeID       uint
+	Devices      map[string]Device
+	PrivatePools map[uint]bool
+	idle         map[uint]string
 }
 
 // Status is the only per-card object exposed to clients.
 type Status struct {
-	State   string `json:"state"`
-	Owner   string `json:"owner,omitempty"`
-	Seconds *int64 `json:"seconds,omitempty"`
+	State         string `json:"state"`
+	Owner         string `json:"owner,omitempty"`
+	Seconds       *int64 `json:"seconds,omitempty"`
+	IdleCandidate string `json:"idleCandidate,omitempty"`
+	NodeID        uint   `json:"nodeId,omitempty"`
 }
+
+// The fingerprint identifies an observation, never grants permission.
+func CandidateToken(a model.GPUAllocation, run string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%d/%d/%s/%s", a.NodeID, a.ID, a.InstanceID, a.OwnerID, a.Device, run))))
+}
+
+// IdleRun is empty when the latest continuous window is not idle.
+func (s *Snapshot) IdleRun(allocation uint) string { return s.idle[allocation] }
 
 // MeasureIdle runs once per inventory refresh, independently of viewer count.
 // A gap, a different run or a nonzero sample starts a new observation window.
@@ -46,7 +60,7 @@ func (s *Snapshot) MeasureIdle(db *gorm.DB) error {
 	if err := db.Where("allocation_id IN (?) AND at BETWEEN ? AND ?", active, s.At.Add(-idleWindow-2*maxGap), s.At).Order("allocation_id, at").Find(&samples).Error; err != nil {
 		return err
 	}
-	s.idle = make(map[uint]bool)
+	s.idle = make(map[uint]string)
 	var prev model.GPUReading
 	var start time.Time
 	for _, r := range samples {
@@ -58,7 +72,11 @@ func (s *Snapshot) MeasureIdle(db *gorm.DB) error {
 		} else if start.IsZero() {
 			start = r.At
 		}
-		s.idle[r.AllocationID] = !start.IsZero() && r.At.Sub(start) >= idleWindow && s.At.Sub(r.At) <= maxGap
+		if !start.IsZero() && r.At.Sub(start) >= idleWindow && s.At.Sub(r.At) <= maxGap {
+			s.idle[r.AllocationID] = r.Run
+		} else {
+			delete(s.idle, r.AllocationID)
+		}
 		prev = r
 	}
 	return nil
@@ -138,8 +156,12 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 					seconds := int64(now.Sub(a.StartedAt) / time.Second)
 					status.Seconds = &seconds
 				}
-				if s.idle[a.ID] {
+				if run := s.IdleRun(a.ID); run != "" {
 					status.State = "idle"
+					if card.Requestable && status.Seconds != nil && !admin && viewer.BaseClaims.ID != a.OwnerID && !s.PrivatePools[viewer.BaseClaims.ID] {
+						status.IdleCandidate = CandidateToken(a, run)
+						status.NodeID = s.NodeID
+					}
 				}
 			}
 		}
@@ -163,6 +185,7 @@ func ByIndex(cards []hostmetrics.GPU, states map[string]Status) map[int]Status {
 				status.State = "unknown"
 			case "idle":
 				status.State = "occupied"
+				status.IdleCandidate, status.NodeID = "", 0
 			}
 		}
 		out[c.Index] = status

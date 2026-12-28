@@ -90,6 +90,53 @@ func TestDashboardGPU(t *testing.T) {
 	if view(peer)["uuid-a"].State != "idle" {
 		t.Fatal("missing idle state")
 	}
+	snap.Devices["uuid-a"] = Device{State: "allocated", InstanceID: 10, Requestable: true}
+	candidate := view(peer)["uuid-a"]
+	if candidate.IdleCandidate == "" || candidate.NodeID != 1 || view(owner)["uuid-a"].IdleCandidate != "" || view(other)["uuid-a"].IdleCandidate != "" {
+		t.Fatal("idle application must be scoped to a different member of the same workspace")
+	}
+	busy, zeroInt := 1, 0
+	changed := ByIndex([]hostmetrics.GPU{{UUID: "uuid-a", UtilizationPercent: &busy, MemoryUsedMiB: &zeroInt}}, view(peer))[0]
+	if changed.IdleCandidate != "" || changed.State != "occupied" {
+		t.Fatal("new telemetry must revoke the idle application", changed)
+	}
+	snap.PrivatePools = map[uint]bool{peer.ID: true}
+	if view(peer)["uuid-a"].IdleCandidate != "" {
+		t.Fatal("contributor must not apply for a public card")
+	}
+	snap.PrivatePools = nil
+	for _, test := range []struct {
+		field string
+		value any
+	}{
+		{"utilization", 1.0}, {"memory", 0.01}, {"memory", nil}, {"run", "another-run"},
+	} {
+		row := readings[10]
+		check(db.Model(&model.GPUReading{}).Where("allocation_id = ? AND at = ?", row.AllocationID, row.At).Update(test.field, test.value).Error)
+		check(snap.MeasureIdle(db))
+		if view(peer)["uuid-a"].State != "occupied" {
+			t.Fatal("observation did not restart", test)
+		}
+		check(db.Save(&readings[10]).Error)
+	}
+	snap.At = now.Add(56 * time.Second)
+	check(snap.MeasureIdle(db))
+	if snap.IdleRun(a.ID) != "" {
+		t.Fatal("stale reading counted as idle")
+	}
+	snap.At = now
+	for _, shift := range []time.Duration{25 * time.Second, 26 * time.Second} {
+		moved := readings[10]
+		check(db.Delete(&moved).Error)
+		moved.At = moved.At.Add(shift)
+		check(db.Create(&moved).Error)
+		check(snap.MeasureIdle(db))
+		if (snap.IdleRun(a.ID) != "") != (shift == 25*time.Second) {
+			t.Fatal("wrong 55-second sampling boundary", shift)
+		}
+		check(db.Delete(&moved).Error)
+		check(db.Create(&readings[10]).Error)
+	}
 	check(db.Delete(&readings[10]).Error)
 	check(snap.MeasureIdle(db))
 	if view(peer)["uuid-a"].State != "occupied" {

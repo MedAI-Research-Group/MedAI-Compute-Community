@@ -12,11 +12,13 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
 type QueueInput struct {
-	AllowBorrow                                bool `json:"allowBorrow,omitempty"`
+	IdleCandidate                              string `json:"idleCandidate,omitempty" binding:"max=64"`
+	AllowBorrow                                bool   `json:"allowBorrow,omitempty"`
 	minutes                                    int
 	training                                   bool
 	Action                                     string
@@ -218,6 +220,9 @@ func ChangeQueue(ctx context.Context, uid uint, admin bool, in QueueInput) error
 	if uid == 0 || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 100 {
 		return errQueueChanged
 	}
+	if in.IdleCandidate != "" && (in.Action != "join" || in.StartsAt != nil || in.EndsAt != nil || in.ShortJob || admin || len(in.IdleCandidate) != 64) {
+		return errQueueChanged
+	}
 	payload, _ := json.Marshal(in)
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(payload))
 	var prior model.QueueCommand
@@ -302,7 +307,7 @@ func ChangeQueue(ctx context.Context, uid uint, admin bool, in QueueInput) error
 	default:
 		return errQueueChanged
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		if in.Action != "claim" {
 			if err := saveRequest(tx, &r); err != nil {
 				return errQueueChanged
@@ -314,4 +319,12 @@ func ChangeQueue(ctx context.Context, uid uint, admin bool, in QueueInput) error
 		}
 		return nil
 	})
+	// The receipt is durable. A transient dispatch error leaves the request
+	// queued for the regular sweep, so do not invite a second submission.
+	if err == nil && in.IdleCandidate != "" {
+		if dispatchErr := processQueueLocked(ctx, time.Now); dispatchErr != nil {
+			global.GVA_LOG.Warn("闲置卡申请已受理，等待下轮调度", zap.Uint("request", r.ID), zap.Error(dispatchErr))
+		}
+	}
+	return err
 }

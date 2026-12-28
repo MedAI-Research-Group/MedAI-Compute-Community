@@ -3,6 +3,10 @@ package instance
 import "time"
 
 type GPURequest struct {
+	IdleCandidate    string `json:"-" gorm:"size:64"`
+	IdleAllocation   uint   `json:"-"`
+	IdleDecision     string `json:"-" gorm:"size:64"`
+	IdleClaim        *uint  `json:"-" gorm:"uniqueIndex"`
 	OwnerSubject     string `json:"-" gorm:"size:100"`
 	WorkspaceID      string `json:"-" gorm:"size:128"`
 	TrainingWaitlist bool   `json:"-"`

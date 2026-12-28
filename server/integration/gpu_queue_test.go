@@ -29,7 +29,7 @@ func TestGPUQueue(t *testing.T) {
 	_, member := f.tokenFor(t, 9002)
 	expectFileResponse(t, f.json("POST", endpoint, member, map[string]any{"action": "policy", "requestId": "deny", "policy": map[string]int{"fairHours": 2, "starveMinutes": 15, "maxCards": 2}}), 7, nil)
 }
-func mockGPUNode(t *testing.T, f fileFixture) uint {
+func mockGPUNode(t *testing.T, f fileFixture, overrides ...func(http.ResponseWriter, *http.Request) bool) uint {
 	t.Helper()
 	const expired = "GPU-12345678-aaaa-aaaa-aaaa-123456789abd"
 	const uuid = "GPU-12345678-aaaa-aaaa-aaaa-123456789abc"
@@ -53,6 +53,11 @@ func mockGPUNode(t *testing.T, f fileFixture) uint {
 	digest := strings.Repeat("a", 64)
 	daemon := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		for _, handle := range overrides {
+			if handle(w, r) {
+				return
+			}
+		}
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/_ping"):
 			w.Header().Set("API-Version", "1.45")
