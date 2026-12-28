@@ -12,6 +12,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/modeldelivery"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"golang.org/x/sys/unix"
@@ -185,12 +186,17 @@ func TestModelProjectQuota(t *testing.T) {
 	}
 	var review modellibrary.Review
 	expectFileResponse(t, f.json("POST", "/models/reviews", member, modellibrary.Application{VersionID: v.ID, Source: "synthetic", License: "CC0", Purpose: "training", Restrictions: "none"}), 0, &review)
-	decide := func(op string, code int) {
+	decide := func(op string) {
 		t.Helper()
-		expectFileResponse(t, f.json("POST", "/models/reviews/decision", admin, map[string]any{"id": review.ID, "action": op}), code, nil)
+		expectFileResponse(t, f.json("POST", "/models/reviews/decision", admin, map[string]any{"id": review.ID, "action": op, "background": true}), 0, nil)
+		modellibrary.ProcessPublications(t.Context(), f.db, modeldelivery.WithPublicSpace)
 	}
 	pubRoot, release := fill("public", 0, public)
-	decide("approve", 7)
+	decide("approve")
+	if rows, err := modellibrary.Reviews(f.db); err != nil || len(rows) != 1 || rows[0].Status != "failed" ||
+		!strings.Contains(rows[0].Reason, "配额") || rows[0].FileCount != len(v.Files) || len(rows[0].Files) != 0 {
+		t.Fatalf("failed review should retain counts without exposing files: %+v %v", rows, err)
+	}
 	if len(list(other)) != 0 {
 		t.Fatal("failed publication leaked to another member")
 	}
@@ -203,9 +209,9 @@ func TestModelProjectQuota(t *testing.T) {
 	}
 	release()
 	baseline := used(public)
-	decide("retry", 0)
+	decide("retry")
 	published := used(public)
-	decide("approve", 0)
+	decide("approve")
 	catalog := list(other)
 	if published < baseline+uint64(len(data)) || used(public) != published || used(private) != charged || len(catalog) != 1 || len(catalog[0].Versions) != 1 {
 		t.Fatal("incorrect public project accounting or duplicate publication")

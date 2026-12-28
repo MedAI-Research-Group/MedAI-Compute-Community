@@ -1,7 +1,6 @@
 package instance
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"mime"
@@ -189,17 +188,6 @@ func (*InstanceApi) ModelReviewFile(c *gin.Context) {
 	c.DataFromReader(http.StatusOK, size, "application/octet-stream", f, nil)
 }
 
-func withModelSpace(ctx context.Context, size int64, publish func(context.Context, string) error) error {
-	return transfer.WithPublicSpace(ctx, size, func(ctx context.Context) error {
-		scope, err := instance.TransferTarget(ctx, "public", 0, 0)
-		if err != nil {
-			return err
-		}
-		defer scope.Close()
-		return publish(ctx, scope.LibraryRoot())
-	})
-}
-
 func (*InstanceApi) DecideModelReview(c *gin.Context) {
 	if !modelAdmin(c) {
 		response.NoPermission(c)
@@ -208,6 +196,7 @@ func (*InstanceApi) DecideModelReview(c *gin.Context) {
 	var in struct {
 		ID             uint
 		Action, Reason string
+		Background     bool
 	}
 	if !modelInput(c, &in) {
 		return
@@ -219,6 +208,11 @@ func (*InstanceApi) DecideModelReview(c *gin.Context) {
 		return
 	}
 	c.Set("modelDecision", in.Action)
-	err := lib.Decide(c.Request.Context(), db, utils.GetUserID(c), in.ID, in.Action, in.Reason, withModelSpace)
+	var err error
+	if in.Background && (in.Action == "approve" || in.Action == "retry") {
+		err = lib.QueuePublication(db, utils.GetUserID(c), in.ID, in.Action)
+	} else {
+		err = lib.Decide(c.Request.Context(), db, utils.GetUserID(c), in.ID, in.Action, in.Reason, modeldelivery.WithPublicSpace)
+	}
 	modelResult(c, gin.H{}, err)
 }

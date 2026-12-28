@@ -77,6 +77,9 @@ type Review struct {
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 	Files        []File    `json:"files,omitempty" gorm:"-"`
+	FileCount    int       `json:"fileCount,omitempty" gorm:"-"`
+	Stage        string    `json:"stage,omitempty" gorm:"-"`
+	Copied       int64     `json:"copied" gorm:"-"`
 	Size         int64     `json:"size"`
 }
 

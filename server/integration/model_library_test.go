@@ -137,7 +137,16 @@ func TestModelLibrary(t *testing.T) {
 	}
 	post("", member, review, 0, &r)
 	decision["id"], decision["action"] = r.ID, "approve"
-	post("/decision", f.admin, decision, 7, nil)
+	decision["background"] = true
+	post("/decision", member, decision, 7, nil)
+	post("/decision", f.admin, decision, 0, nil)
+	post("/decision", f.admin, decision, 0, nil)
+	url = fmt.Sprintf("/models/reviews/file?id=%d&path=%s", r.ID, file.Path)
+	expectFileResponse(t, f.call("GET", url, f.admin, "", nil, nil), 7, nil)
+	if get(member)[0].Versions[0].ReviewStatus != "publishing" || len(get(other)) != 0 {
+		t.Fatal("background decision must only queue the reviewed version")
+	}
+	modellibrary.ProcessPublications(t.Context(), f.db, modeldelivery.WithPublicSpace)
 	if len(get(other)) != 0 || get(member)[0].Versions[0].ReviewStatus != "failed" {
 		t.Fatal("incomplete publication exposed")
 	}

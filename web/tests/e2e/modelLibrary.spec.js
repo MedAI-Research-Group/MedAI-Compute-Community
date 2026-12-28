@@ -296,10 +296,15 @@ for (const width of [1440, 390]) {
     test.use({ role: 'admin', viewport: { width, height: 900 } })
 
     test('审核指定版本后收回核验链接，发布失败可重试', async ({ page }) => {
-      const review = { id: 51, name: personal.name, version: 'v1', files, size: 256, status: 'pending', ...application }
+      const review = { id: 51, name: personal.name, version: 'v1', files, fileCount: 1, size: 256, status: 'pending', ...application }
       await page.route('**/api/models/reviews', route => reply(route, [review]))
       await page.route('**/api/models/reviews/decision', route => {
-        review.status = review.status === 'pending' ? 'failed' : 'published'
+        delete review.files
+        if (review.status === 'pending') {
+          Object.assign(review, { status: 'failed', reason: '公开库配额不足' })
+        } else {
+          Object.assign(review, { status: 'publishing', reason: '', stage: 'copying', copied: 128 })
+        }
         return reply(route, review)
       })
       await openLibrary(page, [shared])
@@ -317,10 +322,19 @@ for (const width of [1440, 390]) {
         await button(queue, label).click()
         const request = page.waitForRequest('**/api/models/reviews/decision')
         await button(page, '确认发布').click()
-        expect((await request).postDataJSON()).toMatchObject({ id: 51, action })
+        expect((await request).postDataJSON()).toMatchObject({ id: 51, action, background: true })
         await expect(link).toHaveCount(0)
+        await expect(queue).toContainText('1 个文件')
+        if (action === 'approve') await expect(queue).toContainText('公开库配额不足')
       }
-      await expect(queue).toContainText('已公开')
+      await expect(queue).toContainText('已复制 128 B / 256 B')
+      await expect(queue.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
+      await expect(button(queue, '重试发布')).toHaveCount(0)
+      await page.reload()
+      await button(page, '审核公开申请').click()
+      await expect(queue).toContainText('正在复制模型')
+      review.status = 'published'
+      await expect(queue).toContainText('已公开', { timeout: 10000 })
       await expect(button(queue, '重试发布')).toHaveCount(0)
     })
 

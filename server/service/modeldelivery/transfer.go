@@ -17,6 +17,17 @@ import (
 	"gorm.io/gorm"
 )
 
+func WithPublicSpace(ctx context.Context, size int64, publish func(context.Context, string) error) error {
+	return transfer.WithPublicSpace(ctx, size, func(ctx context.Context) error {
+		scope, err := instance.TransferTarget(ctx, "public", 0, 0)
+		if err != nil {
+			return lib.ErrStorage
+		}
+		defer scope.Close()
+		return publish(ctx, scope.LibraryRoot())
+	})
+}
+
 func delivery(ctx context.Context, j *transfer.Job) (lib.Delivery, error) {
 	var d lib.Delivery
 	if j == nil || j.Kind != "model" || j.OwnerID == 0 || !j.Confirmed || j.Extract {

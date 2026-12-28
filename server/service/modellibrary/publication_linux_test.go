@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/checkpoint"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	lib "github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
@@ -23,6 +24,67 @@ func collection(t *testing.T, scope instance.DatasetVisibility, owner uint) stri
 	}
 	defer s.Close()
 	return s.LibraryRoot()
+}
+
+func TestBackgroundModelPublication(t *testing.T) {
+	db, root := library(t)
+	if err := db.AutoMigrate(&system.SysOperationRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EVAL_DATASETS_ROOT", root)
+	private := collection(t, instance.DatasetPrivate, 7)
+	public := collection(t, instance.DatasetPublic, 0)
+	task := example()
+	task.ApprovedBy, task.Verified = 99, true
+	task.Destination, _ = lib.Plan(db, task)
+	putWeight(t, filepath.Join(private, task.Destination))
+	id, err := lib.Register(t.Context(), db, task, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := lib.Apply(db, 7, lib.Application{VersionID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	if err := lib.QueuePublication(db.WithContext(request), 99, r.ID, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	disconnect()
+	check := func(status, stage string) {
+		t.Helper()
+		rows, err := lib.Reviews(db)
+		if err != nil || len(rows) != 1 || rows[0].Status != status || rows[0].Stage != stage ||
+			rows[0].FileCount != 1 || len(rows[0].Files) != 0 {
+			t.Fatalf("unexpected review %+v %v", rows, err)
+		}
+	}
+	check("publishing", "queued")
+	worker, stop := context.WithCancel(t.Context())
+	defer stop()
+	lib.ProcessPublications(worker, db, func(context.Context, int64, func(context.Context, string) error) error {
+		check("publishing", "checking")
+		stop()
+		return worker.Err()
+	})
+	check("publishing", "queued")
+	partial := filepath.Join(public, ".models", "review-1")
+	putWeight(t, partial)
+	count := 0
+	space := func(ctx context.Context, size int64, fn func(context.Context, string) error) error {
+		count++
+		if _, err := os.Stat(partial); !os.IsNotExist(err) || size != 3 {
+			t.Fatal("interrupted copy still charged", err, size)
+		}
+		return fn(ctx, public)
+	}
+	lib.ProcessPublications(t.Context(), db, space)
+	check("published", "")
+	lib.ProcessPublications(t.Context(), db, space)
+	if count != 1 {
+		t.Fatal("duplicate publication")
+	}
 }
 
 func TestModelPublicationIsolation(t *testing.T) {

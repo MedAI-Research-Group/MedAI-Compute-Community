@@ -10,14 +10,22 @@
       <p v-if="item.purpose">用途&emsp;{{ item.purpose }}</p>
       <p v-if="item.restrictions">限制&emsp;{{ item.restrictions }}</p>
       <p v-if="item.reason">原因&emsp;{{ item.reason }}</p>
-      <ModelFiles :files="item.files" :size="item.size" :review-id="item.status === 'pending' && busyId !== item.id ? item.id : undefined" />
+      <ModelFiles v-if="item.status === 'pending' && item.files?.length" :files="item.files" :size="item.size"
+        :review-id="busyId !== item.id ? item.id : undefined" />
+      <p v-else>模型文件 · <template v-if="item.fileCount">{{ item.fileCount }} 个文件 · </template>{{ displayBytes(item.size) }}</p>
       <p v-if="busyId === item.id" role="status">{{ progress }}</p>
+      <div v-else-if="item.status === 'publishing'" class="progress">
+        <p role="status">{{ stages[item.stage] || '正在后台发布' }}，可以关闭页面。</p>
+        <p>已复制 {{ displayBytes(item.copied || 0) }} / {{ displayBytes(item.size) }}</p>
+        <el-progress :percentage="item.size ? Math.min(100, Math.floor((item.copied || 0) * 100 / item.size)) : 0"
+          aria-label="模型复制进度" />
+      </div>
       <template v-else-if="item.status === 'pending'">
         <p>展开清单可下载核验文件，审核结束后访问权限收回。</p>
         <el-button type="primary" :disabled="!!busyId || loading" @click="decide(item, 'approve')">批准公开</el-button>
         <el-button :disabled="!!busyId || loading" @click="decide(item, 'reject')">驳回</el-button>
       </template>
-      <template v-else-if="['failed', 'publishing'].includes(item.status)">
+      <template v-else-if="item.status === 'failed'">
         <el-button type="primary" :disabled="!!busyId || loading" @click="decide(item, 'retry')">重试发布</el-button>
         <el-button :disabled="!!busyId || loading" @click="decide(item, 'terminate')">终止发布</el-button>
       </template>
@@ -26,9 +34,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { decideModelReview, listModelReviews } from '@/api/modelLibrary'
+import { displayBytes } from '@/utils/hostFormat'
 import ModelFiles from './ModelFiles.vue'
 import ReviewStatus from './ReviewStatus.vue'
 
@@ -39,18 +48,44 @@ const loading = ref(false)
 const error = ref('')
 const busyId = ref()
 const progress = ref('')
+const stages = {
+  queued: '等待后台发布', checking: '正在检查公开库配额', source: '正在校验私有原件',
+  copying: '正在复制模型', verifying: '正在校验公开副本', permissions: '正在设置只读权限', registering: '正在登记公开版本'
+}
+
+let timer
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(timer)
+})
+
+function scheduleRefresh() {
+  clearTimeout(timer)
+  if (!disposed && reviews.value.some(item => item.status === 'publishing')) {
+    timer = setTimeout(load, 3000)
+  }
+}
 
 async function load() {
   if (loading.value) return
+  clearTimeout(timer)
   loading.value = true
   error.value = ''
-  reviews.value = []
   try {
     const res = await listModelReviews()
-    if (res.code === 0) reviews.value = res.data || []
-    else error.value = res.msg || '读取申请失败'
+    if (res.code !== 0) {
+      error.value = res.msg || '读取申请失败'
+      return
+    }
+    const active = new Set(reviews.value.filter(item => item.status === 'publishing').map(item => item.id))
+    reviews.value = res.data || []
+    if (reviews.value.some(item => active.has(item.id) && item.status !== 'publishing')) emit('change')
+  } catch {
+    error.value = '读取申请失败，请刷新申请查看最新状态'
   } finally {
     loading.value = false
+    scheduleRefresh()
   }
 }
 
@@ -72,13 +107,19 @@ async function decide(item, action) {
     if (!ok) return
   }
   busyId.value = item.id
-  progress.value = action === 'approve' || action === 'retry' ? '正在发布公开副本，文件较大时请耐心等待。' : '正在保存审核结果…'
+  clearTimeout(timer)
+  const background = action === 'approve' || action === 'retry'
+  progress.value = background ? '正在提交后台发布任务…' : '正在保存审核结果…'
   try {
-    const res = await decideModelReview({ id: item.id, action, reason })
-    if (res.code === 0) ElMessage.success('审核操作已提交')
-    await load()
-    emit('change')
+    const res = await decideModelReview({ id: item.id, action, reason, background })
+    if (res.code === 0) {
+      ElMessage.success(background ? '已提交后台发布，可以关闭页面' : '审核操作已提交')
+      item.files = undefined
+      if (background) item.status = 'publishing'
+      else emit('change')
+    }
   } finally {
+    await load()
     busyId.value = undefined
   }
 }
@@ -88,4 +129,5 @@ async function decide(item, action) {
 article { margin-top: 16px; padding: 16px; overflow-wrap: anywhere; border: 1px solid var(--el-border-color-light); border-radius: 12px; }
 h3 { margin: 0 0 12px; }
 p { margin: 6px 0; line-height: 1.6; white-space: pre-wrap; }
+.progress { margin-top: 12px; color: var(--el-text-color-regular); }
 </style>

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -28,7 +29,6 @@ type Application struct {
 var (
 	activeReviewStates = []string{"pending", "publishing", "failed"}
 	errDecision        = Message("审核状态已变化，请刷新后重试")
-	errPublication     = Message("公开发布失败，请核对公开配额、文件、模型名称和版本后重试或终止")
 )
 
 func Apply(db *gorm.DB, owner uint, in Application) (Review, error) {
@@ -69,16 +69,42 @@ func Reviews(db *gorm.DB) ([]Review, error) {
 	if err := db.Order("id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	byVersion := make(map[uint][]*Review)
+	var ids []uint
 	for i := range rows {
-		if rows[i].Status == "pending" {
-			var v Version
-			if err := db.Select("files").Where("model_id = ?", rows[i].ModelID).First(&v, rows[i].VersionID).Error; err != nil {
-				return nil, err
-			}
-			rows[i].Files = v.Files
+		r := &rows[i]
+		if r.Status == "failed" && r.Reason == "公开发布失败，请核对公开配额、文件、模型名称和版本后重试或终止" {
+			r.Reason = "旧版未记录具体失败原因。原申请已保留，可直接重试发布。"
 		}
+		if r.Status == "publishing" {
+			r.Stage = "queued"
+			if p, ok := progressByReview.Load(r.ID); ok {
+				r.Stage, r.Copied = p.(*publicationProgress).snapshot()
+			}
+		}
+		if _, ok := byVersion[r.VersionID]; !ok {
+			ids = append(ids, r.VersionID)
+		}
+		byVersion[r.VersionID] = append(byVersion[r.VersionID], r)
 	}
-	return rows, nil
+	// Keep the count for historical receipts, without exposing file names
+	// or checksums once the reviewer loses access.
+	var versions []Version
+	err := db.Unscoped().Select("id", "model_id", "files", "deleted_at").Where("id IN ?", ids).
+		FindInBatches(&versions, 32, func(_ *gorm.DB, _ int) error {
+			for _, v := range versions {
+				for _, r := range byVersion[v.ID] {
+					if r.ModelID == v.ModelID {
+						r.FileCount = len(v.Files)
+						if r.Status == "pending" && !v.DeletedAt.Valid {
+							r.Files = v.Files
+						}
+					}
+				}
+			}
+			return nil
+		}).Error
+	return rows, err
 }
 
 func reviewed(db *gorm.DB, r Review) (Version, string, error) {
@@ -206,16 +232,61 @@ func Decide(ctx context.Context, db *gorm.DB, actor, id uint, action, reason str
 		}
 		return nil
 	}
-	if r.Status == "publishing" || r.Status == "failed" {
-		// Reclaim an interrupted copy before admission counts its blocks.
-		cleanUnpublished(r.ID)
-	}
-	err := space(ctx, r.Size, func(ctx context.Context, publicRoot string) error { return publish(ctx, db, r, publicRoot) })
+	return runPublication(ctx, db, r, space)
+}
+
+func runPublication(ctx context.Context, db *gorm.DB, r Review, space PublicSpace) error {
+	// Reclaim an interrupted copy before admission counts its blocks.
+	cleanUnpublished(r.ID)
+	progress := &publicationProgress{stage: "checking"}
+	progressByReview.Store(r.ID, progress)
+	defer progressByReview.Delete(r.ID)
+	err := space(ctx, r.Size, func(ctx context.Context, publicRoot string) error {
+		return publish(ctx, db, r, publicRoot, progress)
+	})
 	if err != nil {
-		db.WithContext(context.WithoutCancel(ctx)).Model(&Review{}).Where("id = ? AND status = ?", r.ID, "publishing").Updates(map[string]any{"status": "failed", "reason": errPublication.Error()})
-		return errPublication
+		if ctx.Err() != nil {
+			// Leave the durable claim intact for the next worker scan.
+			return ctx.Err()
+		}
+		stage, _ := progress.snapshot()
+		reason := publicationFailure(stage, err)
+		res := db.WithContext(context.WithoutCancel(ctx)).Model(&Review{}).Where("id = ? AND status = ?", r.ID, "publishing").Updates(map[string]any{"status": "failed", "reason": reason.Error()})
+		if res.Error != nil || res.RowsAffected != 1 {
+			return errDecision
+		}
+		return reason
 	}
 	return nil
+}
+
+func publicationFailure(stage string, err error) Message {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "发布中断，请重试发布"
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return "公开库磁盘空间或配额不足，请释放空间后重试"
+	case errors.Is(err, os.ErrPermission):
+		return "无法读写模型目录，请管理员检查存储权限"
+	case errors.Is(err, ErrConflict), errors.Is(err, gorm.ErrDuplicatedKey):
+		return ErrConflict
+	case errors.Is(err, ErrDenied), errors.Is(err, ErrContent):
+		return "私有模型版本不可用或文件与清单不符，请核对原版本"
+	case errors.Is(err, ErrStorage):
+		return ErrStorage
+	}
+	switch stage {
+	case "checking":
+		return "无法为模型预留公开库空间，请检查硬配额和可用容量"
+	case "verifying":
+		return "公开副本校验失败，未发布，请重试"
+	case "registering":
+		return "公开版本登记失败，请刷新后核对发布状态"
+	case "permissions":
+		return "公开副本只读权限设置失败，请检查存储权限"
+	default:
+		return "复制模型文件失败，请检查存储读写状态后重试"
+	}
 }
 
 func cleanUnpublished(id uint) {
@@ -229,7 +300,8 @@ func cleanUnpublished(id uint) {
 	}
 }
 
-func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
+func publish(ctx context.Context, db *gorm.DB, r Review, root string, progress *publicationProgress) error {
+	progress.setStage("source")
 	v, src, err := reviewed(db, r)
 	if err != nil {
 		return err
@@ -237,6 +309,7 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
 	if _, err = VerifyDirectory(ctx, src, v.Files); err != nil {
 		return ErrContent
 	}
+	progress.setStage("copying")
 	name := fmt.Sprintf("review-%d", r.ID)
 	store := filepath.Join(root, ".models")
 	if err = os.Mkdir(store, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -260,16 +333,19 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
 		}
 	}()
 	for _, file := range v.Files {
-		if err = copyFile(ctx, src, dest, file); err != nil {
+		if err = copyFile(ctx, src, dest, file, progress); err != nil {
 			return err
 		}
 	}
+	progress.setStage("verifying")
 	if _, err = VerifyDirectory(ctx, dest, v.Files); err != nil {
 		return err
 	}
+	progress.setStage("permissions")
 	if err = grantRead(dest); err != nil {
 		return err
 	}
+	progress.setStage("registering")
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var public Model
 		q := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("visibility = ? AND owner_id = 0 AND name = ?", "public", r.Name).Take(&public)
@@ -278,7 +354,16 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
 			if e := tx.Create(&public).Error; e != nil {
 				return e
 			}
-		} else if q.Error != nil || public.OriginID != r.ModelID {
+		} else if q.Error != nil {
+			return q.Error
+		} else if public.OriginID != r.ModelID {
+			return ErrConflict
+		}
+		var existing int64
+		if e := tx.Model(&Version{}).Where("model_id = ? AND version = ?", public.ID, r.Version).Count(&existing).Error; e != nil {
+			return e
+		}
+		if existing != 0 {
 			return ErrConflict
 		}
 		copy := Version{ModelID: public.ID, Version: r.Version, TaskKey: name, Directory: name, Files: v.Files, Size: v.Size, Source: r.Source, ReadyAt: time.Now().UTC()}
@@ -294,7 +379,7 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
 	return err
 }
 
-func copyFile(ctx context.Context, src, dst string, file File) error {
+func copyFile(ctx context.Context, src, dst string, file File, progress *publicationProgress) error {
 	path := filepath.Join(dst, file.Path)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -308,7 +393,8 @@ func copyFile(ctx context.Context, src, dst string, file File) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.CopyN(filemanager.PublicationWriter(ctx, out), contextReader{ctx, f}, file.Size)
+	writer := progressWriter{filemanager.PublicationWriter(ctx, out), progress}
+	_, err = io.CopyN(writer, contextReader{ctx, f}, file.Size)
 	if err == nil {
 		err = out.Sync()
 	}
