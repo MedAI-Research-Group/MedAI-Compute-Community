@@ -17,6 +17,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/datasetlibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"github.com/google/uuid"
@@ -73,16 +74,18 @@ func TestPrivateTransferJointMounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer scope.Close()
+	private := 2000000 + uint32(owner)
+	// Earlier fixtures use the same project ID on this disposable filesystem.
+	waitProjectUsage(t, scope, private, 0)
 	used := func() uint64 {
 		t.Helper()
-		limit, n, err := scope.ProjectQuota(2000000+uint32(owner), 0)
+		limit, n, err := scope.ProjectQuota(private, 0)
 		if err != nil || limit != 1 {
 			t.Fatalf("private quota: limit=%d err=%v", limit, err)
 		}
 		return n
 	}
 	upload := func(kind, path string) string {
-		t.Helper()
 		data := bytes.Repeat([]byte(kind+"-v1:"), 1<<16)
 		digest := fmt.Sprintf("%x", sha256.Sum256(data))
 		before := used()
@@ -118,9 +121,24 @@ func TestPrivateTransferJointMounts(t *testing.T) {
 		}
 		chunk(member, half, len(data), 0)
 		done := action(member, "finish", "done")
+		// XFS can still charge the unlinked verification receipt. Compare
+		// against both live libraries before testing idempotent delivery.
+		collection, err := instance.TransferTarget(t.Context(), "private", owner, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, err := collection.Usage(t.Context())
+		collection.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitProjectUsage(t, scope, private, live.DiskBytes)
 		after := used()
-		if after < before+uint64(len(data)) || done.Result == "" || action(member, "finish", "done").Result != done.Result || used() != after {
-			t.Fatalf("%s delivery or accounting mismatch", kind)
+		if after != live.DiskBytes || after < before+uint64(len(data)) {
+			t.Fatalf("%s accounting mismatch: before=%d after=%d live=%d", kind, before, after, live.DiskBytes)
+		}
+		if done.Result == "" || action(member, "finish", "done").Result != done.Result || used() != after {
+			t.Fatalf("%s duplicate delivery changed the result or quota", kind)
 		}
 		return digest
 	}
