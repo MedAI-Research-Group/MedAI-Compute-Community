@@ -57,16 +57,18 @@
 
     <div class="grid status-grid" :class="{ 'many-gpus': metrics?.gpus.length > 4 }">
       <section class="medai-card card" aria-labelledby="status-title">
-        <div class="card-heading">
+        <div class="card-heading gpu-heading">
           <h2 id="status-title">GPU 状态</h2>
           <span v-if="metrics" class="freshness" :class="{ stale: unavailable }" role="status">
             <span class="status-dot" :class="{ running: !unavailable }"></span>
             {{ unavailable ? '更新中断' : '实时' }}
           </span>
+          <GPUQueue v-if="canQueue" ref="queue" :rows="queueRows" :load-targets="loadTargets" @refresh="refresh" />
         </div>
         <p v-if="!metrics" class="summary">{{ unavailable ? '暂时无法读取 GPU 状态' : '正在读取 GPU 状态…' }}</p>
         <p v-else-if="!metrics.gpus.length" class="summary">暂未检测到独立 GPU（安装 NVIDIA 驱动后自动显示）</p>
-        <GpuStatus v-else :gpus="metrics.gpus" :status="unavailable ? undefined : metrics.gpuStatus" />
+        <GpuStatus v-else :gpus="metrics.gpus" :status="unavailable ? undefined : metrics.gpuStatus"
+          :can-queue="canQueue" :busy="queue?.busy" @apply="queue.open($event)" />
       </section>
 
       <section class="medai-card card" aria-labelledby="host-title">
@@ -140,7 +142,10 @@
 
 <script setup>
 import IdleActivity from '@/view/instance/instance/IdleActivity.vue'
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, shallowRef } from 'vue'
+import GPUQueue from '@/view/instance/instance/GPUQueue.vue'
+import { getInstanceList } from '@/api/instance/instance'
+import { getSharing } from '@/api/instance/gpuSharing'
 import { useIntersectionObserver } from '@vueuse/core'
 import { Coin, Cpu, DataBoard, Odometer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -156,6 +161,23 @@ import MemberContainers from './components/memberContainers.vue'
 
 const TrafficChart = defineAsyncComponent(() => import('./components/TrafficChart.vue'))
 const user = useUserStore()
+const canQueue = computed(() => user.canManageInstances || user.canCreateInstances)
+const queue = ref(null)
+const queueRows = ref([])
+const sharing = ref(null)
+provide('gpuSharing', sharing)
+
+async function loadTargets() {
+  const userId = user.userInfo.ID
+  const [instances, report] = await Promise.all([
+    getInstanceList({ page: 1, pageSize: 0, userId }), getSharing()
+  ])
+  if (instances.code !== 0 || report.code !== 0 || userId !== user.userInfo.ID) return false
+  queueRows.value = (instances.data.list || []).filter(row => row.userId === userId)
+  sharing.value = report.data
+  return true
+}
+
 const panelUrl = 'http://' + window.location.hostname + ':10086/medai'
 const createLink = { name: 'instance', query: { create: '1' } }
 const modes = [{ id: 'network', label: '流量' }, { id: 'disk', label: '磁盘 IO' }]
@@ -337,6 +359,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
 .monitoring-grid { grid-template-columns: minmax(0, 1fr); }
 .monitoring-grid.with-containers { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); }
 .card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; margin-bottom: 12px; }
+.gpu-heading { flex-wrap: wrap; }
 .freshness { color: var(--medai-success); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
 .freshness.stale { color: var(--medai-warning); }
 .resource-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(9px, 1.1cqi, 16px); }

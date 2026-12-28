@@ -1,4 +1,4 @@
-import { expect, signIn, test } from './fixtures.js'
+import { expect, metrics, signIn, test } from './fixtures.js'
 
 const queued = { id: 31, version: 2, instanceId: 7, gpus: 1, status: 'queued', position: 3, ahead: 2, reason: '节点暂时缺卡' }
 
@@ -23,6 +23,71 @@ async function openQueue(page, requests = [], respond = () => ({ code: 0 }), adm
 
 test.describe('成员', () => {
   test.use({ role: 'member' })
+
+  for (const width of [1440, 390]) test('从闲置公共卡申请同节点实例并在刷新后管理队列 ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const posts = []
+    const requests = []
+    const gpus = [{ index: 3, name: 'L20', utilizationPercent: 0, memoryUsedMiB: 0, memoryTotalMiB: 46068 }]
+    const gpuStatus = { 3: { state: 'idle', nodeId: 9, idleCandidate: 'opaque-3' } }
+    await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
+    const list = [
+      { ID: 6, name: '异机', nodeId: 8, userId: 1 },
+      { ID: 7, name: '训练', nodeId: 9, userId: 1, containerStatus: 'stopped' },
+      { ID: 8, name: '他人', nodeId: 9, userId: 2 }
+    ]
+    await page.route('**/api/instance/getInstanceList*', route => route.fulfill({ json: { code: 0, data: { list } } }))
+    await page.route('**/api/instance/gpuQueue', route => {
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataJSON()
+        posts.push(body)
+        if (body.action === 'join') {
+          if (width === 1440 && posts.length === 1) return route.abort()
+          requests.push({ ...queued, gpus: 2 })
+          gpuStatus[3] = { state: 'occupied' }
+        } else requests.pop()
+        return route.fulfill({ json: { code: 0 } })
+      }
+      return route.fulfill({ json: { code: 0, data: { requests } } })
+    })
+    await signIn(page)
+    await page.getByRole('article', { name: 'GPU 3' }).getByRole('button', { name: '申请使用' }).click()
+    const drawer = page.getByRole('dialog', { name: 'GPU 排队与预约' })
+    await expect(drawer).toContainText('优先分配空闲卡')
+    await expect(drawer).toContainText('复核 GPU 3')
+    await expect(drawer).toContainText('无需原使用者确认')
+    await expect(drawer.getByLabel('预约时段')).toHaveCount(0)
+    const target = drawer.getByLabel('目标实例')
+    await expect(target.locator('option')).toHaveText(['请选择实例', '训练 (#7)'])
+    await target.selectOption('7')
+    await drawer.getByLabel('申请卡数').selectOption('2')
+    if (width === 1440) {
+      await drawer.getByRole('button', { name: '加入队列' }).click()
+      await expect(drawer.getByRole('alert')).toContainText('请求失败')
+      await expect(drawer.getByRole('button', { name: '加入队列' })).toBeEnabled()
+    }
+    await drawer.getByRole('button', { name: '加入队列' }).evaluate(button => {
+      button.click()
+      button.click()
+    })
+    await expect(drawer).toContainText('训练 · 2 卡 · 排队中')
+    expect(posts).toHaveLength(width === 1440 ? 2 : 1)
+    expect(posts[0]).toMatchObject({ action: 'join', instanceId: 7, gpus: 2, idleCandidate: 'opaque-3' })
+    expect(posts[0].requestId).toBeTruthy()
+    if (width === 1440) expect(posts[1]).toEqual(posts[0])
+    await expect(page.getByRole('button', { name: '申请使用' })).toHaveCount(0)
+    await page.reload()
+    await page.getByRole('button', { name: 'GPU 排队与预约' }).click()
+    await expect(drawer).toContainText('第 3 位')
+    if (width === 390) {
+      Object.assign(requests[0], { status: 'held', deadline: new Date(Date.now() + 600000).toISOString() })
+      await drawer.getByRole('button', { name: '刷新队列' }).click()
+      await drawer.getByRole('button', { name: '领取并启动' }).click()
+    } else await drawer.getByRole('button', { name: '取消排队' }).click()
+    await expect(drawer.getByLabel('目标实例')).toBeVisible()
+    expect(posts.at(-1)).toMatchObject({ action: width === 390 ? 'claim' : 'cancel', id: 31 })
+    expect(posts.at(-1)).not.toHaveProperty('idleCandidate')
+  })
 
   test('训练保留由平台领取，不能单独修改开机许可', async ({ page }) => {
     const { drawer } = await openQueue(page, [{ ...queued, trainingRunId: 15, autoStart: true, allowSwitch: true }])
@@ -51,6 +116,7 @@ test.describe('成员', () => {
       { action: 'cancel', id: 31, version: 2 }
     ])
     expect(posts[0].requestId).toBeTruthy()
+    expect(posts[0]).not.toHaveProperty('idleCandidate')
     expect(posts[1].requestId).not.toBe(posts[0].requestId)
   })
 })
