@@ -48,7 +48,7 @@ func demandDockerGPU(t *testing.T, source string, stage *atomic.Int32) <-chan ti
 		Rewrite:   func(r *httputil.ProxyRequest) { r.Out.URL.Scheme = "http"; r.Out.URL.Host = "localhost" },
 		ModifyResponse: func(r *http.Response) error {
 			path := r.Request.URL.Path
-			for i, suffix := range []string{"/stats", "/changes", "/export", "/containers/create", "/stop", "/archive", "/start"} {
+			for i, suffix := range []string{"/stats", "/changes", "/export", "/containers/create", "/containers/" + source + "/stop", "/archive"} {
 				if strings.HasSuffix(path, suffix) && int32(i+1) > stage.Load() {
 					stage.Store(int32(i + 1))
 				}
@@ -299,6 +299,26 @@ func seedDemandIdle(t *testing.T, f fileFixture, node *computenode.ComputeNode, 
 	if err := os.WriteFile(inventory, []byte("0, "+demandDevice+", NVIDIA L20, 0, 46068, 0, 30, 0\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Keep the simulated host collector live while real container checks run.
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case at := <-tick.C:
+				if err := os.Chtimes(inventory, at, at); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-done })
 	activity := model.Activity{InstanceID: source.ID, OwnerID: uint(*source.UserId), ContainerID: id}
 	for i := 61; i >= 0; i-- {
 		s := sample

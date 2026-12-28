@@ -23,12 +23,16 @@ type demandReview struct {
 
 var errDemandChanged = errors.New("用卡需求已变化")
 
+// A background storage check must not count as an interactive file access.
+type demandStorageCheck struct{}
+
 // Caller holds provisionMu. Only the last check before stopping the source
 // may consume the request. Do not retry or fall back to stopping the instance.
 func (d *demandReview) release(ctx context.Context) (status, reason string) {
 	if d.run == "" || !d.matches(d.source) {
 		return "skipped", "unknown_state"
 	}
+	ctx = context.WithValue(ctx, demandStorageCheck{}, d.source.ID)
 	err := switchSpecLocked(ctx, d.source.ID, 0, true, switchHold{demand: d})
 	switch {
 	case err == nil && d.published.ID != 0:

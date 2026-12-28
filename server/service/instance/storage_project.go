@@ -206,7 +206,13 @@ func RequireInstanceStorage(ctx context.Context, inst model.Instance) error {
 	if inst.WorkDirectoryID == nil || value(inst.UserId) <= 0 {
 		return ErrStorageQuota
 	}
-	scope, err := OpenWorkDirectory(ctx, *inst.WorkDirectoryID, uint(*inst.UserId), false)
+	// Preserve the activity baseline for the final review. Ordinary user
+	// accesses still go through OpenWorkDirectory and mark the instance used.
+	open := OpenWorkDirectory
+	if id, ok := ctx.Value(demandStorageCheck{}).(uint); ok && id == inst.ID {
+		open = openWorkDirectoryForCheck
+	}
+	scope, err := open(ctx, *inst.WorkDirectoryID, uint(*inst.UserId), false)
 	if err != nil {
 		return ErrStorageQuota
 	}

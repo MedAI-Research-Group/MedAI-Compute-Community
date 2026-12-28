@@ -238,6 +238,19 @@ func (instanceService *InstanceService) OpenInstanceWorkDirectory(ctx context.Co
 }
 
 func OpenWorkDirectory(ctx context.Context, id, userID uint, admin bool) (*filemanager.Scope, error) {
+	scope, err := openWorkDirectoryForCheck(ctx, id, userID, admin)
+	if err == nil {
+		var ids []uint
+		if global.GVA_DB.WithContext(ctx).Model(&instanceModel.Instance{}).Where("work_directory_id = ?", id).Pluck("id", &ids).Error == nil {
+			for _, instanceID := range ids {
+				markUsed(instanceID)
+			}
+		}
+	}
+	return scope, err
+}
+
+func openWorkDirectoryForCheck(ctx context.Context, id, userID uint, admin bool) (*filemanager.Scope, error) {
 	var dir instanceModel.WorkDirectory
 	err := global.GVA_DB.WithContext(ctx).First(&dir, id).Error
 	if !admin && errors.Is(err, gorm.ErrRecordNotFound) {
@@ -246,16 +259,7 @@ func OpenWorkDirectory(ctx context.Context, id, userID uint, admin bool) (*filem
 	if err != nil {
 		return nil, err
 	}
-	scope, err := openAuthorizedWorkDirectory(dir, userID, admin)
-	if err == nil {
-		var ids []uint
-		if global.GVA_DB.WithContext(ctx).Model(&instanceModel.Instance{}).Where("work_directory_id = ?", dir.ID).Pluck("id", &ids).Error == nil {
-			for _, id := range ids {
-				markUsed(id)
-			}
-		}
-	}
-	return scope, err
+	return openAuthorizedWorkDirectory(dir, userID, admin)
 }
 
 func matchesStoredID(stored int64, expected uint) bool {
