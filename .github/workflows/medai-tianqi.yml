@@ -40,7 +40,7 @@ jobs:
           printf 'FROM python:3.12-slim-bookworm\nCMD ["sleep", "600"]\n' | docker build -t medai/ssh-test:ci -
           go test -c -o "$RUNNER_TEMP/integration.test" ./integration
           go build -o "$RUNNER_TEMP/networkguard" ./cmd/networkguard
-      - name: Verify OpenSSH, web terminal, SFTP, SCP, XFS quota and revocation
+      - name: Verify idle GPU demand with real Docker switching, protected processes, clients and XFS quotas
         shell: bash
         run: |
           test "${{ runner.environment }}" = github-hosted
@@ -52,7 +52,9 @@ jobs:
             node -e '
               const disk = "TestWorkspaceFiles/isolated_Docker_system_disk"
               const shell = disk + "/member_OpenSSH_and_web_terminal"
-              const required = ["TestWorkspaceFiles", disk, disk + "/system_disk_boundary", disk + "/member_workspace_writes", shell,
+              console.log("Idle demand uses simulated GPU identity, inventory, proof and readings. Docker lifecycle, processes and storage are real.")
+              const required = ["TestIdleDemandDocker", "TestIdleDemandDocker/switch", "TestIdleDemandDocker/protected",
+                "TestWorkspaceFiles", disk, disk + "/system_disk_boundary", disk + "/member_workspace_writes", shell,
                 shell + "/SFTP_and_SCP", shell + "/disabled", shell + "/readonly",
                 "TestDatasetProjectQuota", "TestModelProjectQuota", "TestPrivateTransferJointMounts",
                 ...["single", "startup_failure", "approved_dual", "second_card_lost", "last_card"]

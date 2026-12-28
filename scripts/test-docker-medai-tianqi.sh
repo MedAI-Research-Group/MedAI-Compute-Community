@@ -109,6 +109,13 @@ if [[ "$4" != supported-recovery ]]; then
   # Separate processes keep routers, sessions and DBs independent.
   dispatch_status=0
   if [[ "$3" == supported ]]; then
+    # The idle sampler recognizes sleep infinity as a keepalive. Preserve
+    # the original fixture for the other suites and use a local image only.
+    idle_base=$(docker create --pull=never --network none "$2" sleep infinity)
+    docker commit "$idle_base" medai/idle-demand:ci >/dev/null
+    docker rm "$idle_base" >/dev/null
+    MEDAI_TEST_SSH_DOCKER_IMAGE=medai/idle-demand:ci ./integration.test -test.run '^TestIdleDemandDocker$' -test.timeout=180s "$verbose" || dispatch_status=$?
+    test -z "$(docker ps -aq)"
     ./integration.test -test.run '^TestGPUDispatch$' -test.timeout=90s "$verbose" || dispatch_status=$?
     ./integration.test -test.run '^TestDatasetProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
     ./integration.test -test.run '^TestModelProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
