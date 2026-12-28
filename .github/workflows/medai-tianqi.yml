@@ -6,6 +6,42 @@ permissions:
   contents: read
 
 jobs:
+  idle-gpu-docker:
+    if: >-
+      github.repository == 'MedAI-Research-Group/MedAI-Compute-Community' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[cpu-smoke]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Verify idle GPU demand and protected processes on isolated Docker
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          test "${{ runner.environment }}" = github-hosted
+          sudo apt-get update
+          sudo apt-get install -y busybox-static xfsprogs nftables iproute2
+          sudo modprobe xfs
+          printf 'FROM python:3.12-slim-bookworm\nCMD ["sleep", "600"]\n' | docker build -t medai/ssh-test:ci -
+          (cd server && go test -c -o "$RUNNER_TEMP/integration.test" ./integration && go build -o "$RUNNER_TEMP/networkguard" ./cmd/networkguard)
+          echo 'Real Docker lifecycle, processes and files. Simulated GPU binding, proof and readings.'
+          sudo bash scripts/test-docker-medai-tianqi.sh "$RUNNER_TEMP/integration.test" \
+            "$RUNNER_TEMP/networkguard" medai/ssh-test:ci supported-idle 2>&1 |
+            awk '
+              /--- (FAIL|SKIP): TestIdleDemandDocker/ {bad=1}
+              match($0, /idle_demand_docker_test.go:[0-9]+:/) {print "fixture",substr($0,RSTART,RLENGTH)}
+              match($0, /demand-check [a-z_]+ [a-z_]+ [0-9]+/) {print substr($0,RSTART,RLENGTH)}
+              /--- PASS: TestIdleDemandDocker(\/switch|\/protected)? / {print; passed[$3]++}
+              END {if (bad || passed["TestIdleDemandDocker"] != 1 || passed["TestIdleDemandDocker/switch"] != 1 || passed["TestIdleDemandDocker/protected"] != 1) exit 1}
+            '
   cpu-client-smoke:
     if: >-
       github.repository == 'MedAI-Research-Group/MedAI-Compute-Community' &&
@@ -40,7 +76,7 @@ jobs:
           printf 'FROM python:3.12-slim-bookworm\nCMD ["sleep", "600"]\n' | docker build -t medai/ssh-test:ci -
           go test -c -o "$RUNNER_TEMP/integration.test" ./integration
           go build -o "$RUNNER_TEMP/networkguard" ./cmd/networkguard
-      - name: Verify idle GPU demand with real Docker switching, protected processes, clients and XFS quotas
+      - name: Verify OpenSSH, web terminal, SFTP, SCP, XFS quota and revocation
         shell: bash
         run: |
           test "${{ runner.environment }}" = github-hosted
@@ -52,9 +88,7 @@ jobs:
             node -e '
               const disk = "TestWorkspaceFiles/isolated_Docker_system_disk"
               const shell = disk + "/member_OpenSSH_and_web_terminal"
-              console.log("Idle demand uses simulated GPU identity, inventory, proof and readings. Docker lifecycle, processes and storage are real.")
-              const required = ["TestIdleDemandDocker", "TestIdleDemandDocker/switch", "TestIdleDemandDocker/protected",
-                "TestWorkspaceFiles", disk, disk + "/system_disk_boundary", disk + "/member_workspace_writes", shell,
+              const required = ["TestWorkspaceFiles", disk, disk + "/system_disk_boundary", disk + "/member_workspace_writes", shell,
                 shell + "/SFTP_and_SCP", shell + "/disabled", shell + "/readonly",
                 "TestDatasetProjectQuota", "TestModelProjectQuota", "TestPrivateTransferJointMounts",
                 ...["single", "startup_failure", "approved_dual", "second_card_lost", "last_card"]
@@ -374,7 +408,7 @@ jobs:
     if: >-
       github.repository == 'MedAI-Research-Group/MedAI-Compute-Community' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [cpu-client-smoke, development-tools, compute, release]
+    needs: [cpu-client-smoke, idle-gpu-docker, development-tools, compute, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:

@@ -2,8 +2,8 @@
 # Run only trusted test binaries on a disposable Linux runner. Read a local
 # image once. The tests use a separate Docker daemon with no external route.
 set -euo pipefail
-if (( EUID != 0 || $# != 4 )) || [[ "$4" != supported && "$4" != unsupported && "$4" != supported-clients && "$4" != supported-recovery ]]; then
-  echo 'Usage: sudo bash test-docker-medai-tianqi.sh /path/to/integration.test /path/to/networkguard python-image supported|unsupported|supported-clients|supported-recovery' >&2
+if (( EUID != 0 || $# != 4 )) || [[ "$4" != supported && "$4" != unsupported && "$4" != supported-clients && "$4" != supported-recovery && "$4" != supported-idle ]]; then
+  echo 'Usage: sudo bash test-docker-medai-tianqi.sh /path/to/integration.test /path/to/networkguard python-image supported|unsupported|supported-clients|supported-recovery|supported-idle' >&2
   exit 2
 fi
 sandbox=$(mktemp -d /tmp/medai-docker.XXXXXXXX)
@@ -103,19 +103,19 @@ for _ in {1..50}; do [[ -S "$MEDAI_NETWORK_SOCKET" ]] && break; sleep .05; done
 curl -fsS --noproxy '*' --max-time 10 --unix-socket "$MEDAI_NETWORK_SOCKET" http://localhost/ >/dev/null
 test "$(timeout 2 bash -c 'cat </dev/tcp/172.30.17.1/18443')" = fixture
 test "$(timeout 2 bash -c 'cat </dev/tcp/192.0.2.10/8443')" = fixture
-if [[ "$4" != supported-recovery ]]; then
+if [[ "$4" == supported-idle ]]; then
+  # Keep XFS project accounting independent of the client and library fixtures.
+  idle_base=$(docker create --pull=never --network none "$2" sleep infinity)
+  docker commit "$idle_base" medai/idle-demand:ci >/dev/null
+  docker rm "$idle_base" >/dev/null
+  MEDAI_TEST_SSH_DOCKER_IMAGE=medai/idle-demand:ci ./integration.test -test.run '^TestIdleDemandDocker$' -test.timeout=180s -test.v
+  test -z "$(docker ps -aq)"
+elif [[ "$4" != supported-recovery ]]; then
   verbose=-test.v
   if [[ "$4" == supported-clients ]]; then verbose=-test.v=test2json; fi
   # Separate processes keep routers, sessions and DBs independent.
   dispatch_status=0
   if [[ "$3" == supported ]]; then
-    # The idle sampler recognizes sleep infinity as a keepalive. Preserve
-    # the original fixture for the other suites and use a local image only.
-    idle_base=$(docker create --pull=never --network none "$2" sleep infinity)
-    docker commit "$idle_base" medai/idle-demand:ci >/dev/null
-    docker rm "$idle_base" >/dev/null
-    MEDAI_TEST_SSH_DOCKER_IMAGE=medai/idle-demand:ci ./integration.test -test.run '^TestIdleDemandDocker$' -test.timeout=180s "$verbose" || dispatch_status=$?
-    test -z "$(docker ps -aq)"
     ./integration.test -test.run '^TestGPUDispatch$' -test.timeout=90s "$verbose" || dispatch_status=$?
     ./integration.test -test.run '^TestDatasetProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
     ./integration.test -test.run '^TestModelProjectQuota$' -test.timeout=120s "$verbose" || dispatch_status=$?
