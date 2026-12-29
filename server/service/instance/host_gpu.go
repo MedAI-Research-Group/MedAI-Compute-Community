@@ -37,7 +37,7 @@ func applyHostHolds(db *gorm.DB, nodes map[int64]*nodeResources) error {
 			continue
 		}
 		c.HostReason, c.HostUntil = h.Reason, h.Until
-		c.hostPhase = h.Phase
+		c.hostPhase, c.hostAccount = h.Phase, h.Account
 		if h.Phase != "pending" && time.Since(h.SampledAt) > maxGap {
 			c.hostPhase = "stale"
 			c.HostReason, c.HostUntil = "预留中 · 等待恢复显卡监测", time.Time{}
@@ -88,6 +88,14 @@ func observeHostHold(h *model.HostGPUHold, now time.Time, sample string) bool {
 	return false
 }
 
+func recordHostEvent(tx *gorm.DB, h model.HostGPUHold, action string) error {
+	err := tx.Create(&model.GPUSharingEvent{HostAccount: h.Account, NodeID: h.NodeID, UUID: h.UUID, InstanceID: h.InstanceID, Action: action, Result: "success", CreatedAt: time.Now().UTC()}).Error
+	if err == nil {
+		requestDashboardUpdate()
+	}
+	return err
+}
+
 func hostClaimCurrent(tx *gorm.DB, h model.HostGPUHold) bool {
 	var n int64
 	return tx.Model(&model.HostGPUHold{}).Where("uuid = ? AND phase = ? AND container_id = ? AND run = ? AND created_at = ?", h.UUID, "pending", h.ContainerID, h.Run, h.CreatedAt).Count(&n).Error == nil && n == 1
@@ -110,7 +118,7 @@ func publishHostReturn(tx *gorm.DB, h model.HostGPUHold, next *model.Instance) e
 		if err := tx.Save(&item).Error; err != nil {
 			return err
 		}
-		if err := recordGPUSharing(tx, 0, h.NodeID, item.UUID, h.InstanceID, "host_return", "success"); err != nil {
+		if err := recordHostEvent(tx, item, "host_return"); err != nil {
 			return err
 		}
 	}
@@ -131,7 +139,7 @@ func startHostClaim(ctx context.Context, db *gorm.DB, in hostCommand) error {
 	if r == nil || r.gpuUnavailable {
 		return errSwitchBusy
 	}
-	h := model.HostGPUHold{NodeID: node.ID, ContainerID: in.Container, Phase: "pending", Reason: hostReview, CreatedAt: time.Now().UTC()}
+	h := model.HostGPUHold{Account: in.Account, NodeID: node.ID, ContainerID: in.Container, Phase: "pending", Reason: hostReview, CreatedAt: time.Now().UTC()}
 	if in.Container != "" {
 		var inst model.Instance
 		if db.Where("node_id = ? AND container_id = ?", node.ID, in.Container).First(&inst).Error != nil {
@@ -161,7 +169,7 @@ func startHostClaim(ctx context.Context, db *gorm.DB, in hostCommand) error {
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
-			if err := recordGPUSharing(tx, 0, node.ID, id, h.InstanceID, "host_request", "success"); err != nil {
+			if err := recordHostEvent(tx, row, "host_request"); err != nil {
 				return err
 			}
 		}
@@ -222,7 +230,7 @@ func reviewHostClaim(ctx context.Context, db *gorm.DB, h model.HostGPUHold, samp
 			if err := tx.Save(&h).Error; err != nil {
 				return err
 			}
-			return recordGPUSharing(tx, 0, h.NodeID, h.UUID, h.InstanceID, "host_return", "success")
+			return recordHostEvent(tx, h, "host_return")
 		})
 	}
 	if !slices.Contains(inst.GPUDeviceIDs, h.UUID) || value(inst.NodeId) != int64(h.NodeID) {
@@ -259,6 +267,6 @@ func endHostHold(db *gorm.DB, h model.HostGPUHold, action string) error {
 		if err := tx.Delete(&h).Error; err != nil {
 			return err
 		}
-		return recordGPUSharing(tx, 0, h.NodeID, h.UUID, h.InstanceID, action, "success")
+		return recordHostEvent(tx, h, action)
 	})
 }

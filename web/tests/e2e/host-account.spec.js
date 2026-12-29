@@ -21,6 +21,11 @@ test('admin can inspect SSH-only usage and filter signal requests', async ({ pag
     events: [{ at: now - 1, kind: 'kill', pid: 42, cards: '2', uid: 1000027, owner: '示例成员' },
       { at: now - 5, kind: 'login', ip: '192.0.2.10' }]
   })))
+  await page.route('**/api/hostSystem/ssh/account?account=ddf', route => route.fulfill(ok({
+    available: true, account: 'ddf', now,
+    metrics: { at: now, cpu: 0, gpuAt: now, since: now, gpuSeconds: 0, sessions: [], issues: [] },
+    jobs: [], holds: [{ card: '4', reason: '训练已结束', until: now + 3600 }], events: []
+  })))
   await signIn(page)
   await page.goto('/#/layout/hostSsh')
   await expect(page.getByText('SSH 在线', { exact: true })).toBeVisible()
@@ -32,6 +37,12 @@ test('admin can inspect SSH-only usage and filter signal requests', async ({ pag
   await expect(page.getByText('SSH 登录', { exact: true })).toHaveCount(0)
   await expect(page.getByText('示例成员')).toBeVisible()
   await expect(page.getByText('已发送强制结束信号')).toBeVisible()
+  await page.getByRole('button', { name: 'ddf', exact: true }).click()
+  await expect(page.getByText('训练已结束')).toBeVisible()
+  await expect(page.getByText('PID 111')).toHaveCount(0)
+  await expect(page.getByText('示例成员')).toHaveCount(0)
+  await page.getByRole('button', { name: 'scj', exact: true }).click()
+  await expect(page.getByText('PID 111')).toBeVisible()
 })
 
 test.describe('member', () => {

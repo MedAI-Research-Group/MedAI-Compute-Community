@@ -1,13 +1,18 @@
 <template>
-  <article v-if="error || report?.available" class="medai-card account">
+  <article class="medai-card account">
     <header>
-      <h2>服务器账号监控 <strong>{{ report?.account }}</strong></h2>
+      <h2>服务器账号监控</h2>
+      <nav aria-label="服务器账号">
+        <button v-for="name in ['scj', 'ddf']" :key="name" type="button"
+          :aria-pressed="name === account" @click="selectAccount(name)">{{ name }}</button>
+      </nav>
       <span v-if="metrics" class="status" :class="{ online: !stale && metrics.sessions?.length }">
         {{ stale || !metrics.sessions ? '连接待核实' : metrics.sessions.length ? 'SSH 在线' : 'SSH 离线' }}
       </span>
       <small v-if="metrics" class="updated">{{ stamp(metrics.at) }} 采样 · 每 15 秒刷新</small>
     </header>
     <p v-if="error || stale" class="warning">{{ error || '采样已中断，以下为最近一次记录。' }}</p>
+    <p v-else-if="!metrics">{{ report ? '该账号暂无采样记录' : '正在读取账号状态…' }}</p>
     <template v-if="metrics">
       <p v-if="metrics.issues.length" class="warning">{{ metrics.issues.join('、') }} 暂时无法更新</p>
       <div class="stats">
@@ -17,8 +22,8 @@
         <div><small>使用中的显卡</small><b>{{ used }}</b></div>
         <div :title="'自 ' + stamp(metrics.since) + ' 起按卡累计'"><small>累计用卡时长（估算）</small><b>{{ duration(metrics.gpuSeconds) }}</b></div>
       </div>
-      <p v-if="metrics.sessions?.length">当前连接　{{ metrics.sessions.join('、') }}</p>
-      <p v-if="metrics.login">最近登录　{{ stamp(metrics.login.at) }}　{{ metrics.login.ip }}</p>
+      <p v-if="metrics.sessions?.length">当前连接 {{ metrics.sessions.join('、') }}</p>
+      <p v-if="metrics.login">最近登录 {{ stamp(metrics.login.at) }} · {{ metrics.login.ip }}</p>
       <div v-for="job in report.jobs" :key="job.card + '-' + job.pid" class="row">
         <b>GPU {{ job.card }}</b><span>PID {{ job.pid }}</span>
         <span>显存 {{ job.mib == null ? '未知' : size(job.mib * 1048576) }}</span>
@@ -58,6 +63,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import service from '@/utils/request'
 
 const report = shallowRef()
+const account = ref('scj')
 const metrics = computed(() => report.value?.metrics)
 const error = ref('')
 const now = ref(0)
@@ -93,12 +99,25 @@ function stamp(at) {
 }
 let timer, clock, request, offset = 0
 const tick = () => { now.value = Math.floor(Date.now() / 1000) + offset }
+function selectAccount(name) {
+  if (name === account.value) return
+  request?.abort()
+  request = undefined
+  report.value = undefined
+  error.value = ''
+  filter.value = 'all'
+  account.value = name
+  refresh()
+}
 async function refresh() {
   if (request || document.hidden) return
-  request = new AbortController()
+  const current = new AbortController()
+  request = current
   try {
-    const result = await service.get('/hostSystem/ssh/account', { quiet: true, signal: request.signal, timeout: 10000 })
-    if (result.code !== 0) {
+    const params = account.value === 'scj' ? undefined : { account: account.value }
+    const result = await service.get('/hostSystem/ssh/account', { params, quiet: true, signal: current.signal, timeout: 10000 })
+    if (current.signal.aborted) return
+    if (result.code !== 0 || (result.data?.available && result.data.account !== account.value)) {
       if (result.code === 401 || result.msg === '没有权限') report.value = undefined
       error.value = '账号监控暂不可用，请稍后刷新。'
       return
@@ -110,9 +129,9 @@ async function refresh() {
       tick()
     }
   } catch {
-    if (!request.signal.aborted) error.value = '账号监控暂不可用，请稍后刷新。'
+    if (!current.signal.aborted) error.value = '账号监控暂不可用，请稍后刷新。'
   } finally {
-    request = undefined
+    if (request === current) request = undefined
   }
 }
 defineExpose({ refresh })

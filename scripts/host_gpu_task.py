@@ -15,8 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ALLOWED = set(Path("/etc/medai-gpu-task.cards").read_text().split())
-ACCOUNT = "scj"
-UID = pwd.getpwnam(ACCOUNT).pw_uid
+ACCOUNTS = {"scj": 1001, "ddf": 1002}
+OPERATORS = {u.pw_uid: u.pw_name for u in pwd.getpwall() if ACCOUNTS.get(u.pw_name) == u.pw_uid}
 SOCKET = "/data/medai-tianqi/data/host-gpu.sock"
 QUEUE = Path("/var/lib/medai-gpu-task")
 SIGNALS = {"stop": signal.SIGTERM, "kill": signal.SIGKILL}
@@ -77,7 +77,7 @@ def show(holds):
         if h["Phase"] in ("waiting", "idle"):
             until = datetime.fromisoformat(h["Until"])
             left = f" · 剩余 {max(0, int((until-datetime.now(timezone.utc)).total_seconds()))} 秒"
-        print(f"GPU {cards.get(h['UUID'], '?')} · {h['Reason']}{left}")
+        print(f"GPU {cards.get(h['UUID'], '?')} · {h.get('Account', '待核实')} · {h['Reason']}{left}")
 
 
 def process_start(pid):
@@ -116,7 +116,8 @@ def submit_exits():
 
 def monitor():
     submit_exits()
-    if not control("status"):
+    holders = {h["UUID"]: h.get("Account") for h in control("status")}
+    if not holders:
         return
     at = time.time_ns() // 1000000
     samples = {}
@@ -124,8 +125,9 @@ def monitor():
         if uuid in ALLOWED and used.isdigit() and util.isdigit():
             samples[uuid] = "free" if int(used) == int(util) == 0 else "busy"
     for uuid, pid in query("compute-apps=gpu_uuid,pid"):
-        if uuid in samples and samples[uuid] != "active":
-            samples[uuid] = "active" if owner(int(pid)) == UID else "busy"
+        if uuid in samples and not samples[uuid].startswith("active:"):
+            account = OPERATORS.get(owner(int(pid)))
+            samples[uuid] = "active:" + account if account and account == holders.get(uuid) else "busy"
     control("sample", Before=at, Samples=samples)
 
 
@@ -136,7 +138,9 @@ def main(args):
     if args == ["monitor"] and not os.getenv("SUDO_USER"):
         monitor()
         return 0
-    if os.getenv("SUDO_USER") != ACCOUNT:
+    actor = os.getenv("SUDO_USER")
+    actor_uid = ACCOUNTS.get(actor)
+    if actor_uid not in OPERATORS or os.getenv("SUDO_UID") != str(actor_uid):
         return 1
     if args == ["status"]:
         show(control("status"))
@@ -147,7 +151,10 @@ def main(args):
         card = indices().get(int(args[1]))
         if not card:
             return 2
-        show(control("release", Devices=[card]))
+        if not any(h["UUID"] == card and h.get("Account") == actor for h in control("status")):
+            print("只能释放本人预留的显卡。", file=sys.stderr)
+            return 1
+        show(control("release", Account=actor, Devices=[card]))
         print("已取消这张卡的预留。正在运行的程序不会被终止。")
         return 0
     syslog.openlog("medai-gpu-task", syslog.LOG_PID, syslog.LOG_AUTHPRIV)
@@ -172,15 +179,15 @@ def main(args):
         uid = owner(pid)
         rows = jobs().get(pid)
         if uid is None or not rows or owner(pid) != uid:
-            syslog.syslog(syslog.LOG_WARNING, f"denied scj {action} pid={pid}")
+            syslog.syslog(syslog.LOG_WARNING, f"denied {actor} {action} pid={pid}")
             print("拒绝操作，目标不属于当前可管理的 GPU 计算任务。", file=sys.stderr)
             return 1
         cards = ",".join(str(i) for i, _ in rows)
         event = None
-        if uid != UID:
+        if uid != actor_uid:
             group = Path(f"/proc/{pid}/cgroup").read_text()
             match = re.fullmatch(r"0::/docker/([0-9a-f]{64})(?:/.*)?\n?", group)
-            event = dict(pid=pid, start=start, Before=before,
+            event = dict(pid=pid, start=start, Before=before, Account=actor,
                          Devices=[devices[i] for i, _ in rows],
                          Container=match[1] if match else "")
             control("status")
@@ -190,7 +197,7 @@ def main(args):
         if event:
             queue_exit(event)
             print("进程退出后将自动复核，运行 gpu-task status 查看归还及预留状态。")
-        syslog.syslog(syslog.LOG_NOTICE, f"scj {action} pid={pid} uid={uid} gpu={cards}")
+        syslog.syslog(syslog.LOG_NOTICE, f"{actor} {action} pid={pid} uid={uid} gpu={cards}")
         print(f"已发送 {SIGNALS[action].name} 给 PID {pid}，请用 gpu-task list 确认。")
         return 0
     finally:

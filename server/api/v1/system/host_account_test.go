@@ -36,13 +36,18 @@ func TestHostAccountSnapshot(t *testing.T) {
 		&model.RuntimeIdentity{OwnerID: 7, UnixID: 1000007, AccountUUID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("stable-subject")).String()},
 		&model.RuntimeIdentity{OwnerID: 8, UnixID: 1000008, AccountUUID: "old"},
 		&model.GPUSharingEvent{UUID: "GPU-a", Action: "host_return"},
+		&model.GPUSharingEvent{UUID: "GPU-a", Action: "host_release", HostAccount: "ddf"},
 		&model.GPUSharingEvent{UUID: "GPU-a", Action: "borrow"},
 	} {
 		if err = db.Create(r).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	events, err := s.events(db)
+	other, err := (accountSnapshot{}).events(db, "ddf")
+	if err != nil || len(other) != 1 || other[0].Kind != "host_release" {
+		t.Fatal("cross-account reservation history", err, other)
+	}
+	events, err := s.events(db, "scj")
 	if err != nil || len(events) != 3 || events[0].Owner != "小张" || events[1].Owner != "" || events[2].Cards != "0" || events[2].Kind != "host_return" {
 		t.Fatalf("account events: %v %+v", err, events)
 	}

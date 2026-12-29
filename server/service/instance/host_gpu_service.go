@@ -15,6 +15,7 @@ import (
 
 type hostCommand struct {
 	Action    string
+	Account   string
 	Devices   []string
 	Container string
 	Before    int64
@@ -87,6 +88,9 @@ func hostOperation(ctx context.Context, in hostCommand) ([]model.HostGPUHold, er
 	if in.Action == "status" {
 		return list()
 	}
+	if (in.Action == "claim" || in.Action == "release") && in.Account != "scj" && in.Account != "ddf" {
+		return nil, invalidGPU
+	}
 	provisionMu.Lock()
 	defer provisionMu.Unlock()
 	now := time.Now().UTC()
@@ -108,7 +112,7 @@ func hostOperation(ctx context.Context, in hostCommand) ([]model.HostGPUHold, er
 			return nil, invalidGPU
 		}
 		var h model.HostGPUHold
-		if err := db.Where("uuid = ?", in.Devices[0]).First(&h).Error; err != nil {
+		if err := db.Where("uuid = ? AND account = ?", in.Devices[0], in.Account).First(&h).Error; err != nil {
 			return nil, err
 		}
 		if err := endHostHold(db, h, "host_release"); err != nil {
@@ -125,6 +129,14 @@ func hostOperation(ctx context.Context, in hostCommand) ([]model.HostGPUHold, er
 		}
 		for _, h := range holds {
 			sample := in.Samples[h.UUID]
+			switch sample {
+			case "active:scj", "active:ddf", "active":
+				if sample == "active:"+h.Account {
+					sample = "active"
+				} else {
+					sample = "busy"
+				}
+			}
 			if sample == "" || sampled.Before(h.CreatedAt) {
 				continue
 			}

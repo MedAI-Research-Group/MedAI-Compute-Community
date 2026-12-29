@@ -6,6 +6,7 @@ import "time"
 // No row means the host has no claim. Only a verified sample can expire a row.
 type HostGPUHold struct {
 	UUID        string `gorm:"primaryKey"`
+	Account     string `gorm:"not null;default:scj"`
 	NodeID      uint
 	InstanceID  uint
 	ContainerID string

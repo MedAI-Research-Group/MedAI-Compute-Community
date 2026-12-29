@@ -21,6 +21,8 @@ func checkHostDocker(t *testing.T, f fileFixture, source model.Instance) {
 	t.Setenv("MEDAI_HOST_GPU_SOCKET", path)
 	go func() { defer close(done); service.RunHostGPUService(ctx) }()
 	defer func() { cancel(); <-done }()
+	account := "ddf"
+	sample := "free"
 	call := func(action string) []model.HostGPUHold {
 		t.Helper()
 		conn, err := net.Dial("unix", path)
@@ -32,7 +34,7 @@ func checkHostDocker(t *testing.T, f fileFixture, source model.Instance) {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		in := map[string]any{"Action": action, "Before": time.Now().UnixMilli(), "Devices": []string{demandDevice}, "Container": *source.ContainerId, "Samples": map[string]string{demandDevice: "free"}}
+		in := map[string]any{"Action": action, "Account": account, "Before": time.Now().UnixMilli(), "Devices": []string{demandDevice}, "Container": *source.ContainerId, "Samples": map[string]string{demandDevice: sample}}
 		if err = json.NewEncoder(conn).Encode(in); err != nil {
 			t.Fatal(err)
 		}
@@ -40,12 +42,12 @@ func checkHostDocker(t *testing.T, f fileFixture, source model.Instance) {
 			OK    bool
 			Holds []model.HostGPUHold
 		}
-		if err = json.NewDecoder(conn).Decode(&out); err != nil || !out.OK {
+		if err = json.NewDecoder(conn).Decode(&out); err != nil || out.OK != (account == "ddf") {
 			t.Fatal(action, err, out)
 		}
 		return out.Holds
 	}
-	if h := call("claim"); len(h) != 1 || h[0].Phase != "pending" {
+	if h := call("claim"); len(h) != 1 || h[0].Phase != "pending" || h[0].Account != "ddf" {
 		t.Fatal(h)
 	}
 	time.Sleep(10 * time.Millisecond)
@@ -68,6 +70,19 @@ func checkHostDocker(t *testing.T, f fileFixture, source model.Instance) {
 		t.Fatal("unexpected host reservation", state, nodes, err)
 	}
 	check(0, "reserved")
+	sample = "active:scj"
+	if h := call("sample"); len(h) != 1 || h[0].Phase != "waiting" {
+		t.Fatal("other operator started the holder's training window", h)
+	}
+	time.Sleep(5 * time.Millisecond)
+	sample = "active:ddf"
+	if h := call("sample"); len(h) != 1 || h[0].Phase != "running" {
+		t.Fatal("holder activity not detected", h)
+	}
+	account = "scj"
+	call("release")
+	check(0, "reserved")
+	account = "ddf"
 	if h := call("release"); len(h) != 0 {
 		t.Fatal(h)
 	}

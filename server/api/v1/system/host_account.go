@@ -72,7 +72,7 @@ func (s accountSnapshot) card(uuid string) string {
 	return "未知"
 }
 
-func (s accountSnapshot) events(db *gorm.DB) ([]accountEvent, error) {
+func (s accountSnapshot) events(db *gorm.DB, account string) ([]accountEvent, error) {
 	events := append(s.Journal, s.History...)
 	var ids []int
 	for _, e := range events {
@@ -111,7 +111,12 @@ func (s accountSnapshot) events(db *gorm.DB) ([]accountEvent, error) {
 		}
 	}
 	var changes []model.GPUSharingEvent
-	err := db.Where("action IN ?", []string{"host_request", "host_return", "host_release", "host_expired", "host_changed"}).
+	// Before account attribution, only scj could create host reservations.
+	owners := []string{account}
+	if account == "scj" {
+		owners = append(owners, "")
+	}
+	err := db.Where("host_account IN ? AND action IN ?", owners, []string{"host_request", "host_return", "host_release", "host_expired", "host_changed"}).
 		Order("id DESC").Limit(300).Find(&changes).Error
 	for _, e := range changes {
 		events = append(events, accountEvent{At: e.CreatedAt.Unix(), Kind: e.Action, Cards: s.card(e.UUID), InstanceID: e.InstanceID})
@@ -120,7 +125,18 @@ func (s accountSnapshot) events(db *gorm.DB) ([]accountEvent, error) {
 }
 
 func (api *SystemApi) HostAccount(c *gin.Context) {
-	f, err := os.Open("/var/lib/medai-host-account/status.json")
+	c.Header("Cache-Control", "no-store")
+	account := c.DefaultQuery("account", "scj")
+	path := "/var/lib/medai-host-account/status.json"
+	switch account {
+	case "scj":
+	case "ddf":
+		path = "/var/lib/medai-host-account/ddf.json"
+	default:
+		response.FailWithMessage("未知服务器账号", c)
+		return
+	}
+	f, err := os.Open(path)
 	if os.IsNotExist(err) {
 		response.OkWithData(gin.H{"available": false}, c)
 		return
@@ -148,14 +164,14 @@ func (api *SystemApi) HostAccount(c *gin.Context) {
 		}
 		return jobs[i].Card < jobs[j].Card
 	})
-	events, err := snapshot.events(db)
+	events, err := snapshot.events(db, account)
 	if err != nil {
 		snapshot.Issues = append(snapshot.Issues, "平台操作记录")
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].At > events[j].At })
 	var holds []model.HostGPUHold
 	reserved := make([]accountHold, 0)
-	if err := db.Order("uuid").Find(&holds).Error; err != nil {
+	if err := db.Where("account = ?", account).Order("uuid").Find(&holds).Error; err != nil {
 		snapshot.Issues = append(snapshot.Issues, "预留状态")
 	} else {
 		for _, h := range holds {
@@ -169,7 +185,7 @@ func (api *SystemApi) HostAccount(c *gin.Context) {
 		}
 	}
 	response.OkWithData(gin.H{
-		"available": true, "account": "scj", "metrics": snapshot.accountMetrics,
+		"available": true, "account": account, "metrics": snapshot.accountMetrics,
 		"jobs": jobs, "holds": reserved, "events": events, "now": now.Unix(),
 	}, c)
 }

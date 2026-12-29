@@ -29,12 +29,13 @@ type GPURecall struct {
 }
 
 type GPUSharingEvent struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
-	Actor      uint      `json:"actor"`
-	NodeID     uint      `json:"nodeId"`
-	UUID       string    `json:"uuid"`
-	InstanceID uint      `json:"instanceId"`
-	Action     string    `json:"action"`
-	Result     string    `json:"result"`
-	CreatedAt  time.Time `json:"createdAt"`
+	HostAccount string    `json:"-" gorm:"not null;default:''"`
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	Actor       uint      `json:"actor"`
+	NodeID      uint      `json:"nodeId"`
+	UUID        string    `json:"uuid"`
+	InstanceID  uint      `json:"instanceId"`
+	Action      string    `json:"action"`
+	Result      string    `json:"result"`
+	CreatedAt   time.Time `json:"createdAt"`
 }

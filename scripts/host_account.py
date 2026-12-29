@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IS
-"""Collect only the designated SSH user's resource counters and structured events."""
+"""Collect independent usage snapshots for the designated SSH accounts."""
 import csv
 import ipaddress
 import json
@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 STATE = Path("/var/lib/medai-host-account/status.json")
-ACCOUNT = "scj"
+ACCOUNTS = {"scj": 1001, "ddf": 1002}
 ERRORS = (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError)
 
 
@@ -22,11 +22,11 @@ def read(*args, timeout=4):
                           text=True, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
 
 
-def sessions(uid):
+def sessions(uid, account):
     active = []
     for row in read("/usr/bin/loginctl", "list-sessions", "--no-legend", "--no-pager").splitlines():
         fields = row.split()
-        if len(fields) < 3 or fields[1:3] != [str(uid), ACCOUNT]:
+        if len(fields) < 3 or fields[1:3] != [str(uid), account]:
             continue
         info = read("/usr/bin/loginctl", "show-session", fields[0],
                     "-p", "Service", "-p", "RemoteHost", "-p", "State")
@@ -94,34 +94,34 @@ def observe(state, jobs, now):
     state.update(jobs=jobs, gpuAt=now)
 
 
-def parse_event(item):
+def parse_event(item, account="scj"):
     msg, tag = item.get("MESSAGE"), item.get("SYSLOG_IDENTIFIER")
     if item.get("_UID") != "0" or not isinstance(msg, str):
         return
     at = int(item["__REALTIME_TIMESTAMP"]) // 1000000
     if tag == "sshd":
-        match = re.match(r"Accepted \S+ for scj from (\S+) port \d+", msg)
+        match = re.match(rf"Accepted \S+ for {account} from (\S+) port \d+", msg)
         if match:
             return dict(kind="login", at=at, ip=str(ipaddress.ip_address(match[1])))
-        if msg == "pam_unix(sshd:session): session closed for user scj":
+        if msg == f"pam_unix(sshd:session): session closed for user {account}":
             return dict(kind="logout", at=at)
     if tag == "medai-gpu-task":
-        match = re.fullmatch(r"scj (stop|kill) pid=(\d+) uid=(\d+) gpu=(\d+(?:,\d+)*)", msg)
+        match = re.fullmatch(rf"{account} (stop|kill) pid=(\d+) uid=(\d+) gpu=(\d+(?:,\d+)*)", msg)
         if match:
             kind, pid, uid, cards = match.groups()
             return dict(kind=kind, at=at, pid=int(pid), uid=int(uid), cards=cards)
-        match = re.fullmatch(r"denied scj (?:stop|kill) pid=(\d+)", msg)
+        match = re.fullmatch(rf"denied {account} (?:stop|kill) pid=(\d+)", msg)
         if match:
             return dict(kind="denied", at=at, pid=int(match[1]))
 
 
-def journal(state, now):
+def journal(state, now, account):
     last = state.get("logAt", now - 7 * 86400)
     try:
         lines = read("/usr/bin/journalctl", "-t", "sshd", "-t", "medai-gpu-task", "_UID=0",
                      "--since", f"@{last - 1}", "--no-pager", "-o", "json", "-n", "400",
                      "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_UID",
-                     "--grep=for (user )?scj( |$)|^scj |^denied scj ")
+                     f"--grep=for (user )?{account}( |$)|^{account} |^denied {account} ")
     except subprocess.CalledProcessError as exc:
         # journalctl --grep exits with 1 when no entries match.
         if exc.returncode != 1 or exc.stderr or exc.stdout:
@@ -130,7 +130,7 @@ def journal(state, now):
     events = {e["id"]: e for e in state.get("journal", [])}
     for line in lines.splitlines():
         item = json.loads(line)
-        event = parse_event(item)
+        event = parse_event(item, account)
         if event:
             event["id"] = item["__CURSOR"]
             events[event["id"]] = event
@@ -141,16 +141,17 @@ def journal(state, now):
     state["logAt"] = now
 
 
-def collect():
-    user = pwd.getpwnam(ACCOUNT)
+def collect(account):
+    user = pwd.getpwnam(account)
+    path = STATE if account == "scj" else STATE.with_name("ddf.json")
     uid = user.pw_uid
     now = int(time.time())
-    state = json.loads(STATE.read_bytes()) if STATE.exists() else dict(uid=uid, since=now, gpuSeconds=0)
-    if uid != state["uid"] or user.pw_dir != "/home/scj" or uid < 1000:
+    state = json.loads(path.read_bytes()) if path.exists() else dict(uid=uid, since=now, gpuSeconds=0)
+    if uid != state["uid"] or user.pw_dir != f"/home/{account}" or uid != ACCOUNTS[account]:
         raise ValueError("unexpected account identity")
     issues = []
     try:
-        state["sessions"] = sessions(uid)
+        state["sessions"] = sessions(uid, account)
     except ERRORS:
         issues.append("SSH 会话")
         state["sessions"] = None
@@ -168,7 +169,7 @@ def collect():
     except ERRORS:
         issues.append("GPU")
     try:
-        journal(state, now)
+        journal(state, now, account)
     except ERRORS:
         issues.append("操作日志")
     if now - state.get("diskAttempt", 0) >= 900:
@@ -186,8 +187,15 @@ def collect():
         json.dump(state, f, separators=(",", ":"))
         f.flush()
         os.fchmod(f.fileno(), 0o640)
-    os.replace(f.name, STATE)
+    os.replace(f.name, path)
 
 
 if __name__ == "__main__":
-    collect()
+    failed = []
+    for account in ACCOUNTS:
+        try:
+            collect(account)
+        except ERRORS:
+            failed.append(account)
+    if failed:
+        raise SystemExit("Failed to sample " + ", ".join(failed))

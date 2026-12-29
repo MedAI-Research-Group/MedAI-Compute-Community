@@ -28,6 +28,7 @@ type Device struct {
 	RequestsPaused    bool
 	ObservedSince     time.Time
 	HostPhase         string
+	HostAccount       string
 	Contributed       bool
 	UnavailableHint   string
 	HostReason        string
@@ -133,7 +134,7 @@ func (s *Snapshot) TrackDurations(previous *Snapshot) {
 		card.ObservedSince = s.At
 		if continuous {
 			old := previous.Devices[id]
-			if old.State == card.State && old.HostPhase == card.HostPhase && old.HostReason == card.HostReason && !old.ObservedSince.IsZero() {
+			if old.State == card.State && old.HostPhase == card.HostPhase && old.HostAccount == card.HostAccount && old.HostReason == card.HostReason && !old.ObservedSince.IsZero() {
 				card.ObservedSince = old.ObservedSince
 			}
 		}
@@ -303,7 +304,7 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 		if card.HostReason != "" {
 			status.HostPhase = card.HostPhase
 			if admin {
-				status.HostAccount = "scj"
+				status.HostAccount = card.HostAccount
 			}
 			status.HostReason = card.HostReason
 			if !card.HostUntil.IsZero() {

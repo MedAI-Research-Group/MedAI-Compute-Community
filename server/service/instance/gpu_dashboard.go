@@ -139,7 +139,7 @@ func refreshDashboardLocked(ctx context.Context) error {
 				ControlKey: gpuChoiceID(c.UUID), RequestsPaused: c.RequestsPaused,
 				State: state, InstanceID: c.instanceID, Requestable: requestable,
 				NeedsVerification: c.Verification == "expired", UnavailableHint: hint,
-				HostReason: c.HostReason, HostUntil: c.HostUntil, HostPhase: c.hostPhase,
+				HostReason: c.HostReason, HostUntil: c.HostUntil, HostPhase: c.hostPhase, HostAccount: c.hostAccount,
 				Contributed: owners[c.UUID].OwnerID != 0,
 			}
 		}

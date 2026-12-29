@@ -16,6 +16,7 @@ import (
 type GPUCard struct {
 	RequestsPaused      bool `json:"requestsPaused,omitempty"`
 	hostPhase           string
+	hostAccount         string
 	HostReason          string    `json:"hostReason,omitempty"`
 	HostUntil           time.Time `json:"hostUntil,omitzero"`
 	NextCheckAt         time.Time `json:"nextCheckAt,omitzero"`

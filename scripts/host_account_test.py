@@ -24,6 +24,10 @@ class AccountTest(unittest.TestCase):
         item = dict(_UID="0", SYSLOG_IDENTIFIER="medai-gpu-task", __REALTIME_TIMESTAMP="45000000",
                     MESSAGE="scj kill pid=17 uid=1000006 gpu=1,3")
         self.assertEqual(monitor.parse_event(item), dict(at=45, kind="kill", pid=17, uid=1000006, cards="1,3"))
+        self.assertIsNone(monitor.parse_event(item, "ddf"))
+        second = dict(item, MESSAGE=item["MESSAGE"].replace("scj", "ddf"))
+        self.assertIsNone(monitor.parse_event(second, "scj"))
+        self.assertEqual(monitor.parse_event(second, "ddf")["kind"], "kill")
         self.assertIsNone(monitor.parse_event(dict(item, _UID="1001")))
         self.assertIsNone(monitor.parse_event(dict(item, MESSAGE=item["MESSAGE"]+" extra")))
         item.update(SYSLOG_IDENTIFIER="sshd", MESSAGE="Accepted publickey for scj from 2001:db8::1 port 22 ssh2 details")

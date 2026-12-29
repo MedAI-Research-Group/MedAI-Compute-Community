@@ -53,9 +53,14 @@ func TestDashboardGPU(t *testing.T) {
 		check(err)
 		return result
 	}
+	admin := system.SysUser{UUID: uuid.New(), AuthorityId: system.MedAIAdminAuthority, NickName: "管理员"}
+	check(db.Create(&admin).Error)
 	got := view(peer)
-	snap.Devices["hold"] = Device{State: "reserved", HostReason: "等待优先使用", HostUntil: now.Add(120 * time.Minute)}
-	if h := view(peer)["hold"]; h.HostSeconds == nil || *h.HostSeconds != 7200 || h.HostReason != "等待优先使用" || h.IdleCandidate != "" {
+	snap.Devices["hold"] = Device{State: "reserved", HostAccount: "ddf", HostReason: "等待优先使用", HostUntil: now.Add(120 * time.Minute)}
+	if h := view(admin)["hold"]; h.HostAccount != "ddf" {
+		t.Fatal("lost host operator", h)
+	}
+	if h := view(peer)["hold"]; h.HostAccount != "" || h.HostSeconds == nil || *h.HostSeconds != 7200 || h.HostReason != "等待优先使用" || h.IdleCandidate != "" {
 		t.Fatal("lost host hold", h)
 	}
 	delete(snap.Devices, "hold")
@@ -79,8 +84,6 @@ func TestDashboardGPU(t *testing.T) {
 	if view(stale) != nil {
 		t.Fatal("legacy viewer has access")
 	}
-	admin := system.SysUser{UUID: uuid.New(), AuthorityId: system.MedAIAdminAuthority, NickName: "管理员"}
-	check(db.Create(&admin).Error)
 	if view(admin)["uuid-a"].Owner != owner.NickName {
 		t.Fatal("admin lost owner")
 	}

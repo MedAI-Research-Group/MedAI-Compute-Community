@@ -126,7 +126,7 @@ function describe(gpu) {
       const left = card.hostSeconds - age.value
       card.timing = left > 0 ? '剩余 ' + remaining(left) : '已到期，等待核实'
     }
-    card.hint = card.hostReason
+    card.hint = occupied.has(state) && card.hostAccount ? card.hostAccount + ' · ' + card.hostReason : card.hostReason
     return card
   }
   if (state === 'paused') {
