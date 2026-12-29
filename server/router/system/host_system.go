@@ -19,6 +19,7 @@ func (s *SysRouter) InitHostSystemRouter(router *gin.RouterGroup) {
 	host.GET("processes/:pid", systemApi.HostProcess)
 	host.POST("processes/:pid/kill", middleware.OperationRecord(), systemApi.KillHostProcess)
 	host.GET("ssh/overview", systemApi.HostSSH)
+	host.GET("ssh/account", systemApi.HostAccount)
 	host.GET("disk/overview", systemApi.HostDisk)
 	host.POST("disk/prune", middleware.OperationRecord(), systemApi.PruneHostDisk)
 }

@@ -146,7 +146,7 @@ func (f fileFixture) testHostFilesAndRoles(t *testing.T) {
 		{"GET", "/files/list"}, {"GET", "/files/content"}, {"GET", "/files/raw"}, {"PUT", "/files/content"},
 		{"POST", "/files/create"}, {"POST", "/files/mkdir"}, {"POST", "/files/rename"}, {"POST", "/files/upload"}, {"DELETE", "/files/delete"},
 		{"GET", "/monitor"}, {"GET", "/processes"}, {"GET", "/processes/1"}, {"POST", "/processes/1/kill"},
-		{"GET", "/ssh/overview"}, {"GET", "/disk/overview"}, {"POST", "/disk/prune"},
+		{"GET", "/ssh/overview"}, {"GET", "/ssh/account"}, {"GET", "/disk/overview"}, {"POST", "/disk/prune"},
 	}
 	for _, authority := range []uint{system.MedAIReadOnlyAuthority, system.MedAILegacyAuthority} {
 		_, token := f.tokenFor(t, authority)
@@ -264,6 +264,9 @@ func (f fileFixture) testHostOperations(t *testing.T) {
 	var sshData json.RawMessage
 	expectFileResponse(t, f.call("GET", "/hostSystem/ssh/overview", f.admin, "", nil, nil), 0, &sshData)
 	requireKeys(t, sshData, "sshd", "jumpbox", "instances")
+	var account json.RawMessage
+	expectFileResponse(t, f.call("GET", "/hostSystem/ssh/account", f.admin, "", nil, nil), 0, &account)
+	requireKeys(t, account, "available")
 	var diskData json.RawMessage
 	expectFileResponse(t, f.call("GET", "/hostSystem/disk/overview", f.admin, "", nil, nil), 0, &diskData)
 	requireKeys(t, diskData, "mounts", "blockDevices", "docker", "workspaces")

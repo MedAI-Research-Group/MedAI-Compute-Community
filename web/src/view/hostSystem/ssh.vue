@@ -1,6 +1,7 @@
 <template>
   <section class="ssh-page">
     <header class="heading"><h1>SSH 管理</h1><el-button :loading="loading" @click="refresh">刷新</el-button></header>
+    <HostAccount ref="accountPanel" />
     <div v-if="overview" class="overview">
       <article class="medai-card card">
         <h2>宿主机 SSH</h2>
@@ -77,6 +78,7 @@
 import { onMounted, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getHostSSH } from '@/api/hostSystem'
+import HostAccount from './HostAccount.vue'
 import { resetInstancePassword } from '@/api/instance/instance'
 import { copyText } from '@/utils/copyText'
 import { authLabels } from '@/view/instance/instance/sshAuth'
@@ -84,6 +86,7 @@ import SshPasswordField, { isValidSshPassword } from '@/view/instance/instance/s
 
 const labels = { running: '运行中', exited: '已停止', stopped: '已停止', paused: '已暂停', created: '已创建' }
 const overview = shallowRef()
+const accountPanel = ref()
 const target = shallowRef()
 const credentials = shallowRef()
 const resetOpen = ref(false)
@@ -92,6 +95,7 @@ const saving = ref(false)
 const password = ref('')
 
 async function refresh() {
+  accountPanel.value?.refresh()
   loading.value = true
   try {
     const result = await getHostSSH()

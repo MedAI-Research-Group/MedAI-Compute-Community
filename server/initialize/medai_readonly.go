@@ -215,6 +215,7 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 		{http.MethodGet, "/processes/:pid", "主机进程详情"},
 		{http.MethodPost, "/processes/:pid/kill", "终止主机进程"},
 		{http.MethodGet, "/ssh/overview", "SSH 状态"},
+		{http.MethodGet, "/ssh/account", "服务器账号监控"},
 		{http.MethodGet, "/disk/overview", "磁盘与工作区用量"},
 		{http.MethodPost, "/disk/prune", "清理 Docker 悬空镜像与构建缓存"},
 	} {
