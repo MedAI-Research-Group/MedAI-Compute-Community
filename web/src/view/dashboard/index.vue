@@ -31,7 +31,7 @@
         <p v-else-if="!metrics.gpus.length" class="summary">暂未检测到独立 GPU（安装 NVIDIA 驱动后自动显示）</p>
         <GpuStatus v-else :gpus="metrics.gpus" :status="unavailable ? undefined : metrics.gpuStatus"
           :admin="user.isAdmin" :pending-key="pendingKey" :can-queue="canQueue" :busy="queue?.busy"
-          @toggle="toggleRequests" @apply="queue.open($event)" />
+          :verifying-key="verifyingKey" @verify="verifyGPU" @toggle="toggleRequests" @apply="queue.open($event)" />
       </section>
     </DefineGpuPanel>
     <GpuPanel v-if="!user.isAdmin" />
@@ -199,6 +199,7 @@ const labels = { running: '运行中', exited: '已停止', stopped: '已停止'
 
 const metrics = shallowRef(null)
 const pendingKey = ref('')
+const verifyingKey = ref('')
 const includeReserved = ref(false)
 const hasReservedSpace = computed(() => metrics.value?.disks?.some(disk => disk.allocation && !disk.unavailable))
 const ringLength = value => Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
@@ -322,6 +323,22 @@ async function refreshQuota() {
     quota.value = undefined
   } finally {
     quotaLoading.value = false
+  }
+}
+
+async function verifyGPU({ controlNode: nodeId, controlKey, index, canVerify }) {
+  if (!user.isAdmin || !canVerify || !nodeId || !controlKey || verifyingKey.value || pendingKey.value) return
+  // Verification can take two minutes. Keep polling the rest of the dashboard.
+  verifyingKey.value = controlKey
+  try {
+    const { code } = await service({
+      url: '/instance/gpuInventory', method: 'post', timeout: 150_000,
+      data: { nodeId, controlKey, action: 'verify', reason: '算力总览手动复验显卡' }
+    })
+    if (code === 0) ElMessage.success('GPU ' + index + ' 复验通过')
+  } finally {
+    verifyingKey.value = ''
+    refresh()
   }
 }
 

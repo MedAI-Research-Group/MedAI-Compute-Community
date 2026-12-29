@@ -25,6 +25,7 @@ const (
 
 type Device struct {
 	ControlKey        string
+	CanVerify         bool
 	RequestsPaused    bool
 	ObservedSince     time.Time
 	HostPhase         string
@@ -59,6 +60,7 @@ type quietPeriod struct {
 // Status is the only per-card object exposed to clients.
 type Status struct {
 	ControlKey      string `json:"controlKey,omitempty"`
+	CanVerify       bool   `json:"canVerify,omitempty"`
 	ControlNode     uint   `json:"controlNode,omitempty"`
 	RequestsPaused  bool   `json:"requestsPaused,omitempty"`
 	ObservedSeconds *int64 `json:"observedSeconds,omitempty"`
@@ -318,6 +320,7 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 		}
 		if admin && card.ControlKey != "" {
 			status.ControlKey, status.ControlNode = card.ControlKey, s.NodeID
+			status.CanVerify = card.CanVerify && !found
 		}
 		if card.RequestsPaused {
 			status.RequestsPaused = true
@@ -338,6 +341,7 @@ func ByIndex(cards []hostmetrics.GPU, states map[string]Status) map[int]Status {
 			continue
 		}
 		if c.UtilizationPercent == nil || c.MemoryUsedMiB == nil || *c.UtilizationPercent != 0 || *c.MemoryUsedMiB != 0 {
+			status.CanVerify = false
 			status.IdleSeconds, status.IdleWait, status.IdleLowerBound = nil, nil, false
 			switch status.State {
 			case "updating":

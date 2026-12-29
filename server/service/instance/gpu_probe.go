@@ -57,8 +57,12 @@ type GPUProbeRequest struct {
 
 var errProbeDeferred = errors.New("设备已占用、已预留、复验中或环境不可用")
 
+func probeCardIdle(c *GPUCard) bool {
+	return c.container == "" && c.Health == "正常" && c.Utilization == 0 && c.UsedMiB == 0
+}
+
 func probeIdle(r *nodeResources, c *GPUCard) bool {
-	if r.gpuUnavailable || !value(r.node.IsOnShelf) || c.container != "" || c.Health != "正常" || c.Utilization != 0 || c.UsedMiB != 0 {
+	if r.gpuUnavailable || !value(r.node.IsOnShelf) || !probeCardIdle(c) {
 		return false
 	}
 	switch c.State {
@@ -66,6 +70,12 @@ func probeIdle(r *nodeResources, c *GPUCard) bool {
 		return true
 	}
 	return false
+}
+
+// A stale dashboard action must not take a newly available GPU out of service.
+func canVerifyFromDashboard(c *GPUCard) bool {
+	return (c.State == "unverified" || c.State == "expired" || c.State == "failed") &&
+		c.HostReason == "" && !c.Isolated && c.Probe != "checking" && c.Verification != "checking" && probeCardIdle(c)
 }
 
 func beginProbe(ctx context.Context, actor uint, in GPUOperation) (GPUProbeRequest, error) {
@@ -78,6 +88,9 @@ func beginProbe(ctx context.Context, actor uint, in GPUOperation) (GPUProbeReque
 	}
 	if !probeIdle(r, c) || c.Probe == "checking" || c.Verification == "checking" {
 		return req, errProbeDeferred
+	}
+	if in.ControlKey != "" && !canVerifyFromDashboard(c) {
+		return req, errors.New("设备状态已变化，请刷新后核对是否仍需复验")
 	}
 	if actor == 0 && !automaticProbeDue(c, gpuNow(ctx)) {
 		return req, errProbeDeferred
@@ -137,7 +150,7 @@ func requestProbe(ctx context.Context, in GPUOperation, req GPUProbeRequest) tim
 // ReverifyGPU is shared by administrators and the timer (actor zero). A
 // disconnected browser cannot cancel the final reconciliation or release a hold.
 func ReverifyGPU(ctx context.Context, actor uint, in GPUOperation) error {
-	if in.NodeID == 0 || !gpuUUID.MatchString(in.UUID) || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 600 {
+	if in.NodeID == 0 || in.Action != "verify" || !in.validTarget() || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 600 {
 		return errGPUControl
 	}
 	req, err := beginProbe(ctx, actor, in)

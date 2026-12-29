@@ -166,6 +166,59 @@ func TestGPURequestPause(t *testing.T) {
 	check(false, 1, "available")
 }
 
+func TestDashboardGPUVerification(t *testing.T) {
+	f := newFileFixture(t)
+	node := mockGPUNode(t, f)
+	_, member := f.memberLogin(t)(1)
+	path := filepath.Join(t.TempDir(), "probe.sock")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	t.Setenv("MEDAI_GPU_VERIFIER_SOCKET", path)
+	raw, err := os.ReadFile(os.Getenv("MEDAI_GPU_PROOF_FILE"))
+	var proof service.GPUProof
+	if err != nil || json.Unmarshal(raw, &proof) != nil {
+		t.Fatal("invalid proof fixture", err)
+	}
+	card := proof.Cards[0]
+	proof.Cards = proof.Cards[1:]
+	writeGPUFixture(t, "", proof)
+	op := service.GPUOperation{NodeID: node, ControlKey: fmt.Sprintf("%x", sha256.Sum256([]byte(card.UUID))), Action: "pause", Reason: "dashboard"}
+	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, op), 0, nil)
+	op.Action = "verify"
+	expectFileResponse(t, f.json("POST", gpuAdminPath, member, op), 7, nil)
+	op.UUID = card.UUID
+	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, op), 7, nil)
+	op.UUID = ""
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.json("POST", gpuAdminPath, f.admin, op) }()
+	l.SetDeadline(time.Now().Add(5 * time.Second))
+	conn, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(8 * time.Second))
+	conn.Write([]byte("ready\n"))
+	var req service.GPUProbeRequest
+	if err := json.NewDecoder(conn).Decode(&req); err != nil || req.UUID != card.UUID || req.Attempt == "" {
+		t.Fatal(req, err)
+	}
+	card.Attempt, card.PassedAt = req.Attempt, time.Now().UTC()
+	card.ExpiresAt = card.PassedAt.Add(24 * time.Hour)
+	proof.Cards = append(proof.Cards, card)
+	writeGPUFixture(t, "", proof)
+	refreshGPUProbeSample(t, conn)
+	expectFileResponse(t, <-done, 0, nil)
+	if got := inventoryCards(t, node)[0]; got.State != "paused" || !got.RequestsPaused || got.Verification != "passed" {
+		t.Fatal(got)
+	}
+	// A repeated click on an older snapshot cannot start another probe.
+	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, op), 7, nil)
+}
+
 func TestGPUAdministrativeHold(t *testing.T) {
 	f := newFileFixture(t)
 	node := mockGPUNode(t, f)

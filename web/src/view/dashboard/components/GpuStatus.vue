@@ -48,6 +48,10 @@
             <strong v-if="card.requestsPaused && card.mode !== 'paused'" class="pause-note">已暂停申请</strong>
             <span class="hint">{{ card.hint }}</span>
           </div>
+          <button v-if="admin && card.canVerify && card.controlNode && card.controlKey" type="button"
+            :disabled="!!verifyingKey || !!pendingKey" :aria-busy="verifyingKey === card.controlKey"
+            title="独占空闲设备进行验证，可能需要两分钟，不改变申请开关"
+            @click="$emit('verify', card)">{{ verifyingKey === card.controlKey ? '复验中…' : '手动复验' }}</button>
           <button v-if="canQueue && card.action && !card.requestsPaused" type="button" :disabled="busy || !!pendingKey"
             @click="$emit('apply', card.state === 'idle' ? card : null)">{{ card.action }}</button>
         </footer>
@@ -65,9 +69,9 @@ import { percentage } from '@/utils/hostFormat'
 
 const props = defineProps({
   gpus: { type: Array, required: true }, status: Object, canQueue: Boolean, busy: Boolean,
-  admin: Boolean, pendingKey: String
+  admin: Boolean, pendingKey: String, verifyingKey: String
 })
-defineEmits(['apply', 'toggle'])
+defineEmits(['apply', 'toggle', 'verify'])
 const labels = {
   free: '空闲', occupied: '使用中', external: '使用中', idle: '占用但闲置', quiet: '暂时闲置',
   reserved: '已预留', checking: '复验中', failed: '复验失败', unavailable: '不可用', unknown: '待核实',

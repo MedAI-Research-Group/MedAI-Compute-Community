@@ -62,13 +62,17 @@ func saveControl(db *gorm.DB, control *model.GPUControl, event model.GPUControlE
 	return nil
 }
 
+func (in GPUOperation) validTarget() bool {
+	if in.ControlKey == "" {
+		return gpuUUID.MatchString(in.UUID)
+	}
+	return in.UUID == "" && len(in.ControlKey) == 64 &&
+		(in.Action == "pause" || in.Action == "resume" || in.Action == "verify")
+}
+
 func ChangeGPU(ctx context.Context, actor uint, in GPUOperation) error {
 	in.Reason = strings.TrimSpace(in.Reason)
-	validTarget := gpuUUID.MatchString(in.UUID)
-	if in.ControlKey != "" {
-		validTarget = (in.Action == "pause" || in.Action == "resume") && in.UUID == "" && len(in.ControlKey) == 64
-	}
-	if actor == 0 || in.NodeID == 0 || !validTarget || in.Reason == "" || len(in.Reason) > 600 {
+	if actor == 0 || in.NodeID == 0 || !in.validTarget() || in.Reason == "" || len(in.Reason) > 600 {
 		return errors.New("请核对节点、完整设备标识并填写操作原因")
 	}
 	if in.Action == "verify" {

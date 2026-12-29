@@ -67,6 +67,21 @@ func TestDashboardGPU(t *testing.T) {
 	if got["uuid-f"].State != "checking" || got["uuid-g"].State != "failed" {
 		t.Fatal("lost probe status", got)
 	}
+	snap.Devices["waiting"] = Device{State: "unverified", RequestsPaused: true, CanVerify: true, ControlKey: "verify-key"}
+	if status := view(peer)["waiting"]; status.CanVerify || status.ControlKey != "" {
+		t.Fatal("member received verification controls", status)
+	}
+	zeroSample, used := 0, 1
+	sample := hostmetrics.GPU{UUID: "waiting", UtilizationPercent: &zeroSample, MemoryUsedMiB: &zeroSample}
+	states := view(admin)
+	if status := ByIndex([]hostmetrics.GPU{sample}, states)[0]; !status.CanVerify || !status.RequestsPaused || status.State != "unavailable" {
+		t.Fatal("paused GPU awaiting verification must allow administrator verification", status)
+	}
+	sample.MemoryUsedMiB = &used
+	if ByIndex([]hostmetrics.GPU{sample}, states)[0].CanVerify {
+		t.Fatal("newer activity must hide verification")
+	}
+	delete(snap.Devices, "waiting")
 	b, err := json.Marshal(got["uuid-a"])
 	check(err)
 	if string(b) != `{"state":"occupied","owner":"张三","seconds":3600}` || got["uuid-b"].State != "free" || got["uuid-c"].State != "reserved" || got["uuid-d"].State != "unavailable" || got["uuid-e"].State != "external" {

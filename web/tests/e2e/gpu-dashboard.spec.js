@@ -30,6 +30,48 @@ test('管理员逐卡暂停及恢复申请，保留占用者和闲置时间', as
   await expect(first.getByRole('button', { name: '申请使用' })).toBeVisible()
 })
 
+test('管理员直接复验暂停申请的 GPU，失败可重试，通过后保留暂停状态', async ({ page }) => {
+  const controlKey = 'c'.repeat(64)
+  const gpus = [2, 3].map(index => ({ index, name: 'NVIDIA L20', memoryUsedMiB: 0, memoryTotalMiB: 46068, utilizationPercent: 0 }))
+  const control = { controlNode: 7, controlKey, requestsPaused: true }
+  const gpuStatus = {
+    2: { state: 'unavailable', unavailableHint: '设备已隔离', controlNode: 7, controlKey: 'b'.repeat(64) },
+    3: { ...control, state: 'unavailable', unavailableHint: '等待设备验证', canVerify: true }
+  }
+  await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
+  const requests = []
+  let finish
+  const pending = new Promise(resolve => { finish = resolve })
+  await page.route('**/api/instance/gpuInventory', async route => {
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 1) {
+      await pending
+      gpuStatus[3] = { ...control, state: 'failed', canVerify: true }
+      return route.fulfill({ json: { code: 7, msg: '探针超时' } })
+    }
+    gpuStatus[3] = { ...control, state: 'paused' }
+    return route.fulfill({ json: { code: 0 } })
+  })
+  await signIn(page)
+  const card = page.getByRole('article', { name: 'GPU 3' })
+  const verify = card.getByRole('button', { name: '手动复验' })
+  await expect(page.getByRole('article', { name: 'GPU 2' }).getByRole('button', { name: '手动复验' })).toHaveCount(0)
+  await verify.click()
+  await expect(card.getByRole('button', { name: '复验中' })).toBeDisabled()
+  finish()
+  await expect(page.getByText('探针超时')).toBeVisible()
+  await expect(card).toContainText('复验失败')
+  await verify.click()
+  await expect(page.getByText('GPU 3 复验通过')).toBeVisible()
+  await expect(card).toContainText('管理员已暂停申请')
+  await expect(card.getByRole('switch')).not.toBeChecked()
+  await expect(verify).toHaveCount(0)
+  expect(requests).toHaveLength(2)
+  for (const request of requests) {
+    expect(request).toEqual({ nodeId: 7, controlKey, action: 'verify', reason: expect.stringMatching(/\S/) })
+  }
+})
+
 test.describe('成员视图', () => {
   test.use({ role: 'member' })
   test('已暂停的卡不显示申请入口或管理开关', async ({ page }) => {
