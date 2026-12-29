@@ -15,6 +15,7 @@ import (
 
 type demandReview struct {
 	idleCandidate
+	host      *model.HostGPUHold
 	request   *model.GPURequest
 	needed    func() bool
 	published model.GPURequest
@@ -173,6 +174,14 @@ func (d *demandReview) commit(ctx context.Context, inst model.Instance, node *co
 		return errSwitchBusy
 	}
 	r := d.request
+	if d.host != nil {
+		return global.GVA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if !hostClaimCurrent(tx, *d.host) {
+				return errDemandChanged
+			}
+			return markStopping(tx, inst)
+		})
+	}
 	err = global.GVA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&model.GPURequest{}).
 			Where("id = ? AND version = ? AND status = 'queued' AND finished_at IS NULL AND idle_candidate = ? AND idle_claim IS NULL", r.ID, r.Version, r.IdleCandidate).

@@ -14,6 +14,8 @@ import (
 )
 
 type GPUCard struct {
+	HostReason          string    `json:"hostReason,omitempty"`
+	HostUntil           time.Time `json:"hostUntil,omitzero"`
 	NextCheckAt         time.Time `json:"nextCheckAt,omitzero"`
 	ConsecutiveFailures int       `json:"consecutiveFailures"`
 	CanRelease          bool      `json:"canRelease"`

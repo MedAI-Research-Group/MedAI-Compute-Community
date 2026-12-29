@@ -106,7 +106,7 @@ func TestIdleDemandDocker(t *testing.T) {
 	if err != nil || filepath.Dir(sandbox) != "/tmp" || !strings.HasPrefix(sandbox, "/tmp/medai-docker.") || tag == "" || os.Getenv("MEDAI_TEST_ISOLATED_NETWORK") != "1" || os.Getenv("DOCKER_HOST") != "unix:///var/run/docker.sock" || strings.TrimSpace(dockerOutput(t, "info", "--format", "{{.DockerRootDir}}")) != filepath.Join(sandbox, "data") {
 		t.Fatal("requires isolated disposable Docker runner")
 	}
-	for _, name := range []string{"switch", "protected", "expired", "rejected", "admin"} {
+	for _, name := range []string{"switch", "protected", "expired", "rejected", "admin", "host"} {
 		t.Run(name, func(t *testing.T) { checkIdleDemandDocker(t, tag, name) })
 	}
 }
@@ -189,6 +189,10 @@ func checkIdleDemandDocker(t *testing.T, tag, scenario string) {
 		}
 	}
 	candidate := seedDemandIdle(t, f, &node, source)
+	if scenario == "host" {
+		checkHostDocker(t, f, source)
+		return
+	}
 	var verifier *net.UnixListener
 	if scenario == "expired" || scenario == "rejected" || scenario == "admin" {
 		verifier = expireDemandProof(t)

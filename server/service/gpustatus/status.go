@@ -24,6 +24,8 @@ const (
 )
 
 type Device struct {
+	HostReason        string
+	HostUntil         time.Time
 	State             string
 	InstanceID        uint
 	Requestable       bool
@@ -42,6 +44,8 @@ type Snapshot struct {
 
 // Status is the only per-card object exposed to clients.
 type Status struct {
+	HostReason    string `json:"hostReason,omitempty"`
+	HostSeconds   *int64 `json:"hostSeconds,omitempty"`
 	State         string `json:"state"`
 	Previous      string `json:"previous,omitempty"`
 	Owner         string `json:"owner,omitempty"`
@@ -221,6 +225,17 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 						}
 					}
 				}
+			}
+		}
+		if card.HostReason != "" {
+			status.HostReason = card.HostReason
+			if !card.HostUntil.IsZero() {
+				left := max(int64(0), int64(card.HostUntil.Sub(now).Seconds()))
+				status.HostSeconds = &left
+			}
+			if status.State == "idle" {
+				status.State = "occupied"
+				status.IdleCandidate, status.NodeID, status.IdleHint = "", 0, ""
 			}
 		}
 		result[uuid] = status

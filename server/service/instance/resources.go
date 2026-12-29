@@ -402,6 +402,9 @@ func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeN
 			}
 		}
 	}
+	if err := applyHostHolds(db, remaining); err != nil {
+		return nil, err
+	}
 	reserveSwitchPreviews(remaining, exclude)
 	return remaining, nil
 }

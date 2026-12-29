@@ -38,6 +38,7 @@ func bizModel() error {
 		instance.GPUControlEvent{},
 		instance.GPUOwnership{},
 		instance.GPURecall{},
+		instance.HostGPUHold{},
 		instance.GPUSharingEvent{},
 		instance.GPUQueuePolicy{},
 		instance.QueueCommand{},

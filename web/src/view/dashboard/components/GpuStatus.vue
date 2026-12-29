@@ -16,7 +16,11 @@
           <strong>{{ card.owner || (card.state === 'external' ? '外部占用' : '已占用') }}</strong>
           <span v-if="card.seconds != null">已用 {{ elapsed(card.seconds) }}</span>
         </div>
-        <div v-else class="assignment">{{ guidance[card.state] }}</div>
+        <div v-else-if="!card.hostReason" class="assignment">{{ guidance[card.state] }}</div>
+        <div v-if="card.hostReason" class="assignment">
+          <span>{{ card.hostReason }}</span>
+          <strong v-if="card.hostSeconds != null">{{ remaining(card.hostSeconds) }}</strong>
+        </div>
         <div class="line">
           <span>利用率 {{ percentage(card.utilizationPercent) }}</span>
           <span>{{ card.temperatureC == null ? '—' : card.temperatureC + ' °C' }}</span>
@@ -38,7 +42,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { percentage } from '@/utils/hostFormat'
 
 const props = defineProps({ gpus: { type: Array, required: true }, status: Object, canQueue: Boolean, busy: Boolean })
@@ -54,10 +58,29 @@ const guidance = {
   switching: '正在切换实例配置', updating: '分配状态正在更新'
 }
 const occupied = new Set(['occupied', 'idle', 'external'])
+const age = ref(0)
+let timer
+watch(() => props.status, status => {
+  clearInterval(timer)
+  age.value = 0
+  if (Object.values(status || {}).some(item => item?.hostSeconds != null)) {
+    const received = Date.now()
+    timer = setInterval(() => { age.value = Math.floor((Date.now() - received) / 1000) }, 1000)
+  }
+}, { immediate: true })
+onUnmounted(() => clearInterval(timer))
+
+function remaining(seconds) {
+  const left = seconds - age.value
+  if (left <= 0) return '已到期，等待核实'
+  return '剩余 ' + Math.floor(left / 60) + ' 分 ' + String(left % 60).padStart(2, '0') + ' 秒'
+}
+
 const cards = computed(() => props.gpus.map(gpu => {
   const status = props.status?.[gpu.index]
   return { ...gpu, state: status?.state || 'unknown', previous: status?.state === 'updating' && status.previous,
     owner: status?.owner, seconds: status?.seconds,
+    hostReason: status?.hostReason, hostSeconds: status?.hostSeconds,
     nodeId: status?.nodeId, idleCandidate: status?.idleCandidate, idleHint: status?.idleHint }
 }))
 const counts = computed(() => {

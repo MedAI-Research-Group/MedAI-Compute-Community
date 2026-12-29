@@ -54,6 +54,11 @@ func TestDashboardGPU(t *testing.T) {
 		return result
 	}
 	got := view(peer)
+	snap.Devices["hold"] = Device{State: "reserved", HostReason: "等待优先使用", HostUntil: now.Add(120 * time.Minute)}
+	if h := view(peer)["hold"]; h.HostSeconds == nil || *h.HostSeconds != 7200 || h.HostReason != "等待优先使用" || h.IdleCandidate != "" {
+		t.Fatal("lost host hold", h)
+	}
+	delete(snap.Devices, "hold")
 	if got["uuid-f"].State != "checking" || got["uuid-g"].State != "failed" {
 		t.Fatal("lost probe status", got)
 	}

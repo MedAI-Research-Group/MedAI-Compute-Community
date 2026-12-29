@@ -74,6 +74,9 @@ func commitSwitch(ctx context.Context, j model.SwitchHandoff, next *model.Instan
 			}
 		}
 		if demand != nil {
+			if demand.host != nil {
+				return publishHostReturn(tx, *demand.host, next)
+			}
 			if demand.request.IdleClaim == nil || demand.source.ID != next.ID || len(next.GPUDeviceIDs) != 0 {
 				return errSwitchChanged
 			}

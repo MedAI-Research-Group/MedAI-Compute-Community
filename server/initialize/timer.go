@@ -52,6 +52,7 @@ func Timer() {
 			global.GVA_LOG.Warn("初始化首页 GPU 分配状态失败", zap.Error(err))
 		}
 		go instance.RunDashboardUpdates(context.Background())
+		go instance.RunHostGPUService(context.Background())
 	})
 	if instance.GPUChecksEnabled() {
 		if _, err := gcron.AddSingleton(context.Background(), "0 */30 * * * *", func(ctx context.Context) {
