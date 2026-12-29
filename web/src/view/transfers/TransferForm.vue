@@ -92,7 +92,11 @@
         </label>
         <label>{{ workspace ? '任务名称' : '资源名称' }}<input v-model.trim="draft.name" :readonly="!!draft.resourceId" required maxlength="100"></label>
         <template v-if="!workspace">
-          <label>拟用版本<input v-model.trim="draft.version" required maxlength="64"></label>
+          <p v-if="newDataset" class="hint"><b>平台版本 1</b> · 新数据集自动从 1 开始。来源版本和发布日期可填在简介中。</p>
+          <template v-else>
+            <label>拟用版本<input v-model.trim="draft.version" required maxlength="64" :aria-invalid="invalidDatasetVersion"></label>
+            <p v-if="invalidDatasetVersion" role="alert">数据集平台版本须为 1 到 2147483647 的整数，例如 2 或 v2。</p>
+          </template>
           <label>简介<input v-model.trim="draft.description"></label>
           <p v-if="draft.visibility === 'private'" class="hint">仅本人可见。公开共享需在入库后另行申请。</p>
         </template>
@@ -142,6 +146,12 @@ const draft = reactive({
 const fixedModel = !!draft.resourceId && draft.kind === 'model'
 const ssh = computed(() => draft.source === 'ssh')
 const workspace = computed(() => draft.kind === 'workspace')
+const newDataset = computed(() => draft.kind === 'dataset' && !draft.resourceId)
+const invalidDatasetVersion = computed(() => {
+  if (draft.kind !== 'dataset' || newDataset.value) return false
+  const number = draft.version.replace(/^v/, '')
+  return !/^\d+$/.test(number) || Number(number) < 1 || Number(number) > 2147483647
+})
 const selfService = computed(() => workspace.value && ['local', 'workspace'].includes(draft.source))
 const roots = computed(() => draft.source === 'workspace' ? props.overview.directories || []
   : (props.overview.sources || []).filter(s => s.source === draft.source && s.ownerId === user.userInfo.ID))
@@ -160,7 +170,7 @@ const archive = computed(() => draft.kind === 'dataset' && !selection.value?.fol
 const peak = computed(() => size.value + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
 const pool = computed(() => workspace.value ? 'workspace' : draft.visibility)
 const space = computed(() => props.overview.space?.[pool.value] ?? -1)
-const canSubmit = computed(() => ready.value && !saving.value && !loading.value && space.value >= peak.value &&
+const canSubmit = computed(() => ready.value && !saving.value && !loading.value && !invalidDatasetVersion.value && space.value >= peak.value &&
   (selfService.value || (draft.confirmed && !!draft.reason)))
 let revision = 0
 function resetSource() {
@@ -222,6 +232,7 @@ async function submit() {
     const selected = ssh.value ? { files: [], folder: false } : selection.value
     const { files, folder } = selected
     const job = await request('submit', { ...draft, files, folder, sourceId: Number(draft.sourceId),
+      version: newDataset.value ? '1' : draft.version,
       reason: selfService.value ? '' : draft.reason, confirmed: !selfService.value && draft.confirmed,
       directoryId: workspace.value ? Number(draft.directoryId) : 0, visibility: workspace.value ? 'private' : draft.visibility,
       destination: workspace.value ? draft.destination : '',

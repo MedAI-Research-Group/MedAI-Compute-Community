@@ -135,6 +135,24 @@ test.describe('成员传输', () => {
 
 test.describe('SSH 直传', () => {
   test.use({ role: 'member', viewport: { width: 390, height: 844 } })
+  test('已有数据集保留预填版本，版本格式错误时禁止提交', async ({ page }) => {
+    await open(page, [], () => { throw new Error('不应提交传输') })
+    await page.goto('/#/layout/transfers?kind=dataset&source=ssh&resourceId=8&name=MIMIC-ECHO&version=5')
+    const version = page.getByLabel('拟用版本')
+    const submit = button(page, '创建 SSH 任务')
+    await expect(version).toHaveValue('5')
+    await page.getByLabel('申请用途').fill('复现实验')
+    await page.getByLabel(/已取得授权/).check()
+    await expect(submit).toBeEnabled()
+    for (const value of ['1.0.1', '0', '2147483648']) {
+      await version.fill(value)
+      await expect(page.getByRole('alert')).toContainText('数据集平台版本')
+      await expect(submit).toBeDisabled()
+    }
+    await version.fill('v5')
+    await expect(submit).toBeEnabled()
+  })
+
   test('不选本地文件即可创建，命令和上传码分开复制，刷新后可重置或撤回', async ({ page }) => {
     const jobs = []
     const actions = []
@@ -152,10 +170,16 @@ test.describe('SSH 直传', () => {
       return ok(route, jobs[0])
     })
     await button(page, '新建传输').click()
+    await page.getByLabel('目标类型').selectOption('model')
+    await page.getByLabel('拟用版本').fill('1.0.1')
     await page.getByLabel('目标类型').selectOption('workspace')
     await button(page, '使用 SSH 直传').click()
     await expect(page.getByLabel('目标类型')).toHaveValue('dataset')
     await expect(page.getByLabel('目标类型')).toBeDisabled()
+    await expect(page.getByLabel('拟用版本')).toHaveCount(0)
+    await expect(page.getByText('平台版本 1', { exact: true })).toBeVisible()
+    const description = '2026年8月25日 · 版本 1.0.1'
+    await page.getByLabel('简介').fill(description)
     await expect(page.getByLabel('来源范围')).toHaveCount(0)
     await expect(page.getByLabel('选择文件', { exact: true })).toHaveCount(0)
     await page.getByLabel('资源名称').fill('远端影像')
@@ -165,7 +189,7 @@ test.describe('SSH 直传', () => {
     await button(page, '创建 SSH 任务').click()
     await expect(page.getByRole('heading', { name: '远端影像 · #41' })).toBeVisible()
     expect(actions).toEqual([expect.objectContaining({ action: 'submit', kind: 'dataset', source: 'ssh',
-      visibility: 'private', confirmed: true, extract: false, files: [] })])
+      version: '1', description, visibility: 'private', confirmed: true, extract: false, files: [] })])
     await expect(page.getByText('等待清单', { exact: true })).toBeVisible()
     await expect(page.getByText('upload-41', { exact: true })).toBeVisible()
     await expect(page.getByText('first-code', { exact: true })).toBeVisible()

@@ -97,6 +97,11 @@ type Record struct {
 
 func (Record) TableName() string { return "transfer_jobs" }
 
+// TargetError is a library validation message safe to show to the applicant.
+type TargetError string
+
+func (e TargetError) Error() string { return string(e) }
+
 var (
 	errDenied   = errors.New("传输不存在或无权操作")
 	errState    = errors.New("当前状态不允许此操作，请刷新后重试")

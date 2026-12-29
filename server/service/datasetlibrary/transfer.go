@@ -80,7 +80,7 @@ func target(db *gorm.DB, j *transfer.Job) (model.Dataset, uint, error) {
 	}
 	n, err := utils.ParseComputeID(strings.TrimPrefix(j.Version, "v"))
 	if err != nil || n == 0 || n > 1<<31-1 {
-		return d, 0, errConflict
+		return d, 0, transfer.TargetError("数据集平台版本须为 1 到 2147483647 的整数，来源版本和日期可填在简介中")
 	}
 	d.OwnerID, d.Visibility, d.Name, d.Description = j.OwnerID, model.DatasetVisibility(j.Visibility), j.Name, j.Description
 	switch d.Visibility {
@@ -134,8 +134,13 @@ func checkTarget(db *gorm.DB, d model.Dataset, n, id uint) (bool, error) {
 			return true, nil
 		}
 	}
-	if d.ID == 0 && (existing.ID != 0 || n != 1) || d.ID != 0 && n <= existing.LastNumber {
-		return false, errConflict
+	switch {
+	case d.ID == 0 && existing.ID != 0:
+		return false, transfer.TargetError("同名数据集已存在，请更名或在数据集详情中选择「上传新版本」")
+	case d.ID == 0 && n != 1:
+		return false, transfer.TargetError("新数据集的平台版本从 1 开始，来源版本和日期可填在简介中")
+	case d.ID != 0 && n <= existing.LastNumber:
+		return false, transfer.TargetError(fmt.Sprintf("新版本号须大于该数据集已使用的最大版本号 %d", existing.LastNumber))
 	}
 	return false, nil
 }
@@ -159,7 +164,7 @@ func Plan(ctx context.Context, j *transfer.Job) (string, error) {
 		}
 		for _, active := range jobs {
 			if active.ResourceID == j.ResourceID && active.Name == j.Name {
-				return "", errConflict
+				return "", transfer.TargetError("该数据集已有未结束的传输任务，请先在传输中心查看或处理该任务")
 			}
 		}
 		return "", nil

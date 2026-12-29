@@ -114,6 +114,27 @@ func (f fileFixture) checkWorkspaceTransfer(t *testing.T, token string, dir uint
 	}
 }
 
+func TestSSHDatasetVersion(t *testing.T) {
+	f := newFileFixture(t)
+	owner, _ := f.memberLogin(t)(1)
+	const release = "2026年8月25日 · 版本 1.0.1"
+	req := transfer.Request{Action: "submit", Kind: "dataset", Source: "ssh", Name: "MIMIC-ECHO", Confirmed: true, Reason: "research"}
+	for version, hint := range map[string]string{release: "简介", "1.0.1": "简介", "2": "从 1 开始"} {
+		req.Version = version
+		if _, err := transfer.Action(t.Context(), owner, false, req); err == nil || !strings.Contains(err.Error(), hint) {
+			t.Fatalf("version %q: expected %q, got %v", version, hint, err)
+		}
+	}
+	req.Version, req.Description = "1", release
+	j, err := transfer.Action(t.Context(), owner, false, req)
+	if err != nil || j.State != "preparing" || j.Version != "1" || j.Description != release {
+		t.Fatalf("failed to create first version: %v", err)
+	}
+	if _, err := transfer.Action(t.Context(), owner, false, req); err == nil || !strings.Contains(err.Error(), "传输任务") {
+		t.Fatalf("expected an active transfer conflict, got %v", err)
+	}
+}
+
 func TestTransferCenter(t *testing.T) {
 	f := newFileFixture(t)
 	login := f.memberLogin(t)

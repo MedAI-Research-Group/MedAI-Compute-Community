@@ -181,6 +181,9 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 	save := func() error {
 		if a, ok := libraries[r.Kind]; ok {
 			if _, err := a.plan(ctx, &rec.Job); err != nil {
+				if msg, ok := err.(TargetError); ok {
+					return msg
+				}
 				return errConflict
 			}
 		}
