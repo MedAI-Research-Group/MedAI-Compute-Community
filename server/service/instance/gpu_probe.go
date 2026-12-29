@@ -166,7 +166,7 @@ func ReverifyGPU(ctx context.Context, actor uint, in GPUOperation) error {
 	control.Probe = "failed"
 	switch {
 	case repliedAt.IsZero():
-		control.Failure = "探针超时、未通过或未返回有效结果"
+		control.Failure = c.probeFailureReason(req.Attempt)
 	case err != nil:
 		control.Failure = "复验结束时无法读取设备状态"
 	case !r.inventoryAt.After(repliedAt):

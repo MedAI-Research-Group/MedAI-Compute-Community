@@ -52,6 +52,18 @@ func (c GPUCard) matchesVerifiedAttempt() bool {
 		(c.Proof.Policy != "single-v2" || c.verifiedAttempt != "")
 }
 
+// The verifier can write a failure before closing the socket. Never report a
+// previous attempt's result as the reason for a missing reply.
+func (c *GPUCard) probeFailureReason(attempt string) string {
+	if c != nil && c.Proof != nil && attempt != "" && c.Proof.Attempt == attempt &&
+		c.Proof.Result == "failed" && strings.EqualFold(c.Proof.UUID, c.UUID) {
+		if reason := strings.TrimSpace(c.Proof.Reason); reason != "" {
+			return reason
+		}
+	}
+	return "探针超时、未通过或未返回有效结果"
+}
+
 var gpuUUID = regexp.MustCompile("^GPU-[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
 var invalidGPU = errors.New("设备身份或采样格式异常")
 

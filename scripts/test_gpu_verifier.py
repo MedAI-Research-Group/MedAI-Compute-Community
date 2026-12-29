@@ -3,8 +3,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from gpu_verifier import Verifier
+from gpu_verifier import DockerHardware, IdleCheckError, Verifier
 
 CARD = "GPU-12345678-aaaa-aaaa-aaaa-123456789abc"
 ENV = dict(nodeId=3, engineId="dedicated", generation="boot1", driver="580",
@@ -19,7 +20,7 @@ class Hardware:
     def environment(self):
         return self.current.copy()
 
-    def idle(self, card):
+    def idle(self, card, *, after_probe=False):
         return card == CARD
 
     def probe(self, card, attempt):
@@ -36,6 +37,93 @@ class TestEvidence(unittest.TestCase):
         self.path = Path(folder.name) / "proof"
         self.hardware = Hardware()
         self.service = Verifier(self.path, self.hardware)
+
+    def simulated_gpu(self, samples, processes=""):
+        self.service.bootstrap()
+        device = DockerHardware("/dedicated.sock", 3, "dedicated", ENV["image"])
+        samples = iter(samples)
+
+        def run(*args, **kwargs):
+            if "--query-compute-apps=pid" in args:
+                self.assertEqual(args[1:3], ("-i", CARD))
+                return processes if isinstance(processes, str) else next(processes)
+            return CARD + ", " + next(samples)
+
+        device.run = run
+        device.environment = self.hardware.environment
+        device.probe = Mock()
+        device.docker = Mock(return_value="")
+        self.service.hardware = device
+        return device
+
+    @patch("gpu_verifier.time.sleep")
+    def test_lagging_probe_sample_clears_without_another_probe(self, sleep):
+        device = self.simulated_gpu(["0,0,32,0", "4,22,32,0", "0,8,32,0", "0,0,32,0"])
+        attempt = "11111111-1111-4111-8111-111111111111"
+        self.service.verify(ENV, CARD, attempt)
+        device.probe.assert_called_once_with(CARD, attempt)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(json.loads(self.path.read_text())["cards"][0]["result"], "passed")
+
+    @patch("gpu_verifier.time.sleep")
+    def test_no_grace_for_activity_before_probe(self, sleep):
+        attempt = "11111111-1111-4111-8111-111111111111"
+        device = self.simulated_gpu(["64,0,32,0"])
+        with self.assertRaises(IdleCheckError):
+            self.service.verify(ENV, CARD, attempt)
+        device.probe.assert_not_called()
+        self.assertIn("启动前", json.loads(self.path.read_text())["cards"][0]["reason"])
+        sleep.assert_not_called()
+
+    @patch("gpu_verifier.time.sleep")
+    def test_real_process_after_probe_fails_immediately(self, sleep):
+        attempt = "11111111-1111-4111-8111-111111111111"
+        self.simulated_gpu(["0,0,32,0", "64,2,32,0"], processes="123")
+        with self.assertRaisesRegex(IdleCheckError, "仍有计算进程"):
+            self.service.verify(ENV, CARD, attempt)
+        sleep.assert_not_called()
+
+    @patch("gpu_verifier.time.sleep")
+    def test_process_appearing_during_wait_blocks_idle_sample(self, sleep):
+        device = self.simulated_gpu(["0,8,32,0", "0,0,32,0"], processes=iter(["", "123"]))
+        with self.assertRaisesRegex(IdleCheckError, "仍有计算进程"):
+            device.idle(CARD, after_probe=True)
+        sleep.assert_called_once()
+
+    @patch("gpu_verifier.time.sleep")
+    def test_bad_health_or_invalid_reading_during_settling_is_fatal(self, sleep):
+        for bad in ("0,0,85,0", "0,0,32,1", "0,N/A,32,0", "-1,0,32,0"):
+            with self.subTest(bad=bad):
+                device = self.simulated_gpu(["0,2,32,0", bad])
+                with self.assertRaises(ValueError):
+                    device.idle(CARD, after_probe=True)
+                sleep.assert_called_once()
+                sleep.reset_mock()
+
+    @patch("gpu_verifier.time.sleep")
+    def test_container_binding_during_settling_is_fatal(self, sleep):
+        device = self.simulated_gpu(["0,8,32,0", "0,0,32,0"])
+        grant = dict(Driver="nvidia", Count=0, DeviceIDs=[CARD])
+        bound = dict(Id="another", HostConfig=dict(Privileged=False, Runtime="runc", DeviceRequests=[grant]))
+        device.docker.side_effect = ["", "another", json.dumps([bound])]
+        with self.assertRaisesRegex(IdleCheckError, "授权"):
+            device.idle(CARD, after_probe=True)
+        sleep.assert_called_once()
+
+    @patch("gpu_verifier.time.monotonic", return_value=0)
+    def test_persistent_activity_fails_in_bounded_time(self, clock):
+        device = self.simulated_gpu(["0,0,32,0"] + ["12,3,32,0"] * 10)
+        def advance(seconds):
+            clock.return_value += seconds
+        with patch("gpu_verifier.time.sleep", side_effect=advance):
+            with self.assertRaisesRegex(IdleCheckError, "超时"):
+                self.service.verify(ENV, CARD, "11111111-1111-4111-8111-111111111111")
+        device.probe.assert_called_once()
+        self.assertEqual(clock.return_value, 3)
+        proof = json.loads(self.path.read_text())["cards"][0]
+        self.assertEqual(proof["result"], "failed")
+        self.assertIn("退出后", proof["reason"])
+        self.assertIn("12 MiB", proof["reason"])
 
     def test_bootstrap_without_existing_proof(self):
         self.service.bootstrap()
@@ -69,7 +157,6 @@ class TestEvidence(unittest.TestCase):
         self.assertFalse(Path(str(self.path)+".environment").exists())
 
     def test_bounded_probe_cleans_only_its_own_container(self):
-        from gpu_verifier import DockerHardware
         calls = []
         cid = "a"*64
         def docker(*args, **kwargs):
@@ -138,7 +225,6 @@ class TestEvidence(unittest.TestCase):
         self.assertEqual(hardware.runs, [None, None, CARD])
 
     def test_recovery_refuses_foreign_engine_or_grant_and_only_removes_exact_probe(self):
-        from gpu_verifier import DockerHardware
         hardware = DockerHardware("/dedicated.sock", 3, "dedicated", ENV["image"])
         attempt = "11111111-1111-4111-8111-111111111111"
         cid = "c"*64

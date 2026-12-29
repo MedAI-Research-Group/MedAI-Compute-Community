@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+func TestGPUProbeFailureReason(t *testing.T) {
+	const fallback = "探针超时、未通过或未返回有效结果"
+	card := &GPUCard{UUID: "gpu-a", Proof: &GPUCardProof{
+		UUID: "GPU-A", Attempt: "current", Result: "failed", Reason: "探针退出后检查失败：仍有计算进程",
+	}}
+	if got := card.probeFailureReason("current"); got != card.Proof.Reason {
+		t.Fatal(got)
+	}
+	for _, stale := range []*GPUCard{nil, {}, {UUID: "gpu-b", Proof: card.Proof},
+		{UUID: "gpu-a", Proof: &GPUCardProof{UUID: "gpu-a", Attempt: "current", Result: "checking", Reason: "复验中"}}} {
+		if got := stale.probeFailureReason("current"); got != fallback {
+			t.Fatal(got)
+		}
+	}
+	if got := card.probeFailureReason("new-attempt"); got != fallback {
+		t.Fatal(got)
+	}
+}
+
 func TestGPUProbeSampleOverlap(t *testing.T) {
 	const id = "GPU-12345678-1234-1234-1234-123456789abc"
 	const row = "0, " + id + ", NVIDIA L20, 512, 46068, 0, 31, 0"

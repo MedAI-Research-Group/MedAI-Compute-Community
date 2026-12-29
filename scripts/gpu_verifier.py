@@ -13,6 +13,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
 
+class IdleCheckError(ValueError):
+    """Only fixed messages and numeric telemetry may be recorded in a proof."""
+
+
+SETTLE_SECONDS = 3.0
+SAMPLE_INTERVAL = 0.5
+
+
 def publish(path, data):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
         json.dump(data, f)
@@ -105,18 +113,26 @@ class Verifier:
         require(record.get("attempt") != attempt and record.get("result") != "checking")
         record.update(result="checking", attempt=attempt, reason="复验中")
         publish(self.path, proof)
+        stage = "探针启动前检查"
         try:
             require(self.hardware.idle(card))
+            stage = "容器隔离与计算验证"
             self.run_probe(env, card, attempt)
-            require(self.hardware.idle(card))
+            stage = "探针退出后检查"
+            require(self.hardware.idle(card, after_probe=True))
+            stage = "验证环境核对"
             require(env == self.current())
+            stage = "验证记录核对"
             require(json.loads(self.path.read_text()) == proof)
         except Exception as error:
             if isinstance(error, UnsafeIsolation):
                 self.metadata.unlink(missing_ok=True)
+            detail = str(error) if isinstance(error, IdleCheckError) else type(error).__name__
+            reason = f"{stage}失败：{detail}"
             if json.loads(self.path.read_text()) == proof:
-                record.update(result="failed", reason="探针、设备占用或环境核对失败")
+                record.update(result="failed", reason=reason)
                 publish(self.path, proof)
+            print(f"GPU verification {attempt}: {reason}", flush=True)
             raise
         passed = now()
         record.update(result="passed", reason="", passedAt=passed.isoformat(),
@@ -244,7 +260,7 @@ class DockerHardware:
         return dict(nodeId=self.node, engineId=self.expected, generation=f"{boot}:{pid}:{start}",
                     driver=drivers.pop(), runtime=runtime, image=self.image, policy="single-v2")
 
-    def idle(self, card):
+    def sample(self, card):
         rows = self.run("nvidia-smi", "--query-gpu=uuid,memory.used,utilization.gpu,temperature.gpu,"
                         "ecc.errors.uncorrected.volatile.total", "--format=csv,noheader,nounits")
         cards = {}
@@ -253,8 +269,13 @@ class DockerHardware:
             require(key.lower() not in cards)
             cards[key.lower()] = values
         used, util, temp, ecc = cards[card.lower()]
-        if not (int(used) == int(util) == int(ecc) == 0 and 0 <= float(temp) < 85):
-            return False
+        used, util, temp, ecc = int(used), int(util), float(temp), int(ecc)
+        if not 0 <= temp < 85 or ecc != 0:
+            raise IdleCheckError(f"温度 {temp} °C，不可纠正 ECC 错误 {ecc} 次")
+        require(used >= 0 and 0 <= util <= 100)
+        return cards, used, util
+
+    def check_grants(self, cards, card):
         active = self.docker("ps", "--no-trunc", "-q").splitlines()
         if active:
             inspections = json.loads(self.docker("inspect", *active))
@@ -267,10 +288,33 @@ class DockerHardware:
                 for req in host.get("DeviceRequests") or []:
                     require(req["Driver"] == "nvidia" and req["Count"] == 0 and req["DeviceIDs"])
                     for device in req["DeviceIDs"]:
-                        require(device.lower() in cards and device.lower() != card.lower()
-                                and device.lower() not in granted)
+                        if device.lower() == card.lower():
+                            raise IdleCheckError("显卡已授权给运行中的容器")
+                        require(device.lower() in cards and device.lower() not in granted)
                         granted.add(device.lower())
-        return True
+
+    def idle(self, card, *, after_probe=False):
+        # A utilization sample can still cover the just-removed CUDA probe.
+        # Only retry telemetry, never the probe, device grants or health errors.
+        deadline = time.monotonic() + SETTLE_SECONDS
+        resampling = False
+        while True:
+            cards, used, util = self.sample(card)
+            activity = f"显存占用 {used} MiB，利用率 {util}%"
+            if (used or util) and not after_probe:
+                raise IdleCheckError(activity)
+            self.check_grants(cards, card)
+            if used or util or resampling:
+                processes = self.run("nvidia-smi", "-i", card, "--query-compute-apps=pid",
+                                     "--format=csv,noheader,nounits")
+                if processes:
+                    raise IdleCheckError(f"仍有计算进程，{activity}")
+            if not used and not util:
+                return True
+            if time.monotonic() + SAMPLE_INTERVAL > deadline:
+                raise IdleCheckError(f"等待显卡空闲超时，{activity}")
+            resampling = True
+            time.sleep(SAMPLE_INTERVAL)
 
 
 def serve(verifier, address):
