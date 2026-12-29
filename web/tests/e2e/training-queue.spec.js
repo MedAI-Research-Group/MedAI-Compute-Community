@@ -20,6 +20,7 @@ test('无卡训练单独确认切换，重新打开可见排位并能撤回', as
   await signIn(page)
   const open = async () => {
     await page.goto('/#/layout/instance')
+    await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
     await page.getByRole('button', { name: '训练', exact: true }).first().click()
   }
   await open()

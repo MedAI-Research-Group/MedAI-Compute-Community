@@ -60,7 +60,7 @@ for (const width of [1440, 390]) {
       expect(actions[0].files.find(f => f.path.endsWith('.pth')).sha256).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
     })
 
-    test('最佳模型展示核验后的训练信息，按原索引提交', async ({ page }) => {
+    test('历史模型展示核验后的训练信息，按原索引提交', async ({ page }) => {
       const training = { run: 'example-run', split: 'val', metric: 'loss', value: 0.25, step: 7, size: 256 }
       const actions = await prepare(page, training)
       const origin = { source: 'workspace', run: training.run, digest: 'b'.repeat(64), indexHash: 'c'.repeat(64) }

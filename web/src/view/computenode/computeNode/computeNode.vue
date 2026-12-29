@@ -3,64 +3,12 @@
   <div>
     <div class="gva-search-box">
       <el-form ref="elSearchFormRef" :inline="true" :model="searchInfo" class="demo-form-inline" @keyup.enter="onSubmit">
-      <el-form-item label="创建日期" prop="createdAtRange">
-      <template #label>
-        <span>
-          创建日期
-          <el-tooltip content="搜索范围是开始日期（包含）至结束日期（不包含）">
-            <el-icon><QuestionFilled /></el-icon>
-          </el-tooltip>
-        </span>
-      </template>
-
-      <el-date-picker
-            v-model="searchInfo.createdAtRange"
-            class="!w-380px"
-            type="datetimerange"
-            range-separator="至"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
-          />
-       </el-form-item>
-      
-            <el-form-item label="名字" prop="name">
-  <el-input v-model="searchInfo.name" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="区域" prop="region">
-  <el-input v-model="searchInfo.region" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="IP地址公网" prop="publicIp">
-  <el-input v-model="searchInfo.publicIp" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="IP地址内网" prop="privateIp">
-  <el-input v-model="searchInfo.privateIp" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="显卡名称" prop="gpuName">
-  <el-input v-model="searchInfo.gpuName" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="是否上架" prop="isOnShelf">
-  <el-select v-model="searchInfo.isOnShelf" clearable placeholder="请选择">
-    <el-option key="true" label="是" value="true"></el-option>
-    <el-option key="false" label="否" value="false"></el-option>
-  </el-select>
-</el-form-item>
-            
-
-        <template v-if="showAllQuery">
-          <!-- 将需要控制显示状态的查询条件添加到此范围内 -->
-        </template>
-
-        <el-form-item>
-          <el-button type="primary" :icon="Search" @click="onSubmit">查询</el-button>
-          <el-button :icon="Refresh" @click="onReset">重置</el-button>
-          <el-button link type="primary" :icon="ArrowDown" @click="showAllQuery=true" v-if="!showAllQuery">展开</el-button>
-          <el-button link type="primary" :icon="ArrowUp" @click="showAllQuery=false" v-else>收起</el-button>
-        </el-form-item>
+        <CatalogFilters v-model="searchInfo" placeholder="搜索算力节点" :extra="{ region: '区域', publicIp: '公网 IP', privateIp: '内网 IP' }"
+          @search="onSubmit" @reset="onReset">
+          <el-form-item label="显卡名称" prop="gpuName">
+            <el-input v-model="searchInfo.gpuName" clearable placeholder="显卡名称" />
+          </el-form-item>
+        </CatalogFilters>
       </el-form>
     </div>
     <div class="gva-table-box">
@@ -169,25 +117,25 @@
     <el-input v-model="formData.region" :clearable="true" placeholder="请输入区域" />
 </el-form-item>
             <el-form-item label="CPU:" prop="cpu">
-    <el-input-number v-model="formData.cpu" :min="0" :controls="true" style="width: 20%" placeholder="请输入CPU" />
+    <el-input-number v-model="formData.cpu" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入CPU" />
 </el-form-item>
             <el-form-item label="内存(GB):" prop="memory">
-    <el-input-number v-model="formData.memory" :min="0" :controls="true" style="width: 20%" placeholder="请输入内存" />
+    <el-input-number v-model="formData.memory" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入内存" />
 </el-form-item>
             <el-form-item label="系统盘容量(GB):" prop="systemDisk">
-    <el-input-number v-model="formData.systemDisk" :min="0" :controls="true" style="width: 20%" placeholder="请输入系统盘容量" />
+    <el-input-number v-model="formData.systemDisk" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入系统盘容量" />
 </el-form-item>
             <el-form-item label="数据盘容量(GB):" prop="dataDisk">
-    <el-input-number v-model="formData.dataDisk" :min="0" :controls="true" style="width: 20%" placeholder="请输入数据盘容量" />
+    <el-input-number v-model="formData.dataDisk" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入数据盘容量" />
 </el-form-item>
 <el-form-item label="显卡名称:" prop="gpuName">
     <el-input v-model="formData.gpuName" :clearable="true" placeholder="请输入显卡名称" />
 </el-form-item>
             <el-form-item label="显卡数量:" prop="gpuCount">
-    <el-input-number v-model="formData.gpuCount" :min="0" :controls="true" style="width: 20%" placeholder="请输入显卡数量" />
+    <el-input-number v-model="formData.gpuCount" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入显卡数量" />
 </el-form-item>
             <el-form-item label="显存容量(GB):" prop="memoryCapacity">
-    <el-input-number v-model="formData.memoryCapacity" :min="0" :controls="true" style="width: 20%" placeholder="请输入显存容量" />
+    <el-input-number v-model="formData.memoryCapacity" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入显存容量" />
 </el-form-item>
             <el-form-item label="HAMi-core目录:" prop="hamiCore">
     <el-input v-model="formData.hamiCore" :clearable="true" placeholder="请输入HAMi-core目录路径（例如：/root/HAMi-core/build） 如果想用显存切割，必填。" />
@@ -199,7 +147,7 @@
     <el-input v-model="formData.privateIp" :clearable="true" placeholder="请输入IP地址内网（例如：192.168.1.1）" @input="handleIpInput('privateIp', $event)" />
 </el-form-item>
             <el-form-item label="SSH端口:" prop="sshPort">
-    <el-input-number v-model="formData.sshPort" :min="0" :max="65535" :controls="true" style="width: 20%" placeholder="请输入SSH端口" />
+    <el-input-number v-model="formData.sshPort" :min="0" :max="65535" :controls="true" style="width: min(220px, 100%)" placeholder="请输入SSH端口" />
 </el-form-item>
             <el-form-item label="用户名:" prop="username">
     <el-input v-model="formData.username" :clearable="true" placeholder="请输入用户名" />
@@ -313,7 +261,8 @@ import ComputeQuotaPanel from './ComputeQuotaPanel.vue'
 import GPUOwnership from './GPUOwnership.vue'
 import GPUInventoryPanel from './GPUInventoryPanel.vue'
 import SystemDiskPanel from './SystemDiskPanel.vue'
-import { ArrowDown, ArrowUp, Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import CatalogFilters from '@/components/CatalogFilters.vue'
+import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import {
   createComputeNode,
   deleteComputeNode,
@@ -323,8 +272,7 @@ import {
   getComputeNodeList
 } from '@/api/computenode/computeNode'
 
-// 全量引入格式化工具 请按需保留
-import { getDictFunc, formatDate, formatBoolean, filterDict ,filterDataSource, returnArrImg, onDownloadFile } from '@/utils/format'
+import { formatDate, formatBoolean } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, reactive } from 'vue'
 import { useAppStore } from "@/pinia"
@@ -339,8 +287,7 @@ defineOptions({
 const btnLoading = ref(false)
 const appStore = useAppStore()
 
-// 控制更多查询条件显示/隐藏状态
-const showAllQuery = ref(false)
+
 
 // 自动化生成的字典（可能为空）以及字段
 const formData = ref({

@@ -39,7 +39,7 @@ try {
   expect(current.userName).toBe('offline-test')
   expect(current.computeRole).toBe(role)
   if (role === 'admin') {
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '用户与权限' }).click()
+    await page.getByRole('navigation', { name: '快捷导航' }).getByRole('link', { name: '用户与权限' }).click()
     const row = page.getByRole('row').filter({ hasText: 'offline-test' })
     await expect(row.getByRole('combobox')).toBeVisible()
     await expect(row).toContainText('管理员')

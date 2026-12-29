@@ -143,9 +143,9 @@ onMounted(refresh)
 .heading { display: flex; align-items: center; justify-content: space-between; }
 h1 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; }
 h2 { margin: 0 0 12px; font-size: 16px; }
-.card { padding: 16px; min-width: 0; }
+.card { padding: clamp(16px, 2vw, 22px); min-width: 0; }
 .overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
-.details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 9px 16px; margin: 0 0 10px; font-size: 13px; }
+.details { padding: 14px; border-radius: 14px; background: var(--medai-secondary); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 9px 16px; margin: 0 0 10px; font-size: 13px; }
 dt { color: var(--medai-muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 750px) { .overview { grid-template-columns: minmax(0, 1fr); } }

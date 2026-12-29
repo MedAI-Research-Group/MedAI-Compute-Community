@@ -116,7 +116,6 @@ func MemberContainerAPIs() [][2]string {
 		{"POST", "/instance/restartInstance"},
 		{"POST", "/instance/restartContainer"},
 		{"DELETE", "/instance/deleteInstance"},
-		{"DELETE", "/instance/deleteInstanceByIds"},
 		{http.MethodPost, "/instance/resetPassword"},
 		{http.MethodPost, "/instance/revealPassword"},
 		{"GET", "/instance/snapshots"}, {"POST", "/instance/snapshots"}, {"DELETE", "/instance/snapshots"}, {"POST", "/instance/dependencies"},

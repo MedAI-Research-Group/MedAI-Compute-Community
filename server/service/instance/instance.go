@@ -460,6 +460,9 @@ func (instanceService *InstanceService) DeleteInstance(ctx context.Context, ID s
 
 // DeleteInstanceByIds 批量删除实例管理记录并删除Docker容器
 func (instanceService *InstanceService) DeleteInstanceByIds(ctx context.Context, IDs []string, userID uint, isAdmin bool) (deleted []string, err error) {
+	if !isAdmin {
+		return nil, errors.New("无权批量删除实例")
+	}
 	// 逐个删除以确保容器也被删除
 	for _, id := range IDs {
 		if delErr := instanceService.DeleteInstance(ctx, id, userID, isAdmin); delErr != nil {
@@ -718,7 +721,7 @@ func (instanceService *InstanceService) GetInstanceDataSource(ctx context.Contex
 	// 只返回已上架的产品规格，并包含详细信息用于前端显示
 	specId := make([]map[string]any, 0)
 	global.GVA_DB.Table("product_spec").Where("deleted_at IS NULL AND is_on_shelf = ?", true).
-		Select("id as value, name, gpu_model, gpu_count, memory_capacity, cpu_cores, memory_gb, system_disk_gb, data_disk_gb, price_per_hour, support_memory_split as supportMemorySplit").
+		Select("id as value, name, gpu_model, gpu_count, memory_capacity, cpu_cores, memory_gb, system_disk_gb, data_disk_gb, support_memory_split as supportMemorySplit").
 		Scan(&specId)
 	// 为每个规格生成显示标签
 	for i := range specId {
@@ -835,23 +838,22 @@ func (instanceService *InstanceService) GetInstancePublic(ctx context.Context) {
 // AvailableNode 可用节点信息
 type AvailableNode struct {
 	BorrowPreview
-	ID                  uint    `json:"id"`
-	Name                string  `json:"name"`
-	Region              string  `json:"region"`
-	GpuName             string  `json:"gpuName"`
-	GpuCount            int64   `json:"gpuCount"`     // 节点总GPU数量
-	AvailableGpu        int64   `json:"availableGpu"` // 可用GPU数量
-	Cpu                 string  `json:"cpu"`
-	AvailableCpu        int64   `json:"availableCpu"` // 可用CPU核心数
-	Memory              string  `json:"memory"`
-	AvailableMemory     int64   `json:"availableMemory"` // 可用内存(GB)
-	MemoryCapacity      int64   `json:"memoryCapacity"`  // 显存容量(GB)
-	SystemDisk          string  `json:"systemDisk"`
-	AvailableSystemDisk int64   `json:"availableSystemDisk"` // 可用系统盘(GB)
-	DataDisk            string  `json:"dataDisk"`
-	AvailableDataDisk   int64   `json:"availableDataDisk"` // 可用数据盘(GB)
-	PublicIp            string  `json:"publicIp"`
-	PricePerHour        float64 `json:"pricePerHour"`
+	ID                  uint   `json:"id"`
+	Name                string `json:"name"`
+	Region              string `json:"region"`
+	GpuName             string `json:"gpuName"`
+	GpuCount            int64  `json:"gpuCount"`     // 节点总GPU数量
+	AvailableGpu        int64  `json:"availableGpu"` // 可用GPU数量
+	Cpu                 string `json:"cpu"`
+	AvailableCpu        int64  `json:"availableCpu"` // 可用CPU核心数
+	Memory              string `json:"memory"`
+	AvailableMemory     int64  `json:"availableMemory"` // 可用内存(GB)
+	MemoryCapacity      int64  `json:"memoryCapacity"`  // 显存容量(GB)
+	SystemDisk          string `json:"systemDisk"`
+	AvailableSystemDisk int64  `json:"availableSystemDisk"` // 可用系统盘(GB)
+	DataDisk            string `json:"dataDisk"`
+	AvailableDataDisk   int64  `json:"availableDataDisk"` // 可用数据盘(GB)
+	PublicIp            string `json:"publicIp"`
 	gpuDeviceIDs        []string
 }
 

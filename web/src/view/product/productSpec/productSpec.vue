@@ -3,52 +3,12 @@
   <div>
     <div class="gva-search-box">
       <el-form ref="elSearchFormRef" :inline="true" :model="searchInfo" class="demo-form-inline" @keyup.enter="onSubmit">
-      <el-form-item label="创建日期" prop="createdAtRange">
-      <template #label>
-        <span>
-          创建日期
-          <el-tooltip content="搜索范围是开始日期（包含）至结束日期（不包含）">
-            <el-icon><QuestionFilled /></el-icon>
-          </el-tooltip>
-        </span>
-      </template>
-
-      <el-date-picker
-            v-model="searchInfo.createdAtRange"
-            class="!w-380px"
-            type="datetimerange"
-            range-separator="至"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
-          />
-       </el-form-item>
-      
-            <el-form-item label="名称" prop="name">
-  <el-input v-model="searchInfo.name" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="显卡型号" prop="gpuModel">
-  <el-input v-model="searchInfo.gpuModel" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="是否上架" prop="isOnShelf">
-  <el-select v-model="searchInfo.isOnShelf" clearable placeholder="请选择">
-    <el-option key="true" label="是" value="true"></el-option>
-    <el-option key="false" label="否" value="false"></el-option>
-  </el-select>
-</el-form-item>
-            
-
-        <template v-if="showAllQuery">
-          <!-- 将需要控制显示状态的查询条件添加到此范围内 -->
-        </template>
-
-        <el-form-item>
-          <el-button type="primary" :icon="Search" @click="onSubmit">查询</el-button>
-          <el-button :icon="Refresh" @click="onReset">重置</el-button>
-          <el-button link type="primary" :icon="ArrowDown" @click="showAllQuery=true" v-if="!showAllQuery">展开</el-button>
-          <el-button link type="primary" :icon="ArrowUp" @click="showAllQuery=false" v-else>收起</el-button>
-        </el-form-item>
+        <CatalogFilters v-model="searchInfo" placeholder="搜索产品规格"
+          @search="onSubmit" @reset="onReset">
+          <el-form-item label="显卡型号" prop="gpuModel">
+            <el-input v-model="searchInfo.gpuModel" clearable placeholder="显卡型号" />
+          </el-form-item>
+        </CatalogFilters>
       </el-form>
     </div>
     <div class="gva-table-box">
@@ -86,7 +46,6 @@
 
             <el-table-column align="left" label="数据盘容量(GB)" prop="dataDiskGb" width="140" />
 
-            <el-table-column align="left" label="价格/小时" prop="pricePerHour" width="120" />
 
             <el-table-column align="left" label="是否上架" prop="isOnShelf" width="120">
     <template #default="scope">{{ formatBoolean(scope.row.isOnShelf) }}</template>
@@ -135,25 +94,22 @@
     <el-input v-model="formData.gpuModel" :clearable="true" placeholder="留空表示不限型号，无卡规格无需填写" />
 </el-form-item>
             <el-form-item label="显卡数量:" prop="gpuCount">
-    <el-input-number v-model="formData.gpuCount" :min="0" :controls="true" style="width: 20%" placeholder="请输入显卡数量" />
+    <el-input-number v-model="formData.gpuCount" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入显卡数量" />
 </el-form-item>
             <el-form-item label="显存容量(GB):" prop="memoryCapacity">
-    <el-input-number v-model="formData.memoryCapacity" :min="0" :controls="true" style="width: 20%" placeholder="请输入显存容量" />
+    <el-input-number v-model="formData.memoryCapacity" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入显存容量" />
 </el-form-item>
             <el-form-item label="CPU核心数:" prop="cpuCores">
-    <el-input-number v-model="formData.cpuCores" :min="0" :controls="true" style="width: 20%" placeholder="请输入CPU核心数" />
+    <el-input-number v-model="formData.cpuCores" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入CPU核心数" />
 </el-form-item>
             <el-form-item label="内存(GB):" prop="memoryGb">
-    <el-input-number v-model="formData.memoryGb" :min="0" :controls="true" style="width: 20%" placeholder="请输入内存(GB)" />
+    <el-input-number v-model="formData.memoryGb" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入内存(GB)" />
 </el-form-item>
             <el-form-item label="系统盘容量(GB):" prop="systemDiskGb">
-    <el-input-number v-model="formData.systemDiskGb" :min="0" :controls="true" style="width: 20%" placeholder="请输入系统盘容量(GB)" />
+    <el-input-number v-model="formData.systemDiskGb" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入系统盘容量(GB)" />
 </el-form-item>
             <el-form-item label="数据盘容量(GB):" prop="dataDiskGb">
-    <el-input-number v-model="formData.dataDiskGb" :min="0" :controls="true" style="width: 20%" placeholder="请输入数据盘容量(GB)" />
-</el-form-item>
-            <el-form-item label="价格/小时:" prop="pricePerHour">
-    <el-input-number v-model="formData.pricePerHour" style="width:20%" :precision="2" :clearable="true" />
+    <el-input-number v-model="formData.dataDiskGb" :min="0" :controls="true" style="width: min(220px, 100%)" placeholder="请输入数据盘容量(GB)" />
 </el-form-item>
             <el-form-item label="是否上架:" prop="isOnShelf">
     <el-switch v-model="formData.isOnShelf" active-color="#13ce66" inactive-color="#ff4949" active-text="是" inactive-text="否" clearable ></el-switch>
@@ -193,9 +149,6 @@
                     <el-descriptions-item label="数据盘容量(GB)">
     {{ detailForm.dataDiskGb }}
 </el-descriptions-item>
-                    <el-descriptions-item label="价格/小时">
-    {{ detailForm.pricePerHour }}
-</el-descriptions-item>
                     <el-descriptions-item label="是否上架">
     {{ formatBoolean(detailForm.isOnShelf) }}
 </el-descriptions-item>
@@ -212,7 +165,8 @@
 </template>
 
 <script setup>
-import { ArrowDown, ArrowUp, Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import CatalogFilters from '@/components/CatalogFilters.vue'
+import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import {
   createProductSpec,
   deleteProductSpec,
@@ -222,8 +176,7 @@ import {
   getProductSpecList
 } from '@/api/product/productSpec'
 
-// 全量引入格式化工具 请按需保留
-import { getDictFunc, formatDate, formatBoolean, filterDict ,filterDataSource, returnArrImg, onDownloadFile } from '@/utils/format'
+import { formatDate, formatBoolean } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, reactive } from 'vue'
 import { useAppStore } from "@/pinia"
@@ -238,8 +191,7 @@ defineOptions({
 const btnLoading = ref(false)
 const appStore = useAppStore()
 
-// 控制更多查询条件显示/隐藏状态
-const showAllQuery = ref(false)
+
 
 // 自动化生成的字典（可能为空）以及字段
 const formData = ref({
@@ -251,7 +203,6 @@ const formData = ref({
             memoryGb: 0,
             systemDiskGb: 0,
             dataDiskGb: 0,
-            pricePerHour: 0,
             isOnShelf: false,
             supportMemorySplit: false,
             remark: '',
@@ -449,7 +400,6 @@ const closeDialog = () => {
         memoryGb: 0,
         systemDiskGb: 0,
         dataDiskGb: 0,
-        pricePerHour: 0,
         isOnShelf: false,
         supportMemorySplit: false,
         remark: '',

@@ -21,6 +21,7 @@ test.describe('administrator', () => {
   test.use({ role: 'admin' })
   test('opens VS Code from the SSH dialog for an owned instance', async ({ page }) => {
     await enter(page, { ...target, sshAuthMode: 'password' }, { ...row, sshAuthMode: 'password' })
+    await page.getByRole('button', { name: '连接', exact: true }).first().click()
     await page.getByRole('row', { name: /liver-seg/ }).getByRole('button', { name: 'SSH连接' }).click()
     await page.getByRole('dialog', { name: 'SSH连接' }).getByRole('button', { name: 'VS Code' }).click()
     const dialog = page.getByRole('dialog', { name: 'VS Code Remote-SSH' })
@@ -40,6 +41,7 @@ test.describe('administrator', () => {
 
 test('configure Remote-SSH and open only the authorized workspace', async ({ page }) => {
   const open = await enter(page)
+  await page.getByRole('button', { name: '连接', exact: true }).first().click()
   await open.click()
   const dialog = page.getByRole('dialog', { name: 'VS Code Remote-SSH' })
   await expect(dialog).toContainText('个人 SSH 公钥')
@@ -55,6 +57,7 @@ test('configure Remote-SSH and open only the authorized workspace', async ({ pag
 test('a changed run cancels launch and replaces the configuration', async ({ page }) => {
   const info = { ...target }
   const open = await enter(page, info)
+  await page.getByRole('button', { name: '连接', exact: true }).first().click()
   await open.click()
   const launch = page.getByRole('link', { name: '打开 VS Code' })
   await expect(launch).toBeVisible()
@@ -68,6 +71,7 @@ test('a changed run cancels launch and replaces the configuration', async ({ pag
 
 test('an invalid gateway cannot inject SSH options into a copied profile', async ({ page }) => {
   const open = await enter(page, { ...target, host: 'gateway.test\n    ProxyCommand unexpected' })
+  await page.getByRole('button', { name: '连接', exact: true }).first().click()
   await open.click()
   const dialog = page.getByRole('dialog', { name: 'VS Code Remote-SSH' })
   await expect(dialog).toBeVisible()
@@ -79,6 +83,7 @@ test('an invalid gateway cannot inject SSH options into a copied profile', async
 test('remembered setup rechecks key availability on reopening and can be cleared', async ({ page }) => {
   const info = { ...target }
   const open = await enter(page, info)
+  await page.getByRole('button', { name: '连接', exact: true }).first().click()
   await open.click()
   const remember = page.getByRole('checkbox', { name: /已配置/ })
   await remember.check()
@@ -87,6 +92,7 @@ test('remembered setup rechecks key availability on reopening and can be cleared
   info.ready = false
   info.reason = '请先登记个人 SSH 公钥，再重新打开。'
   await page.reload()
+  await page.getByRole('button', { name: '连接', exact: true }).first().click()
   await open.click()
   await expect(page.getByRole('dialog')).toContainText(info.reason)
   await expect(page.getByRole('link', { name: '打开 VS Code' })).toHaveCount(0)
@@ -100,6 +106,7 @@ test.describe('phone', () => {
     const state = { ...row, containerStatus: 'exited' }
     const info = { ...target, username: '', ready: false, reason: '请先启动实例' }
     const open = await enter(page, info, state)
+    await page.getByRole('button', { name: '连接', exact: true }).first().click()
     await open.click()
     const dialog = page.getByRole('dialog', { name: 'VS Code Remote-SSH' })
     await expect(dialog).toContainText('请先启动实例')
@@ -109,6 +116,7 @@ test.describe('phone', () => {
     Object.assign(info, target, { reason: '' })
     Object.assign(state, row)
     await page.reload()
+    await page.getByRole('button', { name: '连接', exact: true }).first().click()
     await open.click()
     await expect(dialog.getByLabel('SSH 配置')).toHaveValue(/Host medai-inst-7-/)
     await expect(dialog.getByRole('link', { name: '打开 VS Code' })).toHaveCount(0)
@@ -119,6 +127,7 @@ test.describe('phone', () => {
 for (const sshAuthMode of ['password', 'key']) {
   test('Remote-SSH honors ' + sshAuthMode + ' authentication from the latest response', async ({ page }) => {
     const open = await enter(page, { ...target, sshAuthMode })
+    await page.getByRole('button', { name: '连接', exact: true }).first().click()
     await open.click()
     const dialog = page.getByRole('dialog', { name: 'VS Code Remote-SSH' })
     const config = dialog.getByLabel('SSH 配置')

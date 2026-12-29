@@ -10,20 +10,60 @@
     </header>
 
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
-    <div v-if="overview" class="summary">
+    <div v-if="overview && user.isAdmin" class="summary">
       <article class="medai-card">
-        <span>可见工作目录</span>
+        <span><el-icon><FolderOpened /></el-icon> 可见工作目录</span>
         <strong>{{ overview.directories.length }} 个</strong>
       </article>
       <article class="medai-card">
-        <span>已测磁盘占用</span>
+        <span><el-icon><Coin /></el-icon> 已测磁盘占用</span>
         <strong>{{ displayBytes(overview.diskBytes) }}</strong>
         <small v-if="overview.unmeasured">{{ overview.unmeasured }} 个目录尚无可用的测量结果</small>
         <small v-if="staleCount">其中 {{ staleCount }} 个目录使用上次成功的结果</small>
       </article>
     </div>
 
-    <article class="medai-card directory-card">
+    <template v-if="!user.isAdmin">
+      <div class="filters member-filters">
+        <div class="medai-segments" role="group" aria-label="关联状态">
+          <button v-for="(label, key) in directoryStates" :key="key" type="button"
+            :aria-pressed="stateFilter === key" @click="stateFilter = key">{{ label }}</button>
+        </div>
+        <el-input v-model="search" clearable placeholder="搜索目录名" aria-label="搜索目录名" class="search" />
+        <el-select v-model="sortBy" clearable placeholder="最近登记" aria-label="按目录排序">
+          <el-option label="占用从大到小" value="size" />
+          <el-option label="闲置从久到近" value="idle" />
+        </el-select>
+      </div>
+      <div v-loading="loading" class="medai-card directory-card" role="table" aria-label="我的工作目录">
+        <div v-for="row in visibleRows" :key="row.ID" role="row" class="member-row">
+          <span class="medai-tile" aria-hidden="true"><el-icon><FolderOpened /></el-icon></span>
+          <div class="directory-info" role="cell">
+            <button class="open-name" type="button" @click="openBrowser(row)">{{ row.name }}</button>
+            <div class="linked-instance">
+              {{ row.nodeName || '节点 #' + row.nodeId }} ·
+              {{ isIdle(row) ? '闲置 ' + idleLabel(row) : row.instances?.map(i => i.name || '#' + i.id).join('、') || '未关联' }}
+            </div>
+          </div>
+          <div class="usage" role="cell">
+            <b>{{ usageLabel(row) }}</b>
+            <div class="linked-instance">{{ localDateTime(row.measuredAt) }}</div>
+            <div v-if="row.measurementError && row.diskBytes != null" class="measurement-warning">
+              {{ row.measurementError }}，沿用上次结果 · 上次成功 {{ localDateTime(row.lastSuccessAt) }}
+            </div>
+          </div>
+          <el-button @click="openBrowser(row)">打开</el-button>
+        </div>
+        <el-empty v-if="!loading && !visibleRows.length" :description="emptyText" />
+      </div>
+      <small v-if="overview" class="directory-note">
+        已测磁盘占用 {{ displayBytes(overview.diskBytes) }}
+        <template v-if="overview.unmeasured"> · {{ overview.unmeasured }} 个目录尚无可用的测量结果</template>
+        <template v-if="staleCount"> · 其中 {{ staleCount }} 个目录使用上次成功的结果</template>
+        · 删除实例后，工作目录和文件仍保留。
+      </small>
+    </template>
+    <article v-else class="medai-card directory-card">
       <div class="filters" aria-label="工作目录筛选">
         <el-input v-model="search" clearable placeholder="搜索目录名" aria-label="搜索目录名" class="search" />
         <el-select v-if="user.isAdmin" v-model="ownerFilter" clearable placeholder="全部归属" aria-label="按归属筛选">
@@ -178,6 +218,7 @@ const deleting = ref(null)
 
 const search = ref('')
 const ownerFilter = ref()
+const directoryStates = { '': '全部', attached: '已关联', idle: '闲置', longIdle: '闲置超过 30 天' }
 const stateFilter = ref('')
 const sortBy = ref('')
 const now = ref(Date.now())
@@ -391,9 +432,25 @@ h1 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; }
 .summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .summary article { display: grid; align-content: start; gap: 6px; padding: 15px 18px; }
 .summary span, .summary small, .linked-instance { color: var(--medai-muted); }
-.summary strong { font-size: 21px; }
+.summary strong { font-size: clamp(20px, 2.2vw, 28px); font-variant-numeric: tabular-nums; }
+.summary span { display: flex; gap: 8px; align-items: center; }
+.summary .el-icon { color: var(--medai-primary); }
+.summary article:last-child .el-icon { color: var(--medai-success); }
 .directory-card { min-width: 0; padding: 15px; }
 .filters { margin-bottom: 12px; }
+.member-filters { margin: 0; }
+.member-filters .medai-segments { margin-right: auto; }
+.member-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 4px; }
+.member-row + .member-row { border-top: 1px solid var(--medai-border); }
+.directory-info { flex: 1 1 180px; min-width: 0; }
+.open-name { cursor: pointer; background: none; color: var(--medai-text); padding: 0; border: none; font-weight: 600; font-size: 16px; text-align: left; overflow-wrap: anywhere; }
+.open-name:hover { color: var(--medai-primary); }
+.directory-note { color: var(--medai-muted); }
+.usage { max-width: 100%; overflow-wrap: anywhere; margin-right: 6px; }
+@media (max-width: 620px) {
+  .member-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .member-row .usage { grid-area: 2 / 2 / 3 / 4; }
+}
 .filters .search { width: min(230px, 100%); }
 .filters .el-select { width: 158px; }
 .directory-name { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; }

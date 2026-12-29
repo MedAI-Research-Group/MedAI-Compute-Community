@@ -35,10 +35,16 @@ function drawChart() {
     legend: { top: 2, right: 0, icon: 'circle', itemWidth: 8, itemHeight: 8, textStyle: { color: colors.label } },
     grid: { top: 36, right: 12, bottom: 26, left: 78 },
     xAxis: { type: 'category', data: points.map(({ timestamp }) => formatter.format(new Date(timestamp))), boundaryGap: false, axisLabel: { color: colors.label, hideOverlap: true }, axisLine: { lineStyle: { color: colors.grid } }, axisTick: { show: false } },
-    yAxis: { type: 'value', min: 0, minInterval: 1, splitNumber: 4, axisLabel: { color: colors.label, formatter: (value) => displayBytes(value, true) }, splitLine: { lineStyle: { color: colors.grid } } },
+    yAxis: { type: 'value', min: 0, minInterval: 1, splitNumber: 4, axisLabel: { color: colors.label, formatter: (value) => displayBytes(value, true) }, splitLine: { lineStyle: { color: colors.grid, type: 'dashed' } } },
     series: keys.map((key, index) => ({
       type: 'line', name: names[index], data: points.map((point) => point[key] ?? null),
-      smooth: true, showSymbol: points.length < 2, lineStyle: { width: 2 }, areaStyle: { opacity: 0.12 }
+      smooth: true, showSymbol: points.length < 2, lineStyle: { width: 2 }, areaStyle: {
+        color: {
+          type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [{ offset: 0, color: colors.series[index] }, { offset: 1, color: 'transparent' }]
+        },
+        opacity: 0.18
+      }
     }))
   }, { replaceMerge: ['series'] })
 }

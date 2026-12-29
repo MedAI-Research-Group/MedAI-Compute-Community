@@ -8,7 +8,7 @@
         </el-select>
         <el-button @click="refresh">刷新用量</el-button>
       </div>
-      <p>删除实例会保留工作目录。闲置目录、持久副本与活动目录共用个人上限。只读挂载不重复计费。</p>
+      <p>删除实例会保留工作目录。闲置目录、持久副本与活动目录共用个人上限。只读挂载不重复占用配额。</p>
       <el-alert v-if="failed" type="error" title="无法读取配额，请稍后重试" :closable="false" />
       <template v-if="report && account">
         <section v-for="row in rows" :key="row.kind">

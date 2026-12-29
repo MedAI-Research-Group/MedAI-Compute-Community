@@ -129,7 +129,7 @@ for (const width of [1440, 390]) {
       await openPrivateLibrary(page)
       const detail = await historyDetail(page)
       await button(detail, '创建实例').click()
-      const dialog = page.getByRole('dialog', { name: '新建容器' })
+      const dialog = page.getByRole('dialog', { name: '新建实例' })
       await expect(dialog.getByRole('checkbox', { name: /分割网络/ })).toBeChecked()
       await expect(dialog).toContainText(previous.mountPath)
       await expect(dialog).not.toContainText(latest.mountPath)
@@ -261,35 +261,7 @@ for (const width of [1440, 390]) {
       })
     })
 
-    test('实验档案只允许已校验的最佳模型预选工作目录和摘要', async ({ page }) => {
-      const run = 'run-one'
-      const best = {
-        metric: 'loss', split: 'val', direction: 'min', source: 'weights', step: 7,
-        value: 0.25, path: 'best.safetensors', size: 256, sha256: 'b'.repeat(64)
-      }
-      await page.route('**/api/instance/training?archive=1*', route => reply(route, [
-        { id: 7, run, experiment: '分割实验', status: 'running', cards: 1 }
-      ]))
-      await page.route('**/api/instance/training?series=*', route => reply(route, {
-        run, checkedAt: Date.now(), points: [], gpu: [], warnings: [], cursor: 'next', gapMs: 55000
-      }))
-      let verified = false
-      await page.route('**/api/instance/training?best=*', route => reply(route, { run, best, verified, directoryId: 12 }))
-      await signIn(page)
-      await page.goto('/#/layout/instance')
-      await button(page, '实验档案').click()
-      const archive = page.getByRole('dialog', { name: '实验档案' })
-      await button(archive, '查看曲线').click()
-      await button(archive, '复核已存副本').click()
-      await expect(archive).toContainText('副本不可用')
-      const save = button(archive, '保存到模型库')
-      await expect(save).toHaveCount(0)
-      verified = true
-      await button(archive, '复核已存副本').click()
-      await transferDestination(page, save, {
-        source: 'workspace', sourceId: '12', run, digest: best.sha256, name: 'weights', version: 'step-7'
-      })
-    })
+
   })
 
   test.describe('管理员模型库 ' + width, () => {

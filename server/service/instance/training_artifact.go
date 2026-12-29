@@ -8,18 +8,41 @@ import (
 	"path"
 	"strings"
 
+	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/checkpoint"
+	"github.com/google/uuid"
 )
+
+// Older model transfers still refer to checkpoints stored in retained work directories.
+func artifactRun(ctx context.Context, owner uint, run string) (model.TrainingRun, error) {
+	var row model.TrainingRun
+	id, err := uuid.Parse(run)
+	if owner == 0 || err != nil || id.String() != run {
+		return row, errTraining
+	}
+	db := global.GVA_DB.WithContext(ctx)
+	var user system.SysUser
+	if db.First(&user, owner).Error != nil || !user.CanUsePersonalTools() ||
+		ownedExperiments(db, user).Where("run = ?", run).First(&row).Error != nil || row.DirectoryID == 0 {
+		return model.TrainingRun{}, errTraining
+	}
+	scope, err := OpenWorkDirectory(ctx, row.DirectoryID, owner, false)
+	if err != nil {
+		return model.TrainingRun{}, errTraining
+	}
+	scope.Close()
+	return row, nil
+}
 
 // TrainingArtifact binds a download to the displayed model digest. No client
 // path or current instance association participates in file selection.
 func TrainingArtifact(ctx context.Context, owner uint, run, digest string) (io.ReadCloser, int64, error) {
-	ids := []string{run}
-	rows, err := exportRuns(ctx, owner, ids)
+	r, err := artifactRun(ctx, owner, run)
 	if err != nil {
 		return nil, 0, err
 	}
-	r := rows[0]
 	var b checkpoint.Index
 	if json.Unmarshal([]byte(r.BestIndex), &b) != nil || b.Run != run || b.SHA256 != digest || len(digest) != 64 || b.Size <= 0 || path.Base(b.Path) != b.Path || !strings.HasSuffix(b.Path, ".safetensors") {
 		return nil, 0, errTraining
@@ -44,8 +67,8 @@ func TrainingArtifact(ctx context.Context, owner uint, run, digest string) (io.R
 	}
 	// Verification of a large checkpoint can take time. Recheck authorization,
 	// the active index and the file still named by the directory.
-	current, err := exportRuns(ctx, owner, ids)
-	if err != nil || current[0].DirectoryID != r.DirectoryID || current[0].BestIndex != r.BestIndex {
+	current, err := artifactRun(ctx, owner, run)
+	if err != nil || current.DirectoryID != r.DirectoryID || current.BestIndex != r.BestIndex {
 		f.Close()
 		return nil, 0, errTraining
 	}

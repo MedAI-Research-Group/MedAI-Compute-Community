@@ -7,12 +7,14 @@ const sample = {
   spec: { cpuCores: 12, memoryGb: 24, gpuCount: 1, gpuModel: 'L20' },
   cpuUsagePercent: 25, memoryUsagePercent: 0, gpuMemoryUsageRate: 48, UpdatedAt: '2026-01-01T08:00:00Z'
 }
-async function enter(page, row = sample) {
+async function enter(page, row = sample, { otherRows = [], limitGiB = 10 } = {}) {
+  const list = [row, ...otherRows]
   await page.route(progressUrl, route => ok(route, { stage: 'preflight', entries: 0, totalEntries: 0, scannedBytes: 0 }))
-  await page.route('**/api/instance/getInstanceList*', route => ok(route, { list: [row], total: 1, page: 1, pageSize: 10 }))
+  await page.route('**/api/instance/getInstanceList*', route => ok(route, { list, total: list.length, page: 1, pageSize: 10 }))
   await page.route('**/api/instance/computeQuota*', route => ok(route, { accounts: [{
     ownerId: 1, limit: { gpu: 2 }, used: { gpu: 1 }, reserved: { gpu: 0 }, available: { gpu: 1 }
   }] }))
+  await page.route('**/api/instance/storageQuota', route => ok(route, { accounts: [{ ownerId: 1, workspace: { limitGiB } }] }))
   await page.route('**/api/workDirectories/list*', route => ok(route, { directories: [
     { ownerId: 1, instances: [{ id: 7 }], diskBytes: 3 * 1024 ** 3, measuredAt: '2026-01-02T08:00:00Z' }
   ] }))
@@ -39,9 +41,25 @@ test('管理员默认操作本人实例，切换到全部实例后保留运维�
   const own = page.getByRole('row', { name: /liver-seg/ })
   const foreign = page.getByRole('row', { name: /other-project/ })
   await expect(mine).toHaveAttribute('aria-selected', 'true')
+  for (const tab of [mine, all]) {
+    const [left, right] = await tab.evaluate(el => {
+      const style = getComputedStyle(el)
+      return [parseFloat(style.paddingLeft), parseFloat(style.paddingRight)]
+    })
+    expect(left).toBeGreaterThan(0)
+    expect(right).toBe(left)
+  }
+  await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
   await expect(page.getByRole('button', { name: '实验档案' })).toBeVisible()
   await expect(own).toContainText('L20 × 1')
-  for (const name of ['训练', '打开 JupyterLab', '打开 TensorBoard', '定时关机', '网页终端', '释放显卡', 'VS Code']) {
+  await page.keyboard.press('Escape')
+  await own.getByRole('button', { name: '连接', exact: true }).first().click()
+  for (const name of ['打开 JupyterLab', '打开 TensorBoard', '网页终端', 'VS Code']) {
+    await expect(own.getByRole('button', { name, exact: true })).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+  await own.getByRole('button', { name: '更多操作', exact: true }).first().click()
+  for (const name of ['训练', '定时关机']) {
     await expect(own.getByRole('button', { name, exact: true })).toBeVisible()
   }
   await expect(foreign).toHaveCount(0)
@@ -53,8 +71,9 @@ test('管理员默认操作本人实例，切换到全部实例后保留运维�
   const batch = page.locator('.gva-btn-list').getByRole('button', { name: '删除' })
   await expect(batch).toBeEnabled()
   await mine.click()
+  await own.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await expect(own.getByRole('button', { name: '训练', exact: true })).toBeVisible()
-  await expect(batch).toBeDisabled()
+  await expect(batch).toHaveCount(0)
   await expect(foreign).toHaveCount(0)
   expect(scopes).toEqual([[true, '1'], [false, '1'], [true, '1']])
 })
@@ -165,7 +184,7 @@ test.describe('training protection', () => {
       code: 7, msg: '请先保存检查点', data: { idleShells: 1, processes: [{ name: 'python3', count: 1 }] }
     } }))
     const card = await enter(page)
-    await card.getByRole('button', { name: '释放显卡' }).click()
+    await card.getByRole('button', { name: '切换规格' }).click()
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
     await dialog.getByRole('button', { name: '检查资源' }).click()
     await expect(dialog).toContainText('python3 × 1')
@@ -177,7 +196,7 @@ test.describe('training protection', () => {
     ]))
     await page.route('**/api/instance/switchSpec?ID=7', route => route.fulfill({ json: { code: 7, msg: '发现运行任务或无法核实活动' } }))
     const card = await enter(page)
-    await card.getByRole('button', { name: '释放显卡' }).click()
+    await card.getByRole('button', { name: '切换规格' }).click()
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
     await expect(dialog).toContainText('训练 #81')
     await expect(dialog).not.toContainText('训练 #73')
@@ -189,6 +208,53 @@ test.describe('training protection', () => {
 
 for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
   test.use({ role: 'member', viewport: { width, height: 844 }, isMobile: width === 390 })
+  test('按状态筛选、切换布局并记住选择', async ({ page }) => {
+    await page.addInitScript(() => {
+      if (!localStorage.getItem('medai-environment-layout')) localStorage.setItem('medai-environment-layout', 'single')
+    })
+    const other = { ...sample, ID: 8, name: 'lung-seg', containerStatus: 'exited' }
+    const card = await enter(page, sample, { otherRows: [other] })
+    const layout = page.getByRole('group', { name: '实例布局' })
+    const rows = page.getByRole('table', { name: '开发环境' }).getByRole('row')
+    await expect(rows).toHaveCount(2)
+    await expect(card.locator('.track')).toHaveCount(4)
+    await expect(rows.getByRole('button', { name: '切换规格' })).toHaveCount(2)
+    await expect(layout.getByRole('button', { name: '卡片式' })).toHaveAttribute('aria-pressed', 'true')
+    await card.getByRole('button', { name: '更多操作', exact: true }).first().click()
+    await expect(card.getByRole('button', { name: '释放显卡' })).toHaveCount(0)
+    await page.getByRole('button', { name: '资源与工具' }).click()
+    await expect(page.getByRole('button', { name: '批量选择' })).toHaveCount(0)
+    await page.getByRole('button', { name: '筛选', exact: true }).click()
+    await expect(page.getByPlaceholder('搜索实例名称')).toBeVisible()
+    await expect(page.getByPlaceholder('搜索容器 ID')).toHaveCount(0)
+    await expect(page.locator('.gva-search-box').getByRole('button', { name: '展开' })).toHaveCount(0)
+    if (width === 1440) {
+      const stopped = rows.filter({ hasText: 'lung-seg' })
+      await expect(stopped).toContainText('启动后可使用网页终端')
+      const start = await stopped.getByRole('button', { name: '启动', exact: true }).boundingBox()
+      const connect = await card.getByRole('button', { name: '连接', exact: true }).boundingBox()
+      expect(Math.abs(start.y - connect.y)).toBeLessThan(1)
+    }
+    await layout.getByRole('button', { name: '紧凑列表' }).click()
+    await expect(card.locator('.track')).toHaveCount(0)
+    await expect(card.getByRole('button', { name: '切换规格' })).toBeEnabled()
+    await page.getByRole('button', { name: '已停机 1' }).click()
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('lung-seg')
+    await page.getByRole('button', { name: '全部 2' }).click()
+    await expect(layout.getByRole('button', { name: '单实例' })).toHaveCount(0)
+    await page.reload()
+    await expect(layout.getByRole('button', { name: '紧凑列表' })).toHaveAttribute('aria-pressed', 'true')
+    await layout.getByRole('button', { name: '卡片式' }).click()
+    await expect(rows).toHaveCount(2)
+  })
+  test('未配置目录配额时只显示实测用量', async ({ page }) => {
+    const card = await enter(page, sample, { limitGiB: null })
+    const disk = card.locator('.metric').filter({ hasText: '工作目录' })
+    await expect(disk).toContainText('3.0 GB')
+    await expect(disk).not.toContainText('%')
+    await expect(disk.locator('.track i')).toHaveCount(0)
+  })
   test('stopped instance keeps file and training access and explains how to recover', async ({ page }) => {
     const row = { ...sample, containerStatus: 'exited' }
     await page.route('**/api/instance/findInstance?ID=7', route => ok(route, row))
@@ -198,11 +264,13 @@ for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
     await expect(card).toContainText('启动后可使用网页终端')
     await expect(card).not.toContainText('25%')
     await expect(card.getByRole('button', { name: '文件' })).toBeEnabled()
+    await card.getByRole('button', { name: '更多操作', exact: true }).first().click()
     await card.getByRole('button', { name: '查看' }).click()
     const drawer = page.getByRole('dialog', { name: '查看' })
     await expect(drawer).toContainText('3.0 GB')
+    await drawer.getByRole('button', { name: '更多操作', exact: true }).first().click()
     await drawer.getByRole('button', { name: '训练日志' }).click()
-    await expect(page.getByText('尚未登记训练')).toBeVisible()
+    await expect(page.getByText('暂无训练记录')).toBeVisible()
     await expect(page.getByText('请先启动本人单卡实例')).toBeVisible()
     await expect(page.getByRole('button', { name: '提交训练' })).toHaveCount(0)
     await page.keyboard.press('Escape')
@@ -211,10 +279,14 @@ for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
   })
   test('separates live samples, persistent disk and account capacity', async ({ page }) => {
     const card = await enter(page)
-    await expect(page.getByRole('heading', { name: '我的开发环境' })).toBeVisible()
-    for (const text of ['运行中', '12 核', '25%', '24 GiB', '0%', 'L20 × 1', '48%', '3.0 GB', '2026/1/2']) {
+    await expect(page.getByRole('heading', { name: '开发环境' })).toBeVisible()
+    for (const text of ['运行中', '12 核', '25%', '24 GiB', '0%', 'L20 × 1', '48%', '3.0 GB']) {
       await expect(card).toContainText(text)
     }
+    await expect(card.locator('.track i').last()).toHaveAttribute('style', /width: 30%/)
+    await expect(card).toContainText('30%')
+    await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
+    await page.getByRole('button', { name: '账号总额度' }).click()
     await expect(page.getByRole('region', { name: '账号总额度' })).toContainText(/GPU 张数.*上限 2.*已用 1.*可用 1/)
     expect(await card.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(width)
   })
@@ -233,7 +305,7 @@ for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
     const card = await enter(page, row)
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
     for (const action of ['取消', '已保存，确认切换']) {
-      await card.getByRole('button', { name: '释放显卡' }).click()
+      await card.getByRole('button', { name: '切换规格' }).click()
       await dialog.getByRole('button', { name: '检查资源' }).click()
       await expect(dialog).toContainText('网页终端 2')
       await expect(dialog).toContainText('SSH 会话 1')
@@ -244,6 +316,7 @@ for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
     await expect(card).toContainText('无卡开发')
     await expect(card).toContainText('3.0 GB')
     expect(actions).toEqual([['preview', 0, undefined], ['cancel', 0, 'hold'], ['preview', 0, undefined], ['confirm', 0, 'hold']])
+    await card.getByRole('button', { name: '更多操作', exact: true }).first().click()
     await card.getByRole('button', { name: '申请双卡' }).click()
     await expect(page.getByLabel('申请实例')).toHaveValue('7')
   })

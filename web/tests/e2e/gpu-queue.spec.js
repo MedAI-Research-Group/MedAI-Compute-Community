@@ -16,6 +16,7 @@ async function openQueue(page, requests = [], respond = () => ({ code: 0 }), adm
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
   await page.getByRole('button', { name: 'GPU 排队与预约' }).click()
   const drawer = page.getByRole('dialog', { name: 'GPU 排队与预约' })
   return { drawer, posts }
@@ -245,6 +246,7 @@ test.describe('异常与恢复', () => {
     await page.route('**/api/instance/gpuQueue', route => route.fulfill({ json: { code: 7, msg: '队列暂不可用' } }), { times: 1 })
     await signIn(page)
     await page.goto('/#/layout/instance')
+    await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
     await page.getByRole('button', { name: 'GPU 排队与预约' }).click()
     const drawer = page.getByRole('dialog', { name: 'GPU 排队与预约' })
     await expect(drawer.getByRole('alert')).toContainText('队列暂不可用')

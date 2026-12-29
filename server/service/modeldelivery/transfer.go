@@ -58,7 +58,7 @@ func bindTraining(ctx context.Context, j *transfer.Job, d *lib.Delivery) error {
 	}
 	index, hash, err := instance.TransferArtifactIndex(ctx, j.OwnerID, j.SourceID, j.Run, j.Digest)
 	if err != nil || hash != j.IndexHash || len(j.Files) != 1 || j.Files[0].Path != index.Path {
-		return errors.New("最佳模型索引已变化，请重新选择")
+		return errors.New("历史模型索引已变化，请重新选择")
 	}
 	d.Training = &index
 	return nil

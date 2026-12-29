@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { exchangeSSO, getUserInfo, login } from '@/api/user'
 import { jsonInBlacklist } from '@/api/jwt'
 import { asyncMenu } from '@/api/menu'
+import { workspaceMenu } from '@/router/menu'
 
 const sessionMarker = 'medai-tianqi-session'
 
@@ -56,7 +57,7 @@ export const useUserStore = defineStore('user', () => {
   async function loadMenu() {
     const response = await asyncMenu()
     if (response.code !== 0) return false
-    menu.value = (response.data.menus || []).filter((item) => !item.hidden)
+    menu.value = workspaceMenu(response.data.menus || [])
     return true
   }
 

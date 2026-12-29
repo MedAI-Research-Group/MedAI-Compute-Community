@@ -13,6 +13,7 @@ test('启动回执丢失时可查看日志，取消前须确认', async ({ page 
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await page.getByRole('button', { name: '训练', exact: true }).first().click()
   const run = page.getByRole('dialog', { name: /训练跟踪/ }).locator('article')
   await expect(run).toContainText('待核对')
@@ -22,19 +23,15 @@ test('启动回执丢失时可查看日志，取消前须确认', async ({ page 
   await page.locator('.el-message-box').getByRole('button', { name: '取消', exact: true }).click()
 })
 
-test('训练登记、终端启动指引、结束动作与私有日志', async ({ page }) => {
-  const runs = []
+test('训练结束动作与私有日志', async ({ page }) => {
+  const runs = [{ id: 1, instanceId: 7, run: 'demo', status: 'running', action: 'keep', startedAt: new Date().toISOString() }]
   const posts = []
   await page.route('**/api/instance/training*', route => {
     const req = route.request()
     if (req.method() === 'POST') {
       const body = req.postDataJSON()
       posts.push(body)
-      if (body.op === 'register') {
-        runs.unshift({ id: 1, instanceId: 7, run: 'demo', status: 'waiting', action: body.action, createdAt: new Date().toISOString() })
-      } else {
-        runs[0].action = body.action
-      }
+      runs[0].action = body.action
       return route.fulfill({ json: { code: 0 } })
     }
     const query = new URL(req.url()).searchParams
@@ -44,11 +41,10 @@ test('训练登记、终端启动指引、结束动作与私有日志', async ({
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await page.getByRole('button', { name: '训练', exact: true }).first().click()
   const drawer = page.getByRole('dialog', { name: /训练跟踪/ })
-  await drawer.getByRole('button', { name: '登记训练' }).click()
-  await expect(drawer).toContainText('touch /data/medai-demo.start')
-  expect(posts[0]).toEqual({ ID: 7, op: 'register', action: 'keep' })
+  await expect(drawer.getByRole('button', { name: '登记训练' })).toHaveCount(0)
   const plan = drawer.getByLabel('训练 #1 成功后')
   for (const action of ['cpu', 'stop', 'keep']) {
     await plan.selectOption(action)
@@ -82,6 +78,7 @@ test('失联批次禁止自动动作，新批次可独立取消', async ({ page 
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await page.getByRole('button', { name: '训练', exact: true }).first().click()
   const drawer = page.getByRole('dialog', { name: /训练跟踪/ })
   await expect(drawer).toContainText('状态未知')
@@ -111,6 +108,7 @@ test('单卡训练直接提交，重复点击和刷新网页后可查同一批�
   await signIn(page)
   await page.goto('/#/layout/instance')
   const open = page.getByRole('button', { name: '训练', exact: true }).first()
+  await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await open.click()
   const drawer = page.getByRole('dialog', { name: /训练跟踪/ })
   await expect(drawer).toContainText('verified-image')
@@ -124,6 +122,7 @@ test('单卡训练直接提交，重复点击和刷新网页后可查同一批�
   expect(posts).toEqual([{ ID: 7, op: 'submit', experiment: '肝脏分割', project: '/data/liver', command: 'python train.py', cards: 1, minutes: 60, action: 'cpu', notification: 'local', boot: 'generation', key: expect.stringMatching(/^[a-f0-9]{32}$/) }])
   Object.assign(runs[0], { status: 'failed', finishedAt: new Date().toISOString(), result: '命令执行失败' })
   await page.reload()
+  await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await open.click()
   await expect(drawer.locator('article')).toContainText('命令执行失败')
   await drawer.getByText('查看日志').click()
@@ -145,6 +144,7 @@ test('提交回执丢失时复用幂等键，保留站内和飞书偏好', async
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await page.getByRole('button', { name: '训练', exact: true }).first().click()
   const drawer = page.getByRole('dialog', { name: /训练跟踪/ })
   await drawer.getByLabel('实验名称').fill('重连')
@@ -180,6 +180,7 @@ test('从已取消批次重试，重新确认命令和切换，保留原记录',
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '更多操作', exact: true }).first().click()
   await page.getByRole('button', { name: '训练', exact: true }).first().click()
   const drawer = page.getByRole('dialog', { name: /训练跟踪/ })
   await drawer.getByLabel('训练命令').fill('unrelated')

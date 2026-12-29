@@ -378,7 +378,7 @@ func inspectSwitchActivity(ctx context.Context, inst *model.Instance, node *comp
 	}
 	if pending != 0 {
 		if manual != nil {
-			return "", fmt.Errorf("有 %d 个未结束的登记任务，请在训练记录中核对并结束后重试", pending)
+			return "", fmt.Errorf("有 %d 个未结束的训练任务，请在训练记录中核对并结束后重试", pending)
 		}
 		return "", errSwitchBusy
 	}

@@ -103,6 +103,7 @@ function apiResponse(url, role) {
     }
     case '/api/instance/gpuSharing': return { admin, managed: false, contributor: false, cards: [] }
     case '/api/instance/idle': return { instances: [] }
+    case '/api/instance/storageQuota': return { accounts: [] }
     case '/api/instance/computeQuota': return { accounts: [{ used: {}, reserved: {} }] }
     case '/api/instance/getAvailableNodes': return []
     case '/api/models': return []

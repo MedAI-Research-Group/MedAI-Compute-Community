@@ -113,8 +113,8 @@ async function submit() {
 </script>
 
 <style scoped>
-.login-source { display: flex; gap: 4px; margin-top: 24px; padding: 4px; border-radius: 10px; background: var(--el-fill-color-light); }
-.login-source button { flex: 1; color: var(--el-text-color-regular); background: transparent; border: 0; border-radius: 7px; padding: 9px 0; font: inherit; font-size: 14px; cursor: pointer; }
+.login-source { display: flex; gap: 4px; margin-top: 24px; padding: 4px; border-radius: 999px; background: var(--el-fill-color-light); }
+.login-source button { flex: 1; color: var(--el-text-color-regular); background: transparent; border: 0; border-radius: 999px; padding: 9px 0; font: inherit; font-size: 14px; cursor: pointer; }
 .login-source [aria-pressed="true"] { background: var(--el-bg-color); color: var(--el-text-color-primary); font-weight: 600; box-shadow: 0 1px 4px #10182718; }
 .hint, .error { font-size: 13px; line-height: 1.6; color: var(--medai-muted); margin: 12px 0 0; }
 .error { color: var(--el-color-danger); margin: 0 0 12px; }

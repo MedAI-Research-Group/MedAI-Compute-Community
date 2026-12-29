@@ -3,56 +3,12 @@
   <div>
     <div class="gva-search-box">
       <el-form ref="elSearchFormRef" :inline="true" :model="searchInfo" class="demo-form-inline" @keyup.enter="onSubmit">
-      <el-form-item label="创建日期" prop="createdAtRange">
-      <template #label>
-        <span>
-          创建日期
-          <el-tooltip content="搜索范围是开始日期（包含）至结束日期（不包含）">
-            <el-icon><QuestionFilled /></el-icon>
-          </el-tooltip>
-        </span>
-      </template>
-
-      <el-date-picker
-            v-model="searchInfo.createdAtRange"
-            class="!w-380px"
-            type="datetimerange"
-            range-separator="至"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
-          />
-       </el-form-item>
-      
-            <el-form-item label="名字" prop="name">
-  <el-input v-model="searchInfo.name" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="地址" prop="address">
-  <el-input v-model="searchInfo.address" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="来源" prop="source">
-  <el-input v-model="searchInfo.source" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="是否上架" prop="isOnShelf">
-  <el-select v-model="searchInfo.isOnShelf" clearable placeholder="请选择">
-    <el-option key="true" label="是" value="true"></el-option>
-    <el-option key="false" label="否" value="false"></el-option>
-  </el-select>
-</el-form-item>
-            
-
-        <template v-if="showAllQuery">
-          <!-- 将需要控制显示状态的查询条件添加到此范围内 -->
-        </template>
-
-        <el-form-item>
-          <el-button type="primary" :icon="Search" @click="onSubmit">查询</el-button>
-          <el-button :icon="Refresh" @click="onReset">重置</el-button>
-          <el-button link type="primary" :icon="ArrowDown" @click="showAllQuery=true" v-if="!showAllQuery">展开</el-button>
-          <el-button link type="primary" :icon="ArrowUp" @click="showAllQuery=false" v-else>收起</el-button>
-        </el-form-item>
+        <CatalogFilters v-model="searchInfo" placeholder="搜索镜像" :extra="{ address: '地址' }"
+          @search="onSubmit" @reset="onReset">
+          <el-form-item label="来源" prop="source">
+            <el-input v-model="searchInfo.source" clearable placeholder="来源" />
+          </el-form-item>
+        </CatalogFilters>
       </el-form>
     </div>
     <div class="gva-table-box">
@@ -181,7 +137,8 @@
 
 <script setup>
 import ImageVerification from './ImageVerification.vue'
-import { ArrowDown, ArrowUp, Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import CatalogFilters from '@/components/CatalogFilters.vue'
+import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import {
   createImageRegistry,
   deleteImageRegistry,
@@ -191,8 +148,7 @@ import {
   getImageRegistryList
 } from '@/api/imageregistry/imageRegistry'
 
-// 全量引入格式化工具 请按需保留
-import { getDictFunc, formatDate, formatBoolean, filterDict ,filterDataSource, returnArrImg, onDownloadFile } from '@/utils/format'
+import { formatDate, formatBoolean } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, reactive } from 'vue'
 import { useAppStore } from "@/pinia"
@@ -207,8 +163,7 @@ defineOptions({
 const btnLoading = ref(false)
 const appStore = useAppStore()
 
-// 控制更多查询条件显示/隐藏状态
-const showAllQuery = ref(false)
+
 
 // 自动化生成的字典（可能为空）以及字段
 const formData = ref({

@@ -229,7 +229,6 @@ func availableNodes(ctx context.Context, spec instanceSpec, specID *int64, meta 
 			Memory: strconv.FormatInt(value(node.Memory), 10), AvailableMemory: free.memory,
 			SystemDisk: strconv.FormatInt(value(node.SystemDisk), 10), AvailableSystemDisk: free.systemDisk,
 			DataDisk: strconv.FormatInt(value(node.DataDisk), 10), AvailableDataDisk: free.dataDisk,
-			PricePerHour: spec.PricePerHour,
 			gpuDeviceIDs: ids,
 		})
 	}

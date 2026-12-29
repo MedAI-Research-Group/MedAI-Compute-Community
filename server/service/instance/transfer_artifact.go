@@ -14,12 +14,12 @@ import (
 // TransferArtifactIndex binds all selection metadata, including the step and
 // metric, even if two selections happen to have identical model bytes.
 func TransferArtifactIndex(ctx context.Context, owner, directory uint, run, digest string) (checkpoint.Index, string, error) {
-	rows, err := exportRuns(ctx, owner, []string{run})
+	row, err := artifactRun(ctx, owner, run)
 	var b checkpoint.Index
-	if err != nil || rows[0].DirectoryID != directory {
+	if err != nil || row.DirectoryID != directory {
 		return b, "", errTraining
 	}
-	raw := []byte(rows[0].BestIndex)
+	raw := []byte(row.BestIndex)
 	if json.Unmarshal(raw, &b) != nil || b.Run != run || b.SHA256 != digest || len(digest) != 64 || b.Size <= 0 || path.Base(b.Path) != b.Path || !strings.HasSuffix(b.Path, ".safetensors") {
 		return checkpoint.Index{}, "", errTraining
 	}

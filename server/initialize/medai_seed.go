@@ -199,7 +199,7 @@ func cpuSpec(name string, cores, memory int64) product.ProductSpec {
 		Name:     ptr(fmt.Sprintf("%s (%d核 / %dGB 内存)", name, cores, memory)),
 		GpuModel: ptr("CPU"), GpuCount: ptr(int64(0)), MemoryCapacity: ptr(int64(0)),
 		CpuCores: &cores, MemoryGb: &memory, SystemDiskGb: ptr(int64(0)), DataDiskGb: ptr(int64(0)),
-		PricePerHour: ptr(0.0), IsOnShelf: ptr(true), SupportMemorySplit: ptr(false),
+		IsOnShelf: ptr(true), SupportMemorySplit: ptr(false),
 	}
 }
 

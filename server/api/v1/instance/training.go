@@ -8,7 +8,6 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
-	"github.com/flipped-aurora/gin-vue-admin/server/service/checkpoint"
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
@@ -45,59 +44,11 @@ func (*InstanceApi) Training(c *gin.Context) {
 		}
 		return
 	}
-	if format := c.Query("export"); format != "" {
-		var runs []string
-		dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 8192))
-		if c.Request.Method != http.MethodPost || c.ContentType() != "application/json" || dec.Decode(&runs) != nil || dec.Decode(new(any)) != io.EOF {
-			response.FailWithMessage("导出请求无效", c)
-			return
-		}
-		name, data, err := service.PublishTrainingExport(ctx, owner, runs, format)
-		if err != nil {
-			response.FailWithMessage("无法导出，请检查运行、工作目录权限和硬配额，或缩小范围", c)
-			return
-		}
-		media := "application/json"
-		if format == "csv" {
-			media = "text/csv; charset=utf-8"
-		}
-		c.Header("Content-Disposition", "attachment; filename="+name)
-		c.Header("X-Content-Type-Options", "nosniff")
-		c.Data(http.StatusOK, media, data)
-		return
-	}
-	if run := c.Query("best"); run != "" {
-		var rule *checkpoint.Rule
-		if c.Request.Method == http.MethodPost {
-			rule = new(checkpoint.Rule)
-			dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 2048))
-			dec.DisallowUnknownFields()
-			if c.ContentType() != "application/json" || dec.Decode(rule) != nil || dec.Decode(new(any)) != io.EOF {
-				response.FailWithMessage("检查点请求无效", c)
-				return
-			}
-		} else if c.Request.Method != http.MethodGet {
-			response.NoPermission(c)
-			return
-		}
-		result, err := service.TrainingBest(ctx, owner, run, rule)
-		if err != nil {
-			response.FailWithMessage("无法访问最佳模型，请核对账号、运行和工作目录", c)
-			return
-		}
-		response.OkWithData(result, c)
+	if c.Query("export") != "" || c.Query("best") != "" || c.Query("series") != "" {
+		response.FailWithMessage("不支持的训练请求", c)
 		return
 	}
 	if c.Request.Method == http.MethodGet {
-		if c.Query("series") != "" {
-			page, err := service.TrainingSeries(ctx, owner, c.Query("series"), c.Query("cursor"))
-			if err != nil {
-				response.FailWithMessage("无法读取本次运行指标", c)
-				return
-			}
-			response.OkWithData(page, c)
-			return
-		}
 		if c.Query("result") != "" {
 			id, err := strconv.ParseUint(c.Query("result"), 10, 32)
 			if err == nil {
@@ -144,7 +95,8 @@ func (*InstanceApi) Training(c *gin.Context) {
 	var change service.TrainingChange
 	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10))
 	dec.DisallowUnknownFields()
-	if c.Request.Method != http.MethodPost || c.ContentType() != "application/json" || dec.Decode(&change) != nil || dec.Decode(new(any)) != io.EOF || change.ID == 0 {
+	if c.Request.Method != http.MethodPost || c.ContentType() != "application/json" || dec.Decode(&change) != nil || dec.Decode(new(any)) != io.EOF || change.ID == 0 ||
+		(change.Op != "submit" && change.Op != "plan" && change.Op != "cancel") {
 		response.FailWithMessage("训练请求无效", c)
 		return
 	}

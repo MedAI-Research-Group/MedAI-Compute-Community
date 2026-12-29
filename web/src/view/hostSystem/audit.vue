@@ -145,17 +145,17 @@ onMounted(reset)
 
 <style scoped>
 .audit { display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-h1 { font-size: 21px; margin: 0; }
+h1 { font-size: var(--medai-title-size); letter-spacing: -.04em; margin: 0; }
 .filters, article { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .filters { padding: 20px; align-items: end; }
 label { display: grid; gap: 6px; font-size: 13px; min-width: 0; }
-input, select { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; border: 1px solid var(--el-border-color); background: var(--el-bg-color); color: inherit; border-radius: 6px; padding: 0 8px; }
+input, select { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; border: 1px solid var(--el-border-color); background: var(--el-bg-color); color: inherit; border-radius: 11px; padding: 0 10px; }
 .records { padding: 0 20px; }
 article { font-size: 14px; padding: 18px 0; border-bottom: 1px solid var(--el-border-color-lighter); overflow-wrap: anywhere; }
 strong { margin-right: 8px; }
 .hint { font-size: 13px; color: var(--el-text-color-secondary); }
 small { display: block; color: var(--el-text-color-secondary); margin: 4px 0; font-size: 13px; }
-button { color: var(--el-color-primary); text-align: left; background: none; padding: 0; cursor: pointer; border: none; overflow-wrap: anywhere; }
+article button { color: var(--medai-primary); text-align: left; background: none; padding: 0; cursor: pointer; border: none; overflow-wrap: anywhere; }
 .el-pagination { padding: 14px 0; flex-wrap: wrap; }
 @media (max-width: 1050px) { .filters, article { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 580px) { .filters, article { grid-template-columns: minmax(0, 1fr); gap: 10px; } }

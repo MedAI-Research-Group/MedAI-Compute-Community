@@ -338,12 +338,12 @@ defineExpose({ confirmDiscard })
 
 <style scoped>
 .file-manager { display: flex; flex-direction: column; min-height: min(620px, 72vh); overflow: hidden; }
-.file-toolbar { display: grid; gap: 9px; padding: 12px 14px; border-bottom: 1px solid var(--medai-border); }
+.file-toolbar { display: grid; gap: 12px; padding: 16px; background: var(--medai-surface); border-bottom: 1px solid var(--medai-border); }
 .navigation, .file-actions, .location, .quick-paths, .actions { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 6px; }
 .navigation :deep(.el-button + .el-button), .actions :deep(.el-button + .el-button) { margin-left: 0; }
 .navigation :deep(.el-icon), .actions :deep(.el-icon) { margin-right: 5px; }
 .location > form { display: flex; flex: 1 1 230px; }
-.quick-paths button, .breadcrumbs button { border: 0; border-radius: 5px; background: var(--medai-secondary); color: var(--medai-text); cursor: pointer; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere; }
+.quick-paths button, .breadcrumbs button { border: 0; border-radius: 999px; background: var(--medai-secondary); color: var(--medai-text); cursor: pointer; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere; }
 .quick-paths button:hover, .breadcrumbs button:hover { background: var(--medai-soft); }
 .breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--medai-muted); }
 .breadcrumbs [aria-current] { color: var(--medai-text); font-weight: 650; }
@@ -363,7 +363,7 @@ defineExpose({ confirmDiscard })
 .file-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .restricted { flex: none; padding: 2px 4px; border-radius: 4px; color: var(--medai-warning); background: var(--medai-warning-bg); }
 .file-name :deep(.el-icon) { flex: none; color: var(--medai-muted); font-size: 16px; }
-.file-name :deep(.folder) { color: var(--medai-warning); }
+.file-name :deep(.folder) { color: var(--medai-primary); }
 .row-actions { color: var(--medai-muted); padding: 3px; }
 .file-empty { display: grid; gap: 7px; padding: 28px 16px; text-align: center; color: var(--medai-muted); }
 .directory-error { display: grid; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--medai-border); background: var(--medai-danger-bg); color: var(--medai-danger); overflow-wrap: anywhere; }

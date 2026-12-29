@@ -169,7 +169,7 @@ func transferAction(c *gin.Context, actor uint, admin bool) (any, error) {
 		if r.Run != "" {
 			index, hash, err := instance.TransferArtifactIndex(ctx, actor, r.SourceID, r.Run, r.Digest)
 			if err != nil || hash != r.IndexHash || len(files) != 1 || index.Path != files[0].Path || index.SHA256 != files[0].SHA256 {
-				return nil, errors.New("最佳模型索引已变化，请重新选择")
+				return nil, errors.New("历史模型索引已变化，请重新选择")
 			}
 			result["training"] = index
 		}

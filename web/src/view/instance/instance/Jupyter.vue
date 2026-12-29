@@ -1,7 +1,7 @@
 <template>
   <template v-if="allowed">
-    <el-button type="primary" link :loading="busy" :disabled="disabled" @click="quickLab">打开 JupyterLab</el-button>
-    <el-button type="primary" link :loading="board.busy.value" :disabled="disabled" @click="quickBoard">打开 TensorBoard</el-button>
+    <el-button type="primary" link data-keep-open :loading="busy" :disabled="disabled" @click="quickLab">打开 JupyterLab</el-button>
+    <el-button type="primary" link data-keep-open :loading="board.busy.value" :disabled="disabled" @click="quickBoard">打开 TensorBoard</el-button>
     <el-button link :disabled="disabled" @click="visible = true">JupyterLab 设置</el-button>
     <small v-if="plain && !disabled" class="notice">HTTP 明文连接，仅限可信网络使用</small>
     <span v-if="!visible && feedback" role="status" class="feedback">{{ feedback }}</span>

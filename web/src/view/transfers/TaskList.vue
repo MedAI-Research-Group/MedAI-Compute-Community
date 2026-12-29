@@ -1,8 +1,12 @@
 <template>
-  <section class="panel">
+  <section class="task-list">
     <div class="row filters">
+      <div class="medai-segments" role="group" aria-label="任务进度">
+        <button v-for="(label, key) in groups" :key="key" type="button" :aria-pressed="group === key"
+          @click="group = key; state = ''">{{ label }}</button>
+      </div>
       <input v-model.trim="search" type="search" placeholder="搜索任务名称" aria-label="搜索任务名称">
-      <select v-model="state" aria-label="按状态筛选">
+      <select v-model="state" @change="group = ''" aria-label="按状态筛选">
         <option value="">全部状态</option>
         <option v-for="(name, key) in states" :key="key" :value="key">{{ name }}</option>
       </select>
@@ -10,7 +14,10 @@
         <option value="all">全部任务</option><option value="pending">待我审批</option><option value="reviewed">已处理</option>
       </select>
     </div>
-    <article v-for="item in filtered.slice(0, limit)" :key="item.id" class="row task">
+    <article v-for="item in filtered.slice(0, limit)" :key="item.id" class="row task medai-card">
+      <span class="medai-tile" :class="{ mint: item.state === 'done', violet: item.state === 'pending' }" aria-hidden="true">
+        <el-icon><CircleCheck v-if="item.state === 'done'" /><Clock v-else-if="item.state === 'pending'" /><Upload v-else /></el-icon>
+      </span>
       <div class="summary">
         <strong>{{ item.name }}</strong>
         <div class="hint">
@@ -40,6 +47,7 @@
   </section>
 </template>
 <script setup>
+import { CircleCheck, Clock, Upload } from '@element-plus/icons-vue'
 import { computed, ref, watch } from 'vue'
 import { displayBytes } from '@/utils/hostFormat'
 import { kinds, sources, states, progressValue, publicationRoute } from './transfer'
@@ -47,13 +55,16 @@ import PublicationProgress from './PublicationProgress.vue'
 
 const props = defineProps({ jobs: Array, actor: Number, admin: Boolean, busy: Boolean })
 defineEmits(['withdraw', 'detail'])
+const groups = { '': '全部', active: '进行中', pending: '待审批', done: '已完成' }
+const group = ref('')
 const search = ref('')
 const state = ref('')
 const view = ref('all')
 const limit = ref(50)
-watch([search, state, view], () => { limit.value = 50 })
+watch([search, state, view, group], () => { limit.value = 50 })
 const filtered = computed(() => props.jobs.filter(j =>
   (!search.value || j.name.toLowerCase().includes(search.value.toLowerCase())) &&
+  (!group.value || (group.value === 'active' ? ['preparing', 'waiting', 'running', 'verifying', 'paused'].includes(j.state) : j.state === group.value)) &&
   (!state.value || j.state === state.value) &&
   (view.value === 'all' || (view.value === 'pending' ? j.state === 'pending' : j.publication || j.approvedBy || j.state === 'rejected'))))
 </script>

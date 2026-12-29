@@ -70,9 +70,10 @@ async function savePassword() {
 </script>
 
 <style scoped>
-.profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px; max-width: 1000px; align-items: start; }
-section { padding: 22px; }
+.profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px; max-width: 1000px; margin-inline: auto; align-items: start; }
+section { padding: clamp(18px, 2.4vw, 30px); }
 h1, h2 { margin: 0 0 18px; font-size: 18px; }
+dl { padding: 14px 16px 4px; border-radius: 14px; background: var(--medai-secondary); overflow-wrap: anywhere; }
 dl > div { display: flex; gap: 16px; margin-bottom: 10px; font-size: 14px; }
 dt { color: var(--medai-muted); }
 dd { margin: 0; }

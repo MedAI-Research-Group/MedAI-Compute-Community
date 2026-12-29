@@ -136,9 +136,9 @@ onUnmounted(() => {
 <style scoped>
 .heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
 h1 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; }
-.process-card { padding: 14px; }
+.process-card { padding: clamp(14px, 2vw, 22px); }
 .filters { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 14px; }
 .filters :deep(.el-input) { width: min(275px, 100%); }
 .filters :deep(.el-select) { width: min(150px, 100%); }
-.command { overflow-wrap: anywhere; white-space: pre-wrap; }
+.command { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>

@@ -110,12 +110,8 @@ func auditAction(route, method string) string {
 func ComputeAudit(c *gin.Context) {
 	route := strings.TrimPrefix(c.FullPath(), global.GVA_CONFIG.System.RouterPrefix)
 	action := auditAction(route, c.Request.Method)
-	if route == "/instance/training" {
-		if c.Query("artifact") != "" {
-			action = "training.download"
-		} else if c.Query("export") != "" {
-			action = "training.export"
-		}
+	if route == "/instance/training" && c.Query("artifact") != "" {
+		action = "training.download"
 	}
 	c.Set("computeAudit", action != "")
 	e := system.ComputeEvent{RequestID: uuid.NewString(), Action: action, ActorKind: "anonymous"}
@@ -322,11 +318,9 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 				e.OwnerID = e.ActorID
 			}
 		}
-	case e.Action == "training.download" || e.Action == "training.export":
+	case e.Action == "training.download":
 		e.OwnerID = e.ActorID
-		if e.Action == "training.download" {
-			e.Target = "training/" + fingerprint(c.Query("artifact"))
-		}
+		e.Target = "training/" + fingerprint(c.Query("artifact"))
 	case route == "/instance/training" || route == "/instance/jupyter" || route == "/instance/tensorboard" || route == "/instance/switchSpec" || route == "/instance/shutdownPlan":
 		recordInstance(c, e, id)
 		return

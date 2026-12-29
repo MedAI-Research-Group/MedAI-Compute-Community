@@ -57,7 +57,7 @@ async function accountAction(action) {
   text-align: left;
 }
 
-.account.detailed { width: 100%; height: 52px; padding: 8px 4px; border-radius: 7px; }
+.account.detailed { width: 100%; height: 52px; padding: 8px 4px; border-radius: 8px; }
 .account.detailed:hover { background: var(--medai-secondary); }
 .avatar {
   display: grid;
@@ -67,7 +67,7 @@ async function accountAction(action) {
   height: 32px;
   border: 1px solid var(--medai-border);
   border-radius: 50%;
-  background: var(--medai-secondary);
+  background: var(--medai-surface);
   font-size: 12px;
   font-weight: 600;
 }

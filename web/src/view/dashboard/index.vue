@@ -6,57 +6,19 @@
         <h1 id="overview-title" class="medai-page-title">算力总览 <span v-if="user.isMember" class="read-only">{{ user.isSelfServiceMember ? '自助成员' : '只读成员' }}</span></h1>
         <div v-if="metrics" class="summary">
           <span :class="['status-dot', { running: instances.runningCount > 0 }]"></span>
-          <span><strong>{{ instances.runningCount }}</strong> / {{ instances.totalCount }} 个容器运行中</span>
+          <span><strong>{{ instances.runningCount }}</strong> / {{ instances.totalCount }} 个实例运行中</span>
           <span class="summary-rule"></span>
           <span>{{ metrics.gpus.length ? metrics.gpus.length + ' 张 GPU' : '未检测到 GPU' }}</span>
         </div>
         <p v-else class="summary" role="status">{{ unavailable ? '暂时无法获取主机状态' : '正在读取主机状态…' }}</p>
       </div>
       <div class="actions">
-        <div v-if="hasReservedSpace" class="switcher" role="group" aria-label="磁盘统计方式">
-          <button type="button" :aria-pressed="!includeReserved" @click="includeReserved = false">磁盘实际用量</button>
-          <button type="button" :aria-pressed="includeReserved" @click="includeReserved = true">含预留</button>
-        </div>
-        <router-link v-if="user.canCreateInstances" :to="createLink" class="action primary">+ 新建容器</router-link>
-        <a v-if="user.isAdmin" :href="panelUrl" class="action secondary" target="_blank" rel="noopener noreferrer">宿主机管理 (1Panel) ↗</a>
+        <router-link v-if="user.canCreateInstances" :to="createLink" class="action primary">+ 新建实例</router-link>
       </div>
     </section>
 
-    <section v-if="user.isSelfServiceMember && user.canCreateInstances" class="medai-card card" aria-label="个人计算配额">
-      <div class="card-heading">
-        <h2>个人计算配额</h2>
-        <el-button link type="primary" :loading="quotaLoading" @click="refreshQuota">刷新额度</el-button>
-      </div>
-      <ComputeUsage v-if="quota?.accounts?.[0]" :account="quota.accounts[0]" :has-g-p-u="quota.hasGPU" />
-      <p v-else role="status">{{ quotaLoading ? '正在读取个人配额…' : '无法查询个人配额，请刷新重试' }}</p>
-    </section>
-
-    <section class="resource-grid" aria-label="主机资源用量">
-      <el-popover v-for="gauge in gauges" :key="gauge.label" :trigger="['hover', 'focus']"
-        placement="bottom-start" :width="330" :show-after="100" :hide-after="180" popper-class="gauge-popover">
-        <GaugeDetails :kind="gauge.kind" :title="gauge.label" :disk="gauge.disk" :metrics="metrics" :load-status="gauge.status" :admin="user.isAdmin" />
-        <template #reference>
-          <button type="button" class="medai-card resource-stat" :data-gauge="gauge.disk?.mount ?? gauge.kind"
-            :aria-label="gauge.label + ' 详情'" :aria-description="[percentage(gauge.percent), gauge.prefix, gauge.detail].filter(Boolean).join('，')">
-            <span class="resource-label">{{ gauge.label }}<el-icon><component :is="gauge.icon" /></el-icon></span>
-            <span class="resource-ring">
-              <svg viewBox="0 0 108 108" aria-hidden="true">
-                <circle cx="54" cy="54" r="48" class="ring-track" />
-                <circle cx="54" cy="54" r="48" class="ring-arc" pathLength="100"
-                  :stroke-dasharray="ringLength(gauge.percent) + ' 100'" :opacity="gauge.percent > 0 ? 1 : 0" />
-              </svg>
-              <strong>{{ percentage(gauge.percent) }}</strong>
-            </span>
-            <small><span v-if="gauge.prefix" :class="{ 'disk-prefix': gauge.disk.allocation }">{{ gauge.prefix + ' ' }}</span>{{ gauge.detail }}</small>
-          </button>
-        </template>
-      </el-popover>
-    </section>
-
-    <MemberContainers v-if="user.isAdmin" />
-
-    <div class="grid status-grid" :class="{ 'many-gpus': metrics?.gpus.length > 4 }">
-      <section class="medai-card card" aria-labelledby="status-title">
+    <DefineGpuPanel>
+      <section class="medai-card card gpu-panel" aria-labelledby="status-title">
         <div class="card-heading gpu-heading">
           <h2 id="status-title">GPU 状态</h2>
           <span v-if="metrics" class="freshness" :class="{ stale: unavailable }" role="status">
@@ -70,73 +32,123 @@
         <GpuStatus v-else :gpus="metrics.gpus" :status="unavailable ? undefined : metrics.gpuStatus"
           :can-queue="canQueue" :busy="queue?.busy" @apply="queue.open($event)" />
       </section>
+    </DefineGpuPanel>
+    <GpuPanel v-if="!user.isAdmin" />
 
-      <section class="medai-card card" aria-labelledby="host-title">
-        <div class="card-heading"><h2 id="host-title">系统信息</h2></div>
-        <dl class="host-list">
-          <div v-for="[label, value] in hostDetails" :key="label"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
-          <div class="ssh-line">
-            <dt>SSH 跳板机</dt>
-            <dd><code>{{ jumpboxAddress || '—' }}</code> <button v-if="jumpboxAddress" class="copy" type="button" @click="copyJumpbox">复制</button></dd>
+    <section v-if="user.isSelfServiceMember && user.canCreateInstances" class="medai-card card" aria-label="个人计算配额">
+      <div class="card-heading">
+        <h2>我的剩余额度</h2>
+        <el-button v-if="myQuota" link type="primary" @click="quotaOpen = true">额度详情 →</el-button>
+        <el-button v-else link type="primary" :loading="quotaLoading" @click="refreshQuota">刷新额度</el-button>
+      </div>
+      <div v-if="myQuota" class="available-quota">
+        <span v-for="[key, label, unit] in quotaSummary" :key="key">
+          {{ label }} <b>可用 {{ myQuota.available?.[key] ?? '—' }} {{ unit }}</b>
+        </span>
+      </div>
+      <p v-else role="status">{{ quotaLoading ? '正在读取个人配额…' : '无法查询个人配额，请刷新重试' }}</p>
+      <p v-if="myQuota?.unverified" role="alert">已有实例规格无法核实，请联系管理员。</p>
+      <el-dialog v-model="quotaOpen" title="个人计算配额" width="min(680px, 94vw)" append-to-body>
+        <ComputeUsage v-if="myQuota" :account="myQuota" :has-g-p-u="quota.hasGPU" />
+        <p v-else role="status">{{ quotaLoading ? '正在读取个人配额…' : '无法查询个人配额，请刷新重试' }}</p>
+        <template #footer>
+          <el-button :loading="quotaLoading" @click="refreshQuota">刷新额度</el-button>
+        </template>
+      </el-dialog>
+    </section>
+
+    <section v-if="!user.isAdmin" class="medai-card card containers" aria-labelledby="container-title">
+      <div class="card-heading">
+        <h2 id="container-title">我的实例</h2>
+        <router-link :to="{ name: 'instance' }">{{ user.canManageInstances ? '全部实例' : '查看实例' }} <span aria-hidden="true">→</span></router-link>
+      </div>
+      <div v-if="!metrics" class="empty-state" role="status">{{ unavailable ? '暂时无法获取容器列表' : '正在读取容器列表…' }}</div>
+      <div v-else-if="!instances.recent.length" class="empty-state">
+        <div class="empty-icon"><el-icon><Box /></el-icon></div>
+        <strong>暂无实例</strong>
+      </div>
+      <ul v-else class="recent">
+        <li v-for="instance in instances.recent" :key="instance.id">
+          <span class="medai-tile" :class="{ gray: instance.status !== 'running' }" aria-hidden="true">
+            <el-icon><Monitor /></el-icon>
+          </span>
+          <div class="identity">
+            <strong>{{ instance.name }}</strong>
+            <span>{{ [instance.image, instance.spec].filter(Boolean).join(' · ') || '—' }}</span>
           </div>
-        </dl>
-      </section>
-    </div>
+          <span class="badge" :class="{ live: instance.status === 'running' }">{{ labels[instance.status] || instance.status || '未知' }}</span>
+          <router-link class="action secondary" :to="{ name: 'instance', query: { name: instance.name } }">{{ user.canManageInstances ? '管理' : '查看' }}</router-link>
+        </li>
+      </ul>
+    </section>
 
-    <div class="grid monitoring-grid" :class="{ 'with-containers': !user.isAdmin }">
-      <section class="medai-card card" aria-labelledby="monitor-title">
-        <div class="card-heading monitor-heading">
-          <h2 id="monitor-title">监控</h2>
-          <div class="chart-controls">
-            <div class="switcher" role="group" aria-label="监控指标">
-              <button v-for="item in modes" :key="item.id" :aria-pressed="mode === item.id" type="button" @click="mode = item.id">{{ item.label }}</button>
+    <details class="system-details" :open="user.isAdmin">
+      <summary>主机资源与监控</summary>
+      <div v-if="hasReservedSpace" class="switcher" role="group" aria-label="磁盘统计方式">
+        <button type="button" :aria-pressed="!includeReserved" @click="includeReserved = false">磁盘实际用量</button>
+        <button type="button" :aria-pressed="includeReserved" @click="includeReserved = true">含预留</button>
+      </div>
+      <section class="resource-grid" aria-label="主机资源用量">
+        <el-popover v-for="gauge in gauges" :key="gauge.label" :trigger="['hover', 'focus']"
+          placement="bottom-start" :width="330" :show-after="100" :hide-after="180" popper-class="gauge-popover">
+          <GaugeDetails :kind="gauge.kind" :title="gauge.label" :disk="gauge.disk" :metrics="metrics" :load-status="gauge.status" :admin="user.isAdmin" />
+          <template #reference>
+            <button type="button" class="medai-card resource-stat" :data-gauge="gauge.disk?.mount ?? gauge.kind"
+              :aria-label="gauge.label + ' 详情'" :aria-description="[percentage(gauge.percent), gauge.prefix, gauge.detail].filter(Boolean).join('，')">
+              <span class="resource-label">{{ gauge.label }}<el-icon><component :is="gauge.icon" /></el-icon></span>
+              <span class="resource-ring">
+                <svg viewBox="0 0 108 108" aria-hidden="true">
+                  <circle cx="54" cy="54" r="48" class="ring-track" />
+                  <circle cx="54" cy="54" r="48" class="ring-arc" pathLength="100"
+                    :stroke-dasharray="ringLength(gauge.percent) + ' 100'" :opacity="gauge.percent > 0 ? 1 : 0" />
+                </svg>
+                <strong>{{ percentage(gauge.percent) }}</strong>
+              </span>
+              <small><span v-if="gauge.prefix" :class="{ 'disk-prefix': gauge.disk.allocation }">{{ gauge.prefix + ' ' }}</span>{{ gauge.detail }}</small>
+            </button>
+          </template>
+        </el-popover>
+      </section>
+      <GpuPanel v-if="user.isAdmin" />
+      <div class="grid status-grid">
+        <section class="medai-card card" aria-labelledby="host-title">
+          <div class="card-heading"><h2 id="host-title">系统信息</h2></div>
+          <dl class="host-list">
+            <div v-for="[label, value] in hostDetails" :key="label"><dt>{{ label }}</dt><dd>{{ value || '—' }}</dd></div>
+            <div class="ssh-line">
+              <dt>SSH 跳板机</dt>
+              <dd><code>{{ jumpboxAddress || '—' }}</code> <button v-if="jumpboxAddress" class="copy" type="button" @click="copyJumpbox">复制</button></dd>
             </div>
-            <label v-if="mode === 'network'" class="nic">
-              网卡
-              <select v-model="selectedNIC">
-                <option value="">所有</option>
-                <option v-for="name in metrics?.network.interfaces || []" :key="name" :value="name">{{ name }}</option>
-              </select>
-            </label>
+          </dl>
+        </section>
+        <section class="medai-card card" aria-labelledby="monitor-title">
+          <div class="card-heading monitor-heading">
+            <h2 id="monitor-title">监控</h2>
+            <div class="chart-controls">
+              <div class="switcher" role="group" aria-label="监控指标">
+                <button v-for="item in modes" :key="item.id" :aria-pressed="mode === item.id" type="button" @click="mode = item.id">{{ item.label }}</button>
+              </div>
+              <label v-if="mode === 'network'" class="nic">
+                网卡
+                <select v-model="selectedNIC">
+                  <option value="">所有</option>
+                  <option v-for="name in metrics?.network.interfaces || []" :key="name" :value="name">{{ name }}</option>
+                </select>
+              </label>
+            </div>
           </div>
-        </div>
-        <div class="metric-summary">
-          <div v-for="metric in monitorSummary" :key="metric.label" class="metric">
-            <span>{{ metric.label }}</span><strong>{{ displayBytes(metric.value, metric.rate) }}</strong>
+          <div class="metric-summary">
+            <div v-for="metric in monitorSummary" :key="metric.label" class="metric">
+              <span>{{ metric.label }}</span><strong>{{ displayBytes(metric.value, metric.rate) }}</strong>
+            </div>
           </div>
-        </div>
-        <div ref="chartElement" class="chart" role="img" :aria-label="mode === 'network' ? '实时网络流量' : '实时磁盘读写'" :data-points="series.points.length">
-          <TrafficChart v-if="chartVisible" :series="series" />
-        </div>
-      </section>
-
-      <section v-if="!user.isAdmin" class="medai-card card containers" aria-labelledby="container-title">
-        <div class="card-heading">
-          <h2 id="container-title">我的容器</h2>
-          <router-link :to="{ name: 'instance' }">{{ user.canManageInstances ? '实例管理' : '查看实例' }} <span aria-hidden="true">→</span></router-link>
-        </div>
-        <div v-if="!metrics" class="empty-state" role="status">{{ unavailable ? '暂时无法获取容器列表' : '正在读取容器列表…' }}</div>
-        <div v-else-if="!instances.recent.length" class="empty-state">
-          <div class="empty-icon"><el-icon><Box /></el-icon></div>
-          <strong>暂无容器</strong>
-          <router-link v-if="user.canCreateInstances" :to="createLink" class="action secondary">+ 新建容器</router-link>
-        </div>
-        <div v-else class="table-scroll">
-          <table>
-            <thead><tr><th>名称</th><th>镜像 / 规格</th><th>状态</th><th v-if="user.isAdmin">SSH 跳板机</th><th>{{ user.canManageInstances ? '操作' : '详情' }}</th></tr></thead>
-            <tbody>
-              <tr v-for="instance in instances.recent" :key="instance.id">
-                <td>{{ instance.name }}</td>
-                <td><strong>{{ instance.image || '—' }}</strong><span class="spec">{{ instance.spec || '—' }}</span></td>
-                <td><span class="badge" :class="{ live: instance.status === 'running' }">{{ labels[instance.status] || instance.status || '未知' }}</span></td>
-                <td v-if="user.isAdmin"><code>{{ instance.status === 'running' ? jumpboxAddress : '—' }}</code></td>
-                <td><router-link :to="{ name: 'instance', query: { name: instance.name } }">{{ user.canManageInstances ? '管理' : '查看' }}</router-link></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
+          <div ref="chartElement" class="chart" role="img" :aria-label="mode === 'network' ? '实时网络流量' : '实时磁盘读写'" :data-points="series.points.length">
+            <TrafficChart v-if="chartVisible" :series="series" />
+          </div>
+        </section>
+      </div>
+    </details>
+    <MemberContainers v-if="user.isAdmin" />
   </div>
 </template>
 
@@ -146,8 +158,8 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, s
 import GPUQueue from '@/view/instance/instance/GPUQueue.vue'
 import { getInstanceList } from '@/api/instance/instance'
 import { getSharing } from '@/api/instance/gpuSharing'
-import { useIntersectionObserver } from '@vueuse/core'
-import { Coin, Cpu, DataBoard, Odometer } from '@element-plus/icons-vue'
+import { createReusableTemplate, useIntersectionObserver } from '@vueuse/core'
+import { Coin, Cpu, DataBoard, Monitor, Odometer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import ComputeUsage from '@/components/ComputeUsage.vue'
 import { getQuota } from '@/api/instance/computeQuota'
@@ -160,6 +172,7 @@ import GpuStatus from './components/GpuStatus.vue'
 import MemberContainers from './components/memberContainers.vue'
 
 const TrafficChart = defineAsyncComponent(() => import('./components/TrafficChart.vue'))
+const [DefineGpuPanel, GpuPanel] = createReusableTemplate()
 const user = useUserStore()
 const canQueue = computed(() => user.canManageInstances || user.canCreateInstances)
 const queue = ref(null)
@@ -178,7 +191,6 @@ async function loadTargets() {
   return true
 }
 
-const panelUrl = 'http://' + window.location.hostname + ':10086/medai'
 const createLink = { name: 'instance', query: { create: '1' } }
 const modes = [{ id: 'network', label: '流量' }, { id: 'disk', label: '磁盘 IO' }]
 const labels = { running: '运行中', exited: '已停止', stopped: '已停止', created: '已创建', creating: '创建中', paused: '已暂停', failed: '创建失败', restarting: '重启中', dead: '异常' }
@@ -290,6 +302,12 @@ async function copyJumpbox() {
 }
 
 const quota = shallowRef()
+const myQuota = computed(() => quota.value?.accounts?.[0])
+const quotaOpen = ref(false)
+const quotaSummary = computed(() => [
+  ...(quota.value?.hasGPU ? [['gpu', 'GPU', '张']] : []),
+  ['cpu', 'CPU', '核'], ['memoryGiB', '内存', 'GiB']
+])
 const quotaLoading = ref(false)
 const quotaRequest = new AbortController()
 async function refreshQuota() {
@@ -338,9 +356,13 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.read-only { display: inline-block; margin-left: 8px; padding: 2px 8px; border: 1px solid var(--medai-border); border-radius: 999px; color: var(--medai-muted); font-size: 12px; font-weight: 550; vertical-align: middle; }
+.read-only { display: inline-block; margin-left: 8px; padding: 2px 8px; border: 1px solid var(--medai-border); border-radius: 8px; color: var(--medai-muted); font-size: 12px; font-weight: 550; vertical-align: middle; }
 .dashboard { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
 .card { padding: 22px; }
+.system-details { min-width: 0; }
+.system-details summary { cursor: pointer; font-weight: 600; }
+.system-details > .switcher { width: fit-content; margin-top: 14px; }
+.system-details > :is(.resource-grid, .gpu-panel, .status-grid) { margin-top: 16px; }
 .overview { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
 .summary { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin: 9px 0 0; color: var(--medai-muted); font-size: 13px; }
@@ -349,15 +371,13 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
 .status-dot { background: var(--medai-ring); border-radius: 50%; width: 7px; height: 7px; display: inline-block; flex: none; }
 .status-dot.running { background: var(--medai-success); }
 .actions { display: flex; gap: 9px; flex-wrap: wrap; }
-.action { display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; padding: 8px 12px; font-size: 13px; font-weight: 620; white-space: nowrap; }
+.action { display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; padding: 8px 12px; font-size: 13px; font-weight: 620; white-space: nowrap; }
 .primary { background: var(--medai-action); border: 1px solid var(--medai-action); color: var(--medai-action-text); }
 .primary:hover { background: var(--el-color-primary-light-3); }
 .secondary { color: var(--medai-text); background: var(--medai-surface); border: 1px solid var(--medai-input); }
 .secondary:hover { background: var(--medai-secondary); }
 .grid { display: grid; gap: 20px; }
-.status-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
-.monitoring-grid { grid-template-columns: minmax(0, 1fr); }
-.monitoring-grid.with-containers { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); }
+.status-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 .card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; margin-bottom: 12px; }
 .gpu-heading { flex-wrap: wrap; }
 .freshness { color: var(--medai-success); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
@@ -375,7 +395,10 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
 .resource-stat[data-gauge="/data"] { --arc: #5555ef; }
 .resource-stat:hover, .resource-stat:focus-visible { border-color: var(--medai-ring); }
 .resource-label { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; }
-.resource-label :deep(.el-icon) { color: var(--medai-muted); font-size: 16px; }
+.resource-label :deep(.el-icon) {
+  color: var(--arc); font-size: 16px; padding: 7px; box-sizing: content-box;
+  background: color-mix(in srgb, var(--arc) 12%, transparent); border-radius: 11px;
+}
 .resource-ring {
   position: relative; display: grid; place-items: center; width: min(90%, 144px); aspect-ratio: 1;
   margin: 16px 0 12px; container-type: inline-size;
@@ -387,9 +410,6 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
 .resource-stat small { color: var(--medai-muted); font-size: clamp(11px, 1cqi, 13px); line-height: 1.6; text-wrap: balance; }
 @media (prefers-reduced-motion: reduce) { .ring-arc { transition: none; } }
 :global(.gauge-popover) { max-width: calc(100vw - 28px); }
-.many-gpus { grid-template-columns: minmax(0, 1fr); }
-.many-gpus .host-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: 24px; }
-.many-gpus .host-list > div { border: 0; padding: 5px 0; }
 .host-list { margin: 0; font-size: 12.5px; }
 .host-list > div { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--medai-border); }
 .host-list > div:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -400,32 +420,37 @@ code { font-size: 12px; }
 .copy:hover { background: var(--medai-soft); }
 .chart-controls, .switcher { display: flex; align-items: center; gap: 4px; }
 .chart-controls { gap: 8px; flex-wrap: wrap; }
-.switcher { background: var(--medai-secondary); border-radius: 7px; padding: 3px; }
-.switcher button { background: transparent; border: 0; color: var(--medai-muted); padding: 4px 8px; border-radius: 5px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.switcher { background: var(--medai-secondary); border-radius: 8px; padding: 3px; }
+.switcher button { background: transparent; border: 0; color: var(--medai-muted); padding: 4px 8px; border-radius: 8px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .switcher button[aria-pressed="true"] { background: var(--medai-canvas); color: var(--medai-text); box-shadow: var(--medai-shadow); }
 .nic { color: var(--medai-muted); white-space: nowrap; font-size: 12px; }
 .nic select { max-width: 115px; border: 1px solid var(--medai-input); border-radius: 5px; background: var(--medai-surface); padding: 3px 4px; color: var(--medai-text); }
 .metric-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-block: 13px; }
-.metric { display: grid; gap: 4px; padding: 8px; background: var(--medai-secondary); border-radius: 7px; font-size: 11.5px; color: var(--medai-muted); }
+.metric { display: grid; gap: 4px; padding: 8px; background: var(--medai-secondary); border-radius: 8px; font-size: 11.5px; color: var(--medai-muted); }
 .metric strong { color: var(--medai-text); font-size: 12.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .chart { height: 224px; width: 100%; }
-.containers .card-heading a, .table-scroll a { font-size: 12.5px; white-space: nowrap; }
+.containers .card-heading a { font-size: 12.5px; white-space: nowrap; }
 .empty-state { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 210px; color: var(--medai-muted); font-size: 13px; }
 .empty-icon { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 13px; background: var(--medai-soft); color: var(--medai-primary); font-size: 25px; }
-.table-scroll { overflow: auto; }
-table { width: 100%; min-width: 395px; border-collapse: collapse; font-size: 12px; text-align: left; }
-th { background: var(--el-fill-color-lighter); color: var(--medai-muted); font-weight: 580; }
-td, th { padding: 8px; border-bottom: 1px solid var(--medai-border); }
-.spec { display: block; margin-top: 3px; color: var(--medai-muted); }
+.available-quota, .recent li { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.available-quota { flex-wrap: wrap; column-gap: 24px; color: var(--medai-muted); }
+.available-quota b { margin-left: 4px; color: var(--medai-text); }
+.recent { list-style: none; padding: 0; margin: 0; }
+.recent li { padding: 12px 0; }
+.recent li + li { border-top: 1px solid var(--medai-border); }
+.recent li:last-child { padding-bottom: 0; }
+.recent .identity { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.recent .identity span { display: block; font-size: 12px; margin-top: 3px; color: var(--medai-muted); }
+.recent .badge { font-size: 12px; }
 .badge { display: inline-block; border-radius: 5px; padding: 3px 5px; background: var(--medai-secondary); color: var(--medai-text); white-space: nowrap; }
 .badge.live { background: var(--medai-success-bg); color: var(--medai-success); }
-@media (max-width: 1120px) {
-  .monitoring-grid.with-containers { grid-template-columns: minmax(0, 1fr); }
-}
 @container (660px < width < 900px) or (width < 350px) {
   .disk-prefix { display: none; }
 }
 @container (max-width: 660px) {
+  .recent li { gap: 7px; }
+  .recent .action { padding: 5px 8px; }
+  .available-quota { font-size: 13px; gap: 10px 16px; }
   .overview { align-items: flex-start; flex-direction: column; gap: 12px; }
   .actions .switcher { flex-basis: 100%; }
   .actions .switcher button { flex: 1; min-height: 30px; }

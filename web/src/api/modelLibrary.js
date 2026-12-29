@@ -1,6 +1,6 @@
 import service from '@/utils/request'
 
-export const listModels = () => service.get('/models')
+export const listModels = (signal) => service.get('/models', { signal })
 export const getModelQuota = () => service.get('/models/quota')
 export const deleteModel = (modelId, versionId, versionIds) => service.delete('/models', { data: { modelId, versionId, versionIds, confirm: true } })
 export const applyForPublication = data => service.post('/models/reviews', data)

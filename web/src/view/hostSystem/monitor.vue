@@ -81,10 +81,12 @@ function chart(id, title, metrics, axes = [{}]) {
       xAxis: { type: 'time', axisLabel: { color: colors.label, hideOverlap: true }, axisLine: { lineStyle: { color: colors.grid } } },
       yAxis: axes.map(({ format, max }) => ({
         type: 'value', min: 0, max, splitNumber: 4, axisLabel: { color: colors.label, formatter: format },
-        splitLine: { lineStyle: { color: colors.grid } }
+        splitLine: { lineStyle: { color: colors.grid, type: 'dashed' } }
       })),
       series: metrics.map(([name, pick, axis = 0]) => ({
         name, type: 'line', yAxisIndex: axis, showSymbol: points.value.length < 2,
+        lineStyle: { width: 2, cap: 'round', join: 'round' },
+        areaStyle: metrics.length <= 2 ? { opacity: 0.07 } : undefined,
         tooltip: { valueFormatter: axes[axis].format },
         data: points.value.map((point) => [Date.parse(point.timestamp), pick(point) ?? null])
       }))

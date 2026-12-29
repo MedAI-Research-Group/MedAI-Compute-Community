@@ -35,8 +35,8 @@ test.describe('成员选择', () => {
       specId: [], nodeId: [], userId: [], allNodes: []
     } } }))
     await signIn(page)
-    await page.getByRole('link', { name: /新建容器/ }).first().click()
-    const dialog = page.getByRole('dialog', { name: '新建容器' })
+    await page.getByRole('link', { name: /新建实例/ }).first().click()
+    const dialog = page.getByRole('dialog', { name: '新建实例' })
     await dialog.getByRole('combobox').first().click()
     await page.getByRole('option', { name: '预处理环境' }).click()
     await expect(dialog).toContainText('MONAI 1.4.0')

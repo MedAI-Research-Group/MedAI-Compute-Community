@@ -32,10 +32,7 @@ func TestDetachedTraining(t *testing.T) {
 				t.Skip("POSIX process groups")
 			}
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "train.sh"), []byte(tc.script), 0600); err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command(python, "-I", "-S", "-c", training.Supervisor, "batch")
+			cmd := exec.Command(python, "-I", "-S", "-c", training.Supervisor, "batch", "", tc.script)
 			cmd.Dir = dir
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -62,6 +59,28 @@ func TestDetachedTraining(t *testing.T) {
 		})
 	}
 }
+func TestNoImplicitTrainingScript(t *testing.T) {
+	python := "python3"
+	if runtime.GOOS == "windows" {
+		python = "python"
+	}
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("requires Python 3")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "train.sh"), []byte("echo ran > implicit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(python, "-I", "-S", "-c", training.Supervisor, "legacy")
+	cmd.Dir = dir
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 44 {
+		t.Fatal("expected a missing command to be rejected before launch")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "implicit")); !os.IsNotExist(err) {
+		t.Fatal("train.sh was run without a submitted command")
+	}
+}
+
 func TestMissingOrForeignExitEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		code int
@@ -88,10 +107,7 @@ func TestBatchCannotOverwriteEarlierLog(t *testing.T) {
 	if err := os.WriteFile(file, []byte("original"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "train.sh"), []byte("echo reran > replay"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(python, "-I", "-S", "-c", training.Supervisor, "batch")
+	cmd := exec.Command(python, "-I", "-S", "-c", training.Supervisor, "batch", "", "echo reran > replay")
 	cmd.Dir = dir
 	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || training.Outcome(cmd.ProcessState.ExitCode(), false) != "failed" {
 		t.Fatal("duplicate launch was not rejected")

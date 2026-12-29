@@ -25,7 +25,7 @@
         <LocalFiles v-else-if="draft.source === 'local'" @select="select" />
         <template v-else>
           <template v-if="draft.run">
-            <p>实验档案 · 最佳模型，提交时将重新核对训练索引。</p>
+            <p>历史训练模型，提交时将重新核对训练索引。</p>
             <p>实验批次&emsp;{{ draft.run }}</p>
             <p v-if="selection?.training">
               {{ selection.training.split }} / {{ selection.training.metric }}&emsp;{{ selection.training.value }}

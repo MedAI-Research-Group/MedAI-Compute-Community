@@ -21,6 +21,7 @@ for (const width of [390, 1440]) {
       })
       await signIn(page)
       await page.goto('/#/layout/instance')
+      await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
       await page.getByRole('button', { name: 'GPU 用量报表' }).click()
       const schedule = page.getByRole('region', { name: '未来七天预约' })
       await expect(schedule).toContainText('02/01 23:00 至 02/02 01:00')

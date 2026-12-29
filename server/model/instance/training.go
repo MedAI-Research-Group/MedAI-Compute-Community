@@ -5,7 +5,7 @@ import "time"
 // A run is bound to a single Docker generation and one detached exec.
 // Only queued submissions retain command ciphertext, never plaintext.
 type TrainingRun struct {
-	// Only checkpoint publication updates this column. Lifecycle saves may hold stale rows.
+	// Read-only metadata for existing model transfers and downloads.
 	BestIndex       string      `json:"-" gorm:"->;type:text"`
 	RetryOf         uint        `json:"retryOf,omitempty"`
 	SubmittedAction string      `json:"submittedAction,omitempty" gorm:"size:16"`

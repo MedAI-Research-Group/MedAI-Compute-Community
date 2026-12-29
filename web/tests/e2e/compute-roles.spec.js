@@ -26,7 +26,7 @@ async function openUsers(page) {
     return route.fulfill({ json: { code: 0 } })
   })
   await signIn(page)
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '用户与权限' }).click()
+  await page.getByRole('navigation', { name: '快捷导航' }).getByRole('link', { name: '用户与权限' }).click()
   const row = page.getByRole('row').filter({ hasText: 'student' })
   await expect(row).toContainText('自助成员')
   return { writes, row, student, drawer: page.getByRole('dialog') }

@@ -2,6 +2,7 @@ import { expect, signIn, test } from './fixtures.js'
 
 test('admin traces a delegated operation by account and instance', async ({ page }) => {
   await signIn(page)
+  await page.getByRole('button', { name: '系统', exact: true }).click()
   await page.getByRole('link', { name: '操作审计' }).click()
   await expect(page.getByText('管理员代操作')).toBeVisible()
   const action = page.getByLabel('动作')
@@ -26,6 +27,7 @@ test.describe('member', () => {
     await signIn(page)
     await page.goto('/#/layout/hostAudit')
     await expect(page).toHaveURL(/dashboard/)
+    await page.getByRole('button', { name: '搜索页面' }).click()
     await expect(page.getByRole('link', { name: '操作审计' })).toHaveCount(0)
   })
 })

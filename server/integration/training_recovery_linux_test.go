@@ -108,16 +108,6 @@ func (m recoveryManifest) checkTraining(t *testing.T, f fileFixture, owner, othe
 			t.Fatal(path)
 		}
 	}
-	best := "/instance/training?best=" + b.Run
-	series := "/instance/training?series=" + b.Run
-	for _, url := range []string{best, series} {
-		expectFileResponse(t, f.json("GET", url, other, nil), 7, nil)
-	}
-	var result service.BestResult
-	expectFileResponse(t, f.json("GET", best, owner, nil), 0, &result)
-	if !result.Verified || result.Best == nil || result.Best.SHA256 != b.Files[b.Model] || result.Best.Size != b.Size || result.Best.Step != 7 {
-		t.Fatal(result)
-	}
 	download := "/instance/training?artifact=" + b.Run + "&sha256=" + b.Files[b.Model]
 	expectFileResponse(t, f.json("GET", download, other, nil), 7, nil)
 	response := f.json("GET", download, owner, nil)
@@ -125,20 +115,10 @@ func (m recoveryManifest) checkTraining(t *testing.T, f fileFixture, owner, othe
 		int64(response.Body.Len()) != b.Size || fmt.Sprintf("%x", sha256.Sum256(response.Body.Bytes())) != b.Files[b.Model] {
 		t.Fatalf("%s: recovered model download differs from baseline", phase)
 	}
-	var page service.SeriesPage
-	expectFileResponse(t, f.json("GET", series, owner, nil), 0, &page)
-	if len(page.Points) != 1 || page.Points[0].Value != .25 || len(page.GPU) != 1 || len(page.GPU[0]) != 1 || *page.GPU[0][0].Value != 20 {
-		t.Fatal(page)
-	}
 	t.Logf("%s C5 baseline %+v", phase, b)
 	if phase == "restore" {
 		// Break only the upgraded copy. Rollback must recover from the sealed snapshot.
 		recoveryOK(t, os.WriteFile(filepath.Join(root, b.Model), []byte("damaged"), 0600))
-		var broken service.BestResult
-		expectFileResponse(t, f.json("GET", best, owner, nil), 0, &broken)
-		if broken.Verified {
-			t.Fatal("damaged checkpoint accepted")
-		}
 		expectFileResponse(t, f.json("GET", download, owner, nil), 7, nil)
 		recoveryOK(t, f.db.Where("owner_id = ?", m.Alice).Delete(&model.GPUAllocation{}).Error)
 	}

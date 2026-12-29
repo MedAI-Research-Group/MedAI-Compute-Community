@@ -12,6 +12,7 @@ test('Escape closes the terminal before its first render frame', async ({ page }
   await page.goto('/#/sso?code=' + 't'.repeat(43))
   await expect(page.getByRole('heading', { name: /算力总览/ })).toBeVisible()
   await page.goto('/#/layout/instance')
+  await page.getByRole('row', { name: /training-a/ }).getByRole('button', { name: '连接', exact: true }).first().click()
   const open = page.getByRole('row', { name: /training-a/ }).getByRole('button', { name: '终端' })
   await expect(open).toBeEnabled()
 
@@ -54,6 +55,7 @@ for (const role of ['member', 'second member', 'admin', 'legacy']) test.describe
     await expect(row(/training-b/)).toBeVisible()
     if (second) {
       await expect(row(/training-a/).getByRole('button', { name: /日志|终端/ })).toHaveCount(0)
+      await row(/training-b/).getByRole('button', { name: '连接', exact: true }).first().click()
       await row(/training-b/).getByRole('button', { name: '终端' }).click()
       await expect.poll(() => target).toBe('9')
       return
@@ -63,10 +65,13 @@ for (const role of ['member', 'second member', 'admin', 'legacy']) test.describe
       await expect(page.getByRole('button', { name: /日志|终端/ })).toHaveCount(0)
       return
     }
+    if (role !== 'admin') await row(/training-c/).getByRole('button', { name: '连接', exact: true }).first().click()
     await expect(row(/training-c/).getByRole('button', { name: '终端' })).toBeDisabled()
+    if (role !== 'admin') await row(/training-a/).getByRole('button', { name: '更多操作', exact: true }).first().click()
     await row(/training-a/).getByRole('button', { name: '日志' }).click()
     await expect(page.getByText('training output')).toBeVisible()
     await page.keyboard.press('Escape')
+    if (role !== 'admin') await row(/training-a/).getByRole('button', { name: '连接', exact: true }).first().click()
     await row(/training-a/).getByRole('button', { name: '终端' }).click()
     await expect.poll(() => target).toBe('8')
     await page.keyboard.press('Escape')
@@ -84,6 +89,7 @@ test('自动刷新失败时保留已有日志，重新打开开关后恢复', as
   await page.goto('/#/sso?code=' + 't'.repeat(43))
   await expect(page.getByRole('heading', { name: /算力总览/ })).toBeVisible()
   await page.goto('/#/layout/instance')
+  await page.getByRole('row', { name: /training-a/ }).getByRole('button', { name: '更多操作', exact: true }).first().click()
   await page.getByRole('row', { name: /training-a/ }).getByRole('button', { name: '日志' }).click()
   const dialog = page.getByRole('dialog', { name: '容器日志' })
   await expect(dialog).toContainText('重新开启自动刷新')

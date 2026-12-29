@@ -10,7 +10,7 @@
       </div>
     </header>
     <p v-if="user.isReadOnly">当前账号仅可浏览数据集，无法上传、删除或申请公开。</p>
-    <el-tabs v-model="visibility">
+    <el-tabs class="page-tabs" v-model="visibility">
       <el-tab-pane label="公开数据集" name="public" />
       <el-tab-pane label="私有数据集" name="private" />
     </el-tabs>
@@ -32,7 +32,7 @@
       </div>
       <p>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
     </div>
-    <div v-if="manage" class="bar intro">
+    <div v-if="manage" class="bar intro medai-card">
       <div>
         <strong>通过传输中心导入数据</strong>
         <p>{{ personal ? '每次传输前均须管理员批准。' : '' }}校验通过后生成只读版本，已有实例继续使用原版本。</p>
@@ -122,7 +122,7 @@ import PublicationReviews from './PublicationReviews.vue'
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
-const visibility = ref('public')
+const visibility = ref(route.query.visibility === 'private' && !route.query.versionId ? 'private' : 'public')
 const personal = computed(() => visibility.value === 'private')
 const canTransfer = computed(() => user.isAdmin || user.isSelfServiceMember)
 const manage = computed(() => user.isAdmin || (personal.value && user.isSelfServiceMember))
@@ -263,19 +263,18 @@ p { color: var(--medai-muted); font-size: 13px; margin: 5px 0; }
 .amounts strong { font-size: 16px; }
 .quota p { width: 100%; margin: 0; line-height: 1.6; }
 .meter { display: flex; width: 100%; height: 6px; border-radius: 4px; overflow: hidden; background: var(--medai-secondary); }
-.meter i:first-child { background: var(--medai-primary); }
+.meter i:first-child { background: linear-gradient(90deg, #38bdf8, #6366f1); }
 .meter i + i { background: var(--medai-ring); }
-.intro { background: var(--medai-soft); border-radius: var(--medai-radius); }
 .library :deep(.el-tabs__header) { margin: 0; }
 .search { width: min(340px, 100%); }
-select { background: var(--medai-surface); color: inherit; border: 1px solid var(--medai-border); border-radius: 6px; padding: 6px 10px; }
+select { background: var(--medai-surface); color: inherit; border: 1px solid var(--medai-border); border-radius: 11px; padding: 6px 10px; }
 .row { padding: 14px 0; }
 .row + .row { border-top: 1px solid var(--medai-border); }
 .row:first-child { padding-top: 0; }
 .row:last-child { padding-bottom: 0; }
 .entry { display: grid; grid-template-columns: 2fr 1.5fr 1.3fr 1fr auto; align-items: center; gap: 12px; font-size: 14px; }
 .name { color: var(--medai-primary); font-weight: 600; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
-.ready { color: var(--medai-success); }
+.ready { display: inline-block; padding: 2px 8px; color: var(--medai-success); background: var(--medai-success-bg); border-radius: 999px; font-size: 12px; }
 @media (max-width: 920px) {
   .entry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .entry > div:first-child { grid-column: 1 / -1; }

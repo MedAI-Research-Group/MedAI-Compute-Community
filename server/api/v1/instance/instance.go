@@ -336,9 +336,12 @@ func (instanceApi *InstanceApi) DeleteInstance(c *gin.Context) {
 // @Success 200 {object} response.Response{msg=string} "批量删除成功"
 // @Router /instance/deleteInstanceByIds [delete]
 func (instanceApi *InstanceApi) DeleteInstanceByIds(c *gin.Context) {
-	// 创建业务用Context
+	isAdmin := utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority
+	if !isAdmin {
+		response.NoPermission(c)
+		return
+	}
 	ctx := c.Request.Context()
-
 	IDs := c.QueryArray("IDs[]")
 	if len(IDs) == 0 {
 		response.FailWithMessage("请选择要删除的实例", c)
@@ -350,13 +353,7 @@ func (instanceApi *InstanceApi) DeleteInstanceByIds(c *gin.Context) {
 			return
 		}
 	}
-	// 获取当前用户ID和角色ID
-	userID := utils.GetUserID(c)
-	authorityId := utils.GetUserAuthorityId(c)
-	// 判断是否是管理员（管理员的AuthorityId通常是888）
-	isAdmin := authorityId == 888
-
-	deleted, err := instanceService.DeleteInstanceByIds(ctx, IDs, userID, isAdmin)
+	deleted, err := instanceService.DeleteInstanceByIds(ctx, IDs, utils.GetUserID(c), isAdmin)
 	c.Set("auditDeleted", deleted)
 	if err != nil {
 		global.GVA_LOG.Error("批量删除失败!", zap.Error(err))
@@ -450,6 +447,9 @@ func (instanceApi *InstanceApi) GetInstanceList(c *gin.Context) {
 	// 个人视图在分页和统计前按登录账号限制实例及工作目录。
 	isAdmin := authorityId == system.MedAIAdminAuthority && c.Query("mine") != "true"
 
+	if authorityId != system.MedAIAdminAuthority {
+		pageInfo = instanceReq.InstanceSearch{Name: pageInfo.Name, ContainerStatus: pageInfo.ContainerStatus, PageInfo: pageInfo.PageInfo}
+	}
 	list, total, err := instanceService.GetInstanceInfoList(ctx, pageInfo, userID, isAdmin)
 	if err != nil {
 		global.GVA_LOG.Error("获取失败!", zap.Error(err))

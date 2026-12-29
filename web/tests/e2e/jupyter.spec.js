@@ -22,6 +22,7 @@ test('从本人实例直接打开两个独立 HTTP 工具', async ({ page }) => 
       return route.fulfill({ json: { code: 0, data: { origin, ticket: 'one-use' } } })
     })
     const popup = page.waitForEvent('popup')
+    await page.getByRole('button', { name: '连接', exact: true }).first().click()
     await page.getByRole('button', { name: '打开 ' + name, exact: true }).first().click()
     const tool = await popup
     await expect(tool.locator('body')).toHaveText('tool ready')
@@ -45,6 +46,7 @@ test('JupyterLab 选择目录、失败重试、重连与停止', async ({ page }
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '连接', exact: true }).first().click()
   await page.getByRole('button', { name: 'JupyterLab 设置', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: /^JupyterLab ·/ })
   await dialog.getByLabel('笔记本目录').fill('/data/project')

@@ -89,7 +89,6 @@ func resolveInstanceSpec(db *gorm.DB, inst model.Instance) (instanceSpec, error)
 				SystemDiskGb:       max(0, value(preset.SystemDiskGb)),
 				DataDiskGb:         max(0, value(preset.DataDiskGb)),
 				SupportMemorySplit: value(preset.SupportMemorySplit),
-				PricePerHour:       value(preset.PricePerHour),
 			},
 			onShelf: !preset.DeletedAt.Valid && value(preset.IsOnShelf),
 			mode:    model.SpecPreset,

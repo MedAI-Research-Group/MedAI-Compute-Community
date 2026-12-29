@@ -70,7 +70,7 @@ func TestSwitchTerminalProtection(t *testing.T) {
 	if err := f.db.Create(&model.TrainingRun{InstanceID: m.id, OwnerID: m.owner, Status: "running", Run: "protected"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if msg := post(f.admin, "preview", "", false, 7); !strings.Contains(msg, "未结束的登记任务") {
+	if msg := post(f.admin, "preview", "", false, 7); !strings.Contains(msg, "未结束的训练任务") {
 		t.Fatal(msg)
 	}
 }

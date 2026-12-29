@@ -108,6 +108,6 @@ h2 { margin: 0 0 12px; font-size: 16px; }
 .heading h2 { margin: 0; }
 .card { min-width: 0; padding: 15px; }
 .docker-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; margin-top: 12px; }
-.docker-stats div { display: grid; gap: 6px; background: var(--medai-secondary); padding: 10px; border-radius: 6px; }
+.docker-stats div { display: grid; gap: 6px; background: var(--medai-soft); padding: 14px; border-radius: 14px; font-variant-numeric: tabular-nums; }
 .docker-stats span { color: var(--medai-muted); font-size: 12px; }
 </style>

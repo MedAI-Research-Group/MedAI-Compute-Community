@@ -17,7 +17,7 @@ func TestSubmittedCommand(t *testing.T) {
 		python = "python"
 	}
 	for _, tc := range []struct{ project, command, want, output string }{
-		{"my project", "echo $MEDAI_EVENT_DIR", "success", "/data/batch.events"},
+		{"my project", "echo $MEDAI_EVENT_DIR", "success", filepath.FromSlash("/data/batch.events")},
 		{"my project", "cat input", "success", "synthetic"},
 		{"my project", "echo diagnostic; exit 9", "failed", "[medai] exit 9"},
 		{"../outside", "echo escaped", "failed", "invalid project"},

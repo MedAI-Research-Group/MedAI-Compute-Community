@@ -21,6 +21,7 @@ for (const width of [375, 1440]) {
           rows: [], storage: { earliest: { workspace: '2025-01-02' }, days } } } }))
       await signIn(page)
       await page.goto('/#/layout/instance')
+      await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
       await page.getByRole('button', { name: 'GPU 用量报表' }).click()
       const trend = page.getByRole('region', { name: '存储增长趋势' })
       for (const label of ['最早可用 2025-01-02', '历史不足', '采集缺失', '+2 GiB', '-3 GiB', '闲置 0 B', '8 GiB']) {

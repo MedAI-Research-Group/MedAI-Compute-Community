@@ -138,9 +138,9 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.forwards { padding: 20px; }
-.heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
-h1 { margin: 0; font-size: 20px; }
+.forwards { padding: clamp(14px, 2vw, 24px); }
+.heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
+h1 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; }
 p { margin: 8px 0 0; font-size: 13px; color: var(--medai-muted); }
 .form-actions { display: flex; justify-content: flex-end; }
 </style>

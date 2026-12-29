@@ -76,16 +76,15 @@ type CustomSpec struct {
 }
 
 type ResourceSpec struct {
-	Name               string  `json:"name"`
-	CpuCores           int64   `json:"cpuCores"`
-	MemoryGb           int64   `json:"memoryGb"`
-	GpuModel           string  `json:"gpuModel"`
-	GpuCount           int64   `json:"gpuCount"`
-	MemoryCapacity     int64   `json:"memoryCapacity"`
-	SystemDiskGb       int64   `json:"systemDiskGb"`
-	DataDiskGb         int64   `json:"dataDiskGb"`
-	SupportMemorySplit bool    `json:"supportMemorySplit"`
-	PricePerHour       float64 `json:"pricePerHour"`
+	Name               string `json:"name"`
+	CpuCores           int64  `json:"cpuCores"`
+	MemoryGb           int64  `json:"memoryGb"`
+	GpuModel           string `json:"gpuModel"`
+	GpuCount           int64  `json:"gpuCount"`
+	MemoryCapacity     int64  `json:"memoryCapacity"`
+	SystemDiskGb       int64  `json:"systemDiskGb"`
+	DataDiskGb         int64  `json:"dataDiskGb"`
+	SupportMemorySplit bool   `json:"supportMemorySplit"`
 }
 
 // TableName 实例管理 Instance自定义表名 instance

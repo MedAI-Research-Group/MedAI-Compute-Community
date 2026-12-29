@@ -34,6 +34,7 @@ test.describe('成员', () => {
     } }))
     await signIn(page)
     await page.goto('/#/layout/instance')
+    await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
     await page.getByRole('button', { name: 'GPU 排队与预约' }).click()
     const drawer = page.getByRole('dialog', { name: 'GPU 排队与预约' })
     await expect(drawer).toContainText('可分配 1 张')

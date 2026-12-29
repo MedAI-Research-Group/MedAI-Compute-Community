@@ -11,7 +11,6 @@ import (
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/training"
-	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"gorm.io/gorm"
@@ -99,46 +98,6 @@ func ChangeTraining(ctx context.Context, owner uint, c TrainingChange) error {
 		return errTraining
 	}
 	var r model.TrainingRun
-	if c.Op == "register" && c.Run == "" {
-		if err := prepareExperiment(&c); err != nil {
-			return err
-		}
-		node, err := containerNode(ctx, &inst)
-		if err != nil || value(inst.ContainerStatus) != "running" {
-			return errTraining
-		}
-		cli, err := dockerService.CreateDockerClient(node)
-		if err != nil {
-			return errTraining
-		}
-		defer cli.Close()
-		id := value(inst.ContainerId)
-		info, err := cli.Inspect(ctx, id)
-		if err != nil || !runningTrainingContainer(info, id) {
-			return errTraining
-		}
-		if _, err := PersonalRuntimeUser(ctx, &inst, info); err != nil {
-			return errTraining
-		}
-		var count int64
-		if db.Model(&r).Where("instance_id = ? AND finished_at IS NULL", inst.ID).Count(&count).Error != nil || count >= 8 {
-			return errTraining
-		}
-		var account system.SysUser
-		if db.First(&account, owner).Error != nil || !account.CanUsePersonalTools() {
-			return errTraining
-		}
-		r = model.TrainingRun{Run: uuid.NewString(), OwnerID: owner, OwnerUUID: account.UUID.String(), SessionVersion: account.SessionVersion, InstanceID: c.ID, NodeID: node.ID, DirectoryID: value(inst.WorkDirectoryID), Container: id, Boot: info.State.StartedAt, Status: "waiting", Action: c.Action}
-		r.Experiment, r.Project, r.Metadata.Parameters = c.Experiment, "/data", c.Parameters
-		r.OwnerSubject = value(account.ExternalSub)
-		if err := captureResearch(ctx, db, &r); err != nil {
-			return errTraining
-		}
-		if r.Experiment == "" {
-			r.Experiment = "手工登记"
-		}
-		return db.Create(&r).Error
-	}
 	if db.Where("instance_id = ? AND owner_id = ? AND run = ? AND finished_at IS NULL", c.ID, owner, c.Run).First(&r).Error != nil || r.Claimed || !trainingOwnerActive(ctx, db, &r) {
 		return errTraining
 	}
@@ -153,10 +112,7 @@ func ChangeTraining(ctx context.Context, owner uint, c TrainingChange) error {
 			return cancelQueuedTraining(db, &r)
 		}
 		if r.ExecID == "" {
-			if r.Status != "waiting" || r.Submission != nil {
-				return errTraining
-			}
-			return finishTraining(db, &r, "cancelled", "未启动，已撤销登记")
+			return errTraining
 		}
 		if !c.Confirmed {
 			return errTraining
@@ -270,9 +226,10 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 	unknown := func() error {
 		return trainingObservation(db, r, "unknown", "container", "实例运行状态无法确认")
 	}
-	// The exec ID is committed before start. Without it a direct submission
-	// cannot have started, even if the node is offline or the service was down
-	// longer than the expiry period for manual registrations.
+	// Existing executions still need observation. Never start legacy pending scripts.
+	if (r.Status == "waiting" || r.Status == "unknown") && r.Submission == nil && r.ExecID == "" && r.StartedAt == nil && r.LaunchAttempt == nil {
+		return finishTraining(db, r, "cancelled", "手工登记已停用，脚本未启动，实例已保留")
+	}
 	if r.Submission != nil && r.Status == "starting" && r.ExecID == "" {
 		return finishTraining(db, r, "interrupted", "启动前中断，未重试")
 	}
@@ -283,9 +240,6 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 	}
 	if err != nil || value(inst.UserId) != int64(r.OwnerID) || value(inst.NodeId) != int64(r.NodeID) || value(inst.WorkDirectoryID) != r.DirectoryID || value(inst.ContainerId) != r.Container {
 		return finishTraining(db, r, "interrupted", "实例或工作目录已变化，未执行动作")
-	}
-	if r.ExecID == "" && r.Submission == nil && time.Since(r.CreatedAt) > time.Hour {
-		return finishTraining(db, r, "cancelled", "登记已过期")
 	}
 	node, err := containerNode(check, &inst)
 	if err != nil {
@@ -321,7 +275,7 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 		if r.Submission != nil {
 			return finishTraining(db, r, "interrupted", "启动前中断，未重试")
 		}
-		return launchTraining(check, db, cli, &inst, info, r)
+		return unknown()
 	}
 	exec, err := cli.ExecInspect(check, r.ExecID, client.ExecInspectOptions{})
 	if err != nil || exec.ContainerID != r.Container || exec.ID != r.ExecID {
@@ -368,55 +322,8 @@ func observeTraining(ctx context.Context, db *gorm.DB, r *model.TrainingRun) err
 	return completeTraining(ctx, db, &inst, node, cli, info, r)
 }
 
-func launchTraining(ctx context.Context, db *gorm.DB, cli *engine.Client, inst *model.Instance, info container.InspectResponse, r *model.TrainingRun) error {
-	var dir model.WorkDirectory
-	if db.First(&dir, r.DirectoryID).Error != nil || dir.IdleSince != nil || dir.NodeID != r.NodeID {
-		return finishTraining(db, r, "interrupted", "工作目录无法核实")
-	}
-	scope, err := openAuthorizedWorkDirectory(dir, r.OwnerID, false)
-	if err != nil {
-		return finishTraining(db, r, "interrupted", "工作目录无法核实")
-	}
-	defer scope.Close()
-	prefix := "medai-" + r.Run
-	if marker, err := scope.Stat(prefix + ".start"); err != nil || !marker.Mode().IsRegular() {
-		if r.Status != "waiting" {
-			r.Status, r.Result = "waiting", "已恢复跟踪，请核对结束动作"
-			return db.Save(r).Error
-		}
-		return nil
-	}
-
-	if !trainingOwnerActive(ctx, db, r) {
-		return finishTraining(db, r, "interrupted", "账号授权无法核实")
-	}
-	// Manual registration bypasses submission preflight. Its supervisor writes
-	// logs and events into the same project as checkpoints and exports.
-	if RequireWorkspaceWrite(ctx, scope, false) != nil {
-		return finishTraining(db, r, "interrupted", "无法核实工作目录硬配额，未启动训练")
-	}
-	user, err := PersonalRuntimeUser(ctx, inst, info)
-	if err != nil {
-		return finishTraining(db, r, "interrupted", "运行身份无法核实")
-	}
-	if _, err = CheckNetworkIsolation(ctx, cli, r.Container); err != nil {
-		return finishTraining(db, r, "interrupted", "网络隔离未就绪")
-	}
-	if file, err := scope.Stat("train.sh"); err != nil || !file.Mode().IsRegular() {
-		return finishTraining(db, r, "failed", "请先在工作目录准备 train.sh")
-	}
-	if probeImageID.MatchString(info.Image) {
-		r.Image = info.Image
-	}
-	if err := CaptureTrainingMetadata(ctx, db, r, *inst, cli, user); err != nil {
-		return finishTraining(db, r, "interrupted", "成员工作区无法核实")
-	}
-	r.LaunchDevices = append([]string{}, inst.GPUDeviceIDs...)
-	return startTrainingExec(ctx, db, cli, r, user, prefix)
-}
-
-func startTrainingExec(ctx context.Context, db *gorm.DB, cli *engine.Client, r *model.TrainingRun, user, prefix string, args ...string) error {
-	cmd := append([]string{"python3", "-I", "-S", "-c", training.Supervisor, prefix}, args...)
+func startTrainingExec(ctx context.Context, db *gorm.DB, cli *engine.Client, r *model.TrainingRun, user, prefix, project, command string) error {
+	cmd := []string{"python3", "-I", "-S", "-c", training.Supervisor, prefix, project, command}
 	exec, err := cli.ExecCreate(ctx, r.Container, client.ExecCreateOptions{User: user, WorkingDir: "/data", Cmd: cmd})
 	if err != nil || exec.ID == "" {
 		return finishTraining(db, r, "failed", "无法创建训练进程")

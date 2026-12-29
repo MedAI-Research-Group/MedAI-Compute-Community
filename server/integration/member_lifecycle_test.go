@@ -102,7 +102,10 @@ func (f fileFixture) testMemberLifecycle(t *testing.T) {
 	}
 	audit(denied, "denied", 2)
 	expectFileResponse(t, f.call("GET", fmt.Sprintf("/instance/files/content?id=%d&path=A.py", row.ID), owner, "", nil, nil), 0, nil)
-	deleted := f.call("DELETE", batch, owner, "", nil, nil)
+	ownDenied := f.call("DELETE", batch, owner, "", nil, nil)
+	expectFileResponse(t, ownDenied, 7, nil)
+	audit(ownDenied, "denied", 1)
+	deleted := f.call("DELETE", single, owner, "", nil, nil)
 	expectFileResponse(t, deleted, 0, nil)
 	audit(deleted, "success", 1)
 	expectFileResponse(t, f.call("DELETE", fmt.Sprintf("/instance/deleteInstance?ID=%d", foreign.ID), other, "", nil, nil), 0, nil)

@@ -1,16 +1,14 @@
 <template>
   <el-button
     v-if="canSwitch"
-    link
-    type="primary"
-    class="table-button"
+    :link="!card"
+    :type="card ? 'default' : 'primary'"
+    :class="{ 'table-button': !card }"
     :disabled="!row.containerId || !['running', 'exited', 'stopped', 'created'].includes(row.containerStatus)"
     @click="open()"
   >
     {{ keepSpec ? '更换显卡' : '切换规格' }}
   </el-button>
-  <el-button v-if="!keepSpec && canSwitch && running && row.spec?.gpuCount && row.userId === user.userInfo.ID" link type="primary"
-    @click="open(0)">释放显卡</el-button>
   <el-dialog
     v-model="visible"
     :title="keepSpec ? '更换显卡并重启' : '切换规格并开机'"
@@ -28,11 +26,12 @@
       <p class="summary">{{ row.name }} · {{ running ? '当前运行' : '上次配置' }} · {{ row.spec?.cpuCores }} 核 / {{ row.spec?.memoryGb }} GiB / {{ row.spec?.gpuCount || 0 }} 张 GPU</p>
       <p v-if="running && row.actualGpuDeviceIds?.length" class="summary">已分配设备 · {{ row.actualGpuDeviceIds.join('、') }}</p>
       <p v-if="activity" role="status">{{ activity }}</p>
-      <el-radio-group v-if="!keepSpec" v-model="gpus" :disabled="busy || !!preview || releaseOnly" class="options" aria-label="目标规格">
+      <el-radio-group v-if="!keepSpec" v-model="gpus" :disabled="busy || !!preview" class="options" aria-label="目标规格">
         <el-radio v-for="(item, index) in specs" :key="index" :value="index" border>
           {{ item }}
         </el-radio>
       </el-radio-group>
+      <p v-if="!keepSpec && !gpus" class="summary">选择单卡或双卡训练后，可按编号指定显卡。</p>
       <p v-if="gpus === 2">双卡训练需要相应额度或有效审批。</p>
       <GPUChooser v-model="gpuChoices" v-model:allow-borrow="allowBorrow" :instance-id="instanceId"
         :manual-only="keepSpec" :count="gpus" :disabled="busy || !!preview" />
@@ -81,7 +80,7 @@ import SwitchProgress from './SwitchProgress.vue'
 import GPUChooser from './GPUChooser.vue'
 import service from '@/utils/request'
 
-const props = defineProps({ row: { type: Object, required: true }, keepSpec: Boolean })
+const props = defineProps({ row: { type: Object, required: true }, keepSpec: Boolean, card: Boolean })
 const emit = defineEmits(['refresh'])
 const user = useUserStore()
 const canSwitch = computed(() => user.isAdmin || (user.canManageInstances && props.row.userId === user.userInfo.ID))
@@ -104,7 +103,6 @@ const signed = n => n > 0 ? '+' + n : String(n)
 let timer
 let instanceId
 
-const releaseOnly = ref(false)
 const activity = ref('')
 let check
 async function showTraining(ID) {
@@ -119,18 +117,17 @@ async function showTraining(ID) {
     if (result?.code !== 0 || !Array.isArray(result.data)) throw new Error()
     const active = result.data.filter(item => !item.finishedAt).map(item => '训练 #' + item.id)
     activity.value = active.length
-      ? '未结束的登记任务：' + active.join('、') + '。请先在训练记录中核对进度。'
+      ? '未结束的训练任务：' + active.join('、') + '。请先在训练记录中核对进度。'
       : '最近记录中没有未结束的训练。检查资源时还会核对实例进程。'
   } catch {
     if (!controller.signal.aborted) activity.value = '训练记录暂不可用，请先在终端核对任务并保存检查点。'
   }
 }
-function open(target) {
+function open() {
   allowBorrow.value = false
   instanceId = props.row.ID
   if (running.value && user.canUsePersonalTools && props.row.userId === user.userInfo.ID) showTraining(instanceId)
-  releaseOnly.value = target === 0
-  gpus.value = props.keepSpec ? props.row.spec.gpuCount : target ?? (props.row.spec?.gpuCount ? 0 : 1)
+  gpus.value = props.keepSpec ? props.row.spec.gpuCount : (props.row.spec?.gpuCount ? 0 : 1)
   gpuChoices.value = props.keepSpec ? [] : undefined
   failure.value = ''
   visible.value = true

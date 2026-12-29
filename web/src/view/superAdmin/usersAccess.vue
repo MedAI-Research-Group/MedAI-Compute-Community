@@ -1,5 +1,5 @@
 <template>
-  <el-tabs v-model="active">
+  <el-tabs class="page-tabs" v-model="active">
     <el-tab-pane label="用户管理" name="users" lazy><Users /></el-tab-pane>
     <el-tab-pane label="角色与权限" name="roles" lazy><Roles /></el-tab-pane>
   </el-tabs>

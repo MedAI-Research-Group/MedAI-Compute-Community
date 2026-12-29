@@ -7,7 +7,7 @@
         <el-button :disabled="busy" @click="resetSubmission">退出重试</el-button>
       </p>
       <h3>实验档案</h3>
-      <p>提交和手工登记按同名实验归组。登记留空时归入「手工登记」。请勿填写凭据或样本信息。</p>
+      <p>同名实验的训练记录会自动归组。请勿填写凭据或样本信息。</p>
       <label>已有实验
         <select :disabled="!!retryOf" :value="preview?.experiments?.includes(form.experiment) ? form.experiment : ''" @change="form.experiment = $event.target.value">
           <option value="">新建实验</option>
@@ -71,32 +71,19 @@
         <div v-else>使用实例当前分配的显卡。<SwitchSpec :row="row" keep-spec @refresh="load()" /></div>
         <el-button native-type="submit" type="primary" :disabled="busy || incomplete || !form.experiment || !form.command.trim() || (form.notification === 'feishu' && !preview.feishu) || (preview.queue && (!allowSwitch || (mode === 'short' && !interrupt)))">{{ retryOf ? '提交重试' : '提交训练' }}</el-button>
       </form>
-      <h3>手工登记</h3>
-      <p>在 /data/train.sh 写好前台训练脚本。登记后，用网页终端或 VS Code 执行批次指令，平台会在下一轮检查时用 Bash 启动脚本。镜像需提供 python3 和 bash。</p>
-      <p>可断开连接。只有成功退出才执行所选动作。请先保存工作并关闭终端和编辑器，有其他任务或状态不明时会跳过。日志和工作目录保留。</p>
       <div class="controls">
-        <label>成功后
-          <select v-model="action" :disabled="busy">
-            <option v-for="(label, key) in actions" :key="key" :value="key">{{ label }}</option>
-          </select>
-        </label>
-        <el-button type="primary" :disabled="busy || !!retryOf || row.containerStatus !== 'running'" @click="save('register', undefined, action)">登记训练</el-button>
+        <h3>训练记录</h3>
         <el-button :disabled="busy" @click="load()">刷新记录</el-button>
       </div>
-      <p v-if="row.containerStatus !== 'running'">请先启动实例再登记训练。</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <article v-for="item in rows" :key="item.run">
         <strong>训练 #{{ item.id }} · {{ item.queue?.status === 'authorization' ? '待授权' : item.queue?.status === 'booked' ? '已预约' : states[item.status] }}{{ item.cancelRequested && !item.finishedAt ? ' · 已请求取消' : '' }}</strong>
         <p v-if="item.experiment">{{ item.experiment }} · {{ item.project }} <span v-if="item.cards != null">· {{ item.cards }} 张 GPU</span> <span v-if="item.minutes">· 预计 {{ item.minutes }} 分钟</span></p>
         <p>批次 {{ item.run }} <span v-if="item.retryOf">· 重试自训练 #{{ item.retryOf }}</span></p>
-        <p>{{ item.startedAt ? '开始' : '登记' }}于 {{ format(item.startedAt || item.createdAt) }}
+        <p>{{ item.startedAt ? '开始' : '提交' }}于 {{ format(item.startedAt || item.createdAt) }}
           <span v-if="item.finishedAt"> · 结束于 {{ format(item.finishedAt) }}</span>
         </p>
         <TrainingOutcome :item="item" />
-        <template v-if="item.status === 'waiting'">
-          <p>登记后一小时内执行以下指令。请保持脚本不变，直到任务启动。</p>
-          <code>touch /data/medai-{{ item.run }}.start</code>
-        </template>
         <p v-if="item.queue">
           <span v-if="item.queue.gpuChoices?.length">指定 GPU {{ item.queue.gpuChoices.map(card => card.index).join('、') }} · </span>
           <span v-if="item.queue.position">队列第 {{ item.queue.position }} 位 · </span>{{ item.queue.reason }}
@@ -118,13 +105,13 @@
         <div class="controls">
           <label v-if="!item.finishedAt && !item.cancelRequested && item.status !== 'unknown'">成功后
             <select :aria-label="'训练 #' + item.id + ' 成功后'" :value="item.action" :disabled="busy"
-              @change="save('plan', item.run, $event.target.value)">
+              @change="load(undefined, { op: 'plan', run: item.run, action: $event.target.value })">
               <option v-for="(label, key) in actions" :key="key" :value="key">{{ label }}</option>
             </select>
           </label>
           <span v-else>预选动作 · {{ actions[item.action] }}</span>
           <el-button v-if="!item.finishedAt && !item.cancelRequested && item.status !== 'starting'" type="danger" plain :disabled="busy" @click="cancel(item)">
-            {{ item.status === 'queued' ? '撤回排队' : mayHaveStarted(item) ? '取消训练' : '撤销登记' }}
+            {{ item.status === 'queued' ? '撤回排队' : '取消训练' }}
           </el-button>
           <el-button v-if="item.finishedAt && item.submittedAction" :disabled="busy || !preview?.boot || !!preview.blocked || (item.notification === 'feishu' && !preview.feishu)" @click="retry(item)">按原配置重试</el-button>
           <el-button v-if="mayHaveStarted(item) || item.status === 'interrupted'" :disabled="busy" @click="load(item.run)">查看日志</el-button>
@@ -134,7 +121,7 @@
           <pre>{{ log || '暂无输出' }}</pre>
         </template>
       </article>
-      <p v-if="!busy && !rows.length && !error">尚未登记训练</p>
+      <p v-if="!busy && !rows.length && !error">暂无训练记录</p>
     </div>
   </el-drawer>
 </template>
@@ -228,7 +215,6 @@ function submit() {
 }
 const busy = ref(false)
 const rows = ref([])
-const action = ref('keep')
 const error = ref('')
 const log = ref('')
 const logRun = ref('')
@@ -247,7 +233,6 @@ function reset() {
   preview.value = undefined
   resetSubmission()
   log.value = logRun.value = error.value = ''
-  action.value = 'keep'
 }
 watch([allowed, () => props.row.ID, () => user.userInfo.ID], reset, { flush: 'sync' })
 onBeforeUnmount(reset)
@@ -302,7 +287,7 @@ async function load(run, change) {
         form.value.command = ''
         interrupt.value = false
         allowBorrow.value = allowSwitch.value = false
-      } else action.value = 'keep'
+      }
     }
     const response = await service({ url, method: 'get', params: { ID, run }, dontShowLoading: true })
     if (current !== generation) return
@@ -336,7 +321,6 @@ async function load(run, change) {
     if (current === generation) busy.value = false
   }
 }
-const save = (op, run, action) => load(undefined, { op, run, action, ...(op === 'register' ? experimentFields() : {}) })
 const mayHaveStarted = item => item.startedAt || item.status === 'unknown' || item.status === 'running'
 async function cancel(item) {
   const current = generation

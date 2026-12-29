@@ -34,7 +34,7 @@ async function openCreation(page, reference) {
     await page.getByLabel('选择版本').selectOption({ label: 'v1' })
     await page.getByRole('button', { name: '创建实例', exact: true }).click()
   }
-  const dialog = page.getByRole('dialog', { name: '新建容器' })
+  const dialog = page.getByRole('dialog', { name: '新建实例' })
   await dialog.getByRole('combobox').first().click()
   await page.getByRole('option', { name: 'PyTorch 2.5' }).click()
   await dialog.getByText('基础 CPU', { exact: true }).click()
@@ -86,6 +86,7 @@ test('实例详情按原绑定显示历史版本、实际路径及旧目录', as
   } }))
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('row', { name: /existing-container/ }).getByRole('button', { name: '更多操作', exact: true }).first().click()
   await page.getByRole('row', { name: /existing-container/ }).getByRole('button', { name: '查看' }).click()
   const detail = page.getByRole('dialog', { name: '查看' })
   await expect(detail).toContainText('/datasets/private/7/v1 · v1 · 只读')

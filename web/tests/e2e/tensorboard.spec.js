@@ -38,6 +38,7 @@ for (const width of [1440, 390]) {
     })
     await signIn(page)
     await page.goto('/#/layout/instance')
+    await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
     await page.getByRole('button', { name: '实验档案' }).click()
     for (const { run } of runs) {
       const row = page.locator('article').filter({ hasText: run })

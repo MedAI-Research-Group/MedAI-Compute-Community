@@ -4,26 +4,26 @@ import subprocess
 import sys
 import time
 
+if len(sys.argv) != 4 or not sys.argv[3].strip():
+    sys.exit(44)
 prefix = os.path.abspath(sys.argv[1])
 os.umask(0o077)
 with open(prefix + ".log", "xb", buffering=0) as log:
-    argv = ["bash", "train.sh"]
-    if len(sys.argv) == 4:
-        project, command = sys.argv[2:]
-        root = os.getcwd()
-        try:
-            if project:
-                if any(part in ("", ".", "..") for part in project.split("/")) or "\\" in project:
-                    raise ValueError()
-                # chdir pins the directory. Verify its physical path after
-                # entering it, then inherit cwd without resolving it again.
-                os.chdir(project)
-                if os.getcwd() != os.path.join(root, *project.split("/")):
-                    raise ValueError()
-        except (OSError, ValueError):
-            log.write(b"[medai] invalid project directory\n")
-            sys.exit(44)
-        argv = ["bash", "-c", command]
+    project, command = sys.argv[2:]
+    root = os.getcwd()
+    try:
+        if project:
+            if any(part in ("", ".", "..") for part in project.split("/")) or "\\" in project:
+                raise ValueError()
+            # chdir pins the directory. Verify its physical path after
+            # entering it, then inherit cwd without resolving it again.
+            os.chdir(project)
+            if os.getcwd() != os.path.join(root, *project.split("/")):
+                raise ValueError()
+    except (OSError, ValueError):
+        log.write(b"[medai] invalid project directory\n")
+        sys.exit(44)
+    argv = ["bash", "-c", command]
     os.environ["MEDAI_EVENT_DIR"] = prefix + ".events"
     child = subprocess.Popen(argv, start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log)

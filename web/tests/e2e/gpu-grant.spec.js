@@ -24,6 +24,7 @@ async function open(page, admin = false, extra = {}) {
   })
   await signIn(page)
   await page.goto('/#/layout/instance')
+  await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
   await page.getByRole('button', { name: '多卡额度' }).click()
   return { drawer: page.getByRole('dialog', { name: '多卡额度' }), posts }
 }

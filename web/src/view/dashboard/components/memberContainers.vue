@@ -324,7 +324,7 @@ p { margin: 5px 0 0; }
 .filters { margin-bottom: 12px; }
 .filters :deep(.el-input) { width: min(100%, 240px); }
 .board-empty { padding: 30px 0; color: var(--medai-muted); font-size: 13px; text-align: center; }
-.table-scroll { overflow-x: auto; border: 1px solid var(--medai-border); border-radius: 8px; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--medai-border); border-radius: 14px; }
 table { width: 100%; min-width: 710px; border-collapse: collapse; text-align: left; font-size: 13px; }
 th, td { padding: 10px 12px; border-bottom: 1px solid var(--medai-border); vertical-align: middle; }
 thead th { background: var(--el-fill-color-lighter); color: var(--medai-muted); font-size: 12px; font-weight: 600; }
@@ -338,7 +338,7 @@ tbody td { font-variant-numeric: tabular-nums; }
 .member-toggle[aria-expanded="true"] .chevron { transform: rotate(90deg); }
 .instance-row th { padding-left: 33px; }
 small { display: block; margin-top: 3px; font-weight: normal; }
-.badge { display: inline-block; border-radius: 5px; padding: 3px 6px; background: var(--medai-secondary); color: var(--medai-text); white-space: nowrap; font-size: 12px; }
+.badge { display: inline-block; border-radius: 999px; padding: 3px 6px; background: var(--medai-secondary); color: var(--medai-text); white-space: nowrap; font-size: 12px; }
 .badge.running { background: var(--medai-success-bg); color: var(--medai-success); }
 .row-actions { min-width: 100px; white-space: nowrap; }
 @media (max-width: 540px) {

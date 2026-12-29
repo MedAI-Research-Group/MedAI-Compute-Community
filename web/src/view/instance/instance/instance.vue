@@ -1,159 +1,151 @@
 
 <template>
   <div>
-    <el-tabs v-if="userStore.isAdmin" v-model="instanceScope">
+    <header class="environment-header">
+      <h1 class="medai-page-title">{{ personalView ? '开发环境' : '实例管理' }}</h1>
+      <el-button v-if="userStore.canCreateInstances" type="primary" :icon="Plus" @click="openCreateDialog">新建实例</el-button>
+    </header>
+    <el-tabs class="page-tabs" v-if="userStore.isAdmin" v-model="instanceScope">
       <el-tab-pane label="我的实例" name="mine" />
       <el-tab-pane label="全部实例" name="all" />
     </el-tabs>
-    <header v-if="personalView" class="environment-header">
-      <h2>我的开发环境</h2>
-      <div>
-        <ExperimentArchive v-if="userStore.canUsePersonalTools" :key="userStore.userInfo.ID" />
-        <el-button :aria-expanded="filters" @click="filters = !filters">筛选</el-button>
-        <el-button :icon="RefreshRight" @click="getTableData">刷新用量</el-button>
+    <div class="environment-bar">
+      <div v-if="personalView" class="status-filters">
+        <small v-if="total > tableData.length">本页</small>
+        <div class="medai-segments" role="group" aria-label="按运行状态筛选">
+          <button v-for="item in statusOptions" :key="item.id" type="button"
+            :aria-pressed="statusFilter === item.id" @click="statusFilter = item.id">
+            {{ item.name }} {{ item.count }}
+          </button>
+        </div>
       </div>
-    </header>
+      <ActionMenu label="资源与工具">
+        <el-button v-if="personalView" @click="filters = !filters">{{ filters ? '收起筛选' : '筛选' }}</el-button>
+        <el-button :icon="RefreshRight" @click="refreshUsage">刷新用量</el-button>
+        <el-button v-if="personalView && userStore.canManageInstances" @click="quotaOpen = true">账号总额度</el-button>
+        <ExperimentArchive v-if="userStore.canUsePersonalTools" :key="userStore.userInfo.ID" />
+        <el-button v-if="userStore.canCreateInstances" @click="snapshots.list()">我的快照</el-button>
+        <template v-if="userStore.canCreateInstances || userStore.canManageInstances">
+          <GPUQueue :rows="ownInstances" @refresh="getTableData" />
+          <GPUGrant ref="grant" />
+          <GPUUsage />
+          <MyGPUs v-if="sharing?.contributor" :report="sharing" @refresh="refreshSharing" />
+          <Notices />
+        </template>
+        <el-button v-if="canManageSSH" @click="sshKeysOpen = true">个人 SSH 公钥</el-button>
+        <el-button v-if="personalView && userStore.isAdmin" @click="batchMode = !batchMode">
+          {{ batchMode ? '退出批量选择' : '批量选择' }}
+        </el-button>
+      </ActionMenu>
+    </div>
+    <el-dialog v-if="userStore.canManageInstances && personalView" v-model="quotaOpen" title="账号总额度" width="min(680px, 94vw)">
+      <section aria-label="账号总额度" class="account">
+        <ComputeUsage v-if="account?.limit || (userStore.isAdmin && account)" :account="account" :has-g-p-u="true" />
+        <p v-else>暂时无法核对额度，请刷新用量或联系管理员。</p>
+        <p v-if="account?.available?.gpu === 0">账号暂无剩余显卡额度。可释放闲置显卡，或通过「多卡额度」申请限时授权。</p>
+      </section>
+    </el-dialog>
     <TrainingResult v-if="userStore.canUsePersonalTools && route.query.training" :key="userStore.userInfo.ID" />
     <IdleActivity v-if="userStore.canUsePersonalTools" :key="instanceScope" :admin="allInstances" />
     <div v-show="!personalView || filters" class="gva-search-box">
       <el-form ref="elSearchFormRef" :inline="true" :model="searchInfo" class="demo-form-inline" @keyup.enter="onSubmit">
-      <el-form-item label="创建日期" prop="createdAtRange">
-      <template #label>
-        <span>
-          创建日期
-          <el-tooltip content="搜索范围是开始日期（包含）至结束日期（不包含）">
-            <el-icon><QuestionFilled /></el-icon>
-          </el-tooltip>
-        </span>
-      </template>
-
-      <el-date-picker
-            v-model="searchInfo.createdAtRange"
-            class="!w-380px"
-            type="datetimerange"
-            range-separator="至"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
-          />
-       </el-form-item>
-      
-            <el-form-item label="镜像" prop="imageId">
-  <el-select v-model="searchInfo.imageId" filterable placeholder="请选择镜像" :clearable="true">
-    <el-option v-for="(item,key) in dataSource.imageId" :key="key" :label="item.label" :value="item.value" />
-  </el-select>
-</el-form-item>
-            
-            <el-form-item label="产品规格" prop="specId">
-  <el-select v-model="searchInfo.specId" filterable placeholder="请选择产品规格" :clearable="true">
-    <el-option v-for="(item,key) in dataSource.specId" :key="key" :label="item.label" :value="item.value" />
-  </el-select>
-</el-form-item>
-            
-            <el-form-item label="算力节点" prop="nodeId">
-  <el-select v-model="searchInfo.nodeId" filterable placeholder="请选择算力节点" :clearable="true">
-    <el-option v-for="(item,key) in searchDataSource.nodeId" :key="key" :label="item.label" :value="item.value" />
-  </el-select>
-</el-form-item>
-            
-            <el-form-item label="实例名称" prop="name">
-  <el-input v-model="searchInfo.name" placeholder="搜索条件" />
-</el-form-item>
-            
-            <el-form-item label="容器状态" prop="containerStatus">
-  <el-input v-model="searchInfo.containerStatus" placeholder="搜索条件" />
-</el-form-item>
-            
-
-        <template v-if="showAllQuery">
-          <!-- 将需要控制显示状态的查询条件添加到此范围内 -->
+        <el-form-item label="实例名称" prop="name">
+          <el-input v-model.trim="searchInfo.name" placeholder="搜索实例名称" clearable />
+        </el-form-item>
+        <template v-if="userStore.isAdmin">
           <el-form-item v-if="allInstances" label="用户" prop="userId">
-  <el-select v-model="searchInfo.userId" filterable placeholder="请选择用户" :clearable="false">
-    <el-option v-for="(item,key) in dataSource.userId" :key="key" :label="item.label" :value="item.value" />
-  </el-select>
-</el-form-item>
-          
-          <el-form-item label="容器" prop="containerId">
-  <el-input v-model="searchInfo.containerId" placeholder="搜索条件" />
-</el-form-item>
-          
+            <el-select v-model="searchInfo.userId" filterable clearable placeholder="请选择用户">
+              <el-option v-for="item in dataSource.userId" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="容器状态" prop="containerStatus">
+            <el-input v-model="searchInfo.containerStatus" placeholder="搜索状态" clearable />
+          </el-form-item>
+          <template v-if="showAllQuery">
+            <el-form-item label="创建日期" prop="createdAtRange">
+              <el-date-picker v-model="searchInfo.createdAtRange" type="datetimerange" range-separator="至"
+                start-placeholder="开始时间（含）" end-placeholder="结束时间（不含）" />
+            </el-form-item>
+            <el-form-item label="镜像" prop="imageId">
+              <el-select v-model="searchInfo.imageId" filterable clearable placeholder="请选择镜像">
+                <el-option v-for="item in dataSource.imageId" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="产品规格" prop="specId">
+              <el-select v-model="searchInfo.specId" filterable clearable placeholder="请选择产品规格">
+                <el-option v-for="item in dataSource.specId" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="算力节点" prop="nodeId">
+              <el-select v-model="searchInfo.nodeId" filterable clearable placeholder="请选择算力节点">
+                <el-option v-for="item in searchDataSource.nodeId" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="容器 ID" prop="containerId">
+              <el-input v-model="searchInfo.containerId" placeholder="搜索容器 ID" clearable />
+            </el-form-item>
+          </template>
         </template>
-
         <el-form-item>
           <el-button type="primary" :icon="Search" @click="onSubmit">查询</el-button>
           <el-button :icon="Refresh" @click="onReset">重置</el-button>
-          <el-button link type="primary" :icon="ArrowDown" @click="showAllQuery=true" v-if="!showAllQuery">展开</el-button>
-          <el-button link type="primary" :icon="ArrowUp" @click="showAllQuery=false" v-else>收起</el-button>
+          <el-button v-if="userStore.isAdmin" link type="primary" :icon="showAllQuery ? ArrowUp : ArrowDown"
+            @click="showAllQuery = !showAllQuery">{{ showAllQuery ? '收起' : '展开' }}</el-button>
         </el-form-item>
       </el-form>
     </div>
-    <div class="gva-table-box">
-        <div v-if="userStore.canManageInstances || userStore.canCreateInstances || canManageSSH" class="gva-btn-list">
-            <el-button v-if="userStore.canCreateInstances" type="primary" :icon="Plus" @click="openCreateDialog">新建容器</el-button>
-            <el-button v-if="userStore.canCreateInstances" @click="snapshots.list()">我的快照</el-button>
-            <template v-if="userStore.canCreateInstances || userStore.canManageInstances">
-              <GPUQueue :rows="ownInstances" @refresh="getTableData" />
-              <GPUGrant ref="grant" />
-              <GPUUsage />
-              <MyGPUs v-if="sharing?.contributor" :report="sharing" @refresh="refreshSharing" />
-              <Notices />
-            </template>
-            <el-dropdown v-if="canManageSSH" trigger="click" @command="sshKeysOpen = true">
-              <el-button>高级设置<el-icon class="ml-1"><ArrowDown /></el-icon></el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="sshKeys">个人 SSH 公钥</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-            <el-button v-if="userStore.canManageInstances" :icon="Delete" style="margin-left: 10px;" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
-        </div>
-        <section v-if="userStore.canManageInstances && personalView" aria-label="账号总额度" class="account">
-          <strong>账号总额度</strong>
-          <ComputeUsage v-if="account?.limit || (userStore.isAdmin && account)" :account="account" :has-g-p-u="true" />
-          <p v-else>暂时无法核对额度，请刷新用量或联系管理员。</p>
-          <p v-if="account?.available?.gpu === 0">账号暂无剩余显卡额度。可释放闲置显卡，或通过「多卡额度」申请限时授权。</p>
-        </section>
-        <el-table
-        :key="instanceScope"
-        :show-header="!personalView"
-        ref="multipleTable"
-        style="width: 100%"
-        tooltip-effect="dark"
-        :data="tableData"
-        row-key="ID"
-        @selection-change="handleSelectionChange"
-        >
-        <el-table-column v-if="userStore.canManageInstances" :selectable="canControl" type="selection" :width="personalView ? 40 : 55" />
-        <el-table-column v-if="personalView" label="开发环境">
-          <template #default="{ row }">
-            <div class="environment" :key="row.ID">
-              <EnvironmentResources :row="row" :directory="directoryFor(row)" />
-              <small class="environment-meta">
-                #{{ row.ID }} · {{ filterDataSource(dataSource.imageId, row.imageId) || '镜像待核对' }}
-                · {{ filterDataSource(searchDataSource.nodeId, row.nodeId) || '节点待核对' }}
-                · 创建于 {{ localDateTime(row.CreatedAt) }}
-              </small>
-              <EnvironmentTools :row="row" @files="workspaceInstance = $event" @terminal="openTerminalDialog"
-                @logs="openLogsDialog" @ssh="showSshConnectionInfo">
-                <template #details><el-button link type="primary" @click="getDetails(row)">查看</el-button></template>
-              </EnvironmentTools>
-              <div v-if="canControl(row)" class="tools">
-                <template v-if="row.containerId">
-                  <SwitchSpec :row="row" @refresh="getTableData" />
-                  <el-button link type="primary" @click="grant.open(row.ID)">申请双卡</el-button>
-                  <ShutdownPlan v-if="['running', 'unknown'].includes(row.containerStatus)" :row="row" />
-                </template>
-                <el-button link type="success" :disabled="row.containerStatus === 'running' || !row.containerId" @click="handleStartContainer(row)">启动</el-button>
-                <el-button link type="warning" :disabled="row.containerStatus !== 'running'" @click="handleStopContainer(row)">停止</el-button>
-                <el-button link type="primary" :disabled="!row.containerId" @click="handleRestartContainer(row)">重启</el-button>
-                <el-button v-if="canSave(row)" link type="primary" @click="snapshots.open(row)">保存环境</el-button>
-                <el-button link type="danger" @click="deleteRow(row)">删除</el-button>
+    <div :class="{ 'gva-table-box': !personalView }">
+      <div v-if="userStore.isAdmin && (!personalView || batchMode)" class="gva-btn-list">
+        <el-button :icon="Delete" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
+        <el-button v-if="personalView" @click="batchMode = false">退出批量选择</el-button>
+      </div>
+      <template v-if="personalView">
+        <div v-if="filteredRows.length" role="table" aria-label="开发环境" class="environments" :class="layoutMode">
+          <article v-for="row in filteredRows" :key="row.ID" class="medai-card environment" role="row">
+            <div role="cell" class="environment-body">
+              <el-checkbox v-if="userStore.isAdmin && batchMode" v-model="selectedIds" :value="row.ID"
+                :disabled="!canControl(row)" :aria-label="'选择 ' + row.name">选择</el-checkbox>
+              <EnvironmentResources :row="row" :directory="directoryFor(row)" :limit-gi-b="workspaceLimit"
+                :compact="layoutMode === 'list'" :image="filterDataSource(dataSource.imageId, row.imageId) || '镜像待核对'"
+                @details="getDetails(row)" />
+              <div class="environment-actions">
+                <EnvironmentTools :row="row" @refresh="getTableData" @files="workspaceInstance = $event" @terminal="openTerminalDialog"
+                  @logs="openLogsDialog" @ssh="showSshConnectionInfo">
+                  <template #power>
+                    <template v-if="canControl(row)">
+                      <el-button v-if="row.containerStatus === 'running'" @click="handleStopContainer(row)">停止</el-button>
+                      <el-button v-else type="primary" :disabled="!row.containerId" :icon="VideoPlay" @click="handleStartContainer(row)">启动</el-button>
+                    </template>
+                  </template>
+                  <template #details><el-button @click="getDetails(row)">查看</el-button></template>
+                  <template v-if="canControl(row)">
+                    <template v-if="row.containerId">
+                      <el-button @click="grant.open(row.ID)">申请双卡</el-button>
+                      <ShutdownPlan v-if="['running', 'unknown'].includes(row.containerStatus)" :row="row" />
+                    </template>
+                    <el-button :disabled="!row.containerId" @click="handleRestartContainer(row)">重启</el-button>
+                    <el-button v-if="canSave(row)" @click="snapshots.open(row)">保存环境</el-button>
+                    <el-button link type="danger" @click="deleteRow(row)">删除</el-button>
+                  </template>
+                </EnvironmentTools>
               </div>
             </div>
-          </template>
-        </el-table-column>
-        <template v-else>
-        
+          </article>
+        </div>
+        <div v-else-if="listFailed" class="list-message" role="alert">
+          暂时无法读取实例列表
+          <el-button link type="primary" @click="getTableData">重试</el-button>
+        </div>
+        <el-empty v-else-if="listLoaded" :description="total ? '本页没有符合条件的实例' : '暂无实例'" />
+        <p v-else class="list-message" role="status">正在读取实例…</p>
+        <div v-if="!batchMode" class="layout-switch medai-segments" role="group" aria-label="实例布局">
+          <button v-for="mode in layouts" :key="mode.value" type="button" :aria-pressed="layoutMode === mode.value"
+            @click="layoutMode = mode.value">{{ mode.label }}</button>
+        </div>
+      </template>
+      <el-table v-else :key="instanceScope" ref="multipleTable" style="width: 100%" tooltip-effect="dark"
+        :data="tableData" row-key="ID" @selection-change="handleSelectionChange">
+        <el-table-column v-if="userStore.canManageInstances" :selectable="canControl" type="selection" :width="55" />
         <el-table-column sortable align="left" label="日期" prop="CreatedAt" width="180">
             <template #default="scope">{{ formatDate(scope.row.CreatedAt) }}</template>
         </el-table-column>
@@ -260,9 +252,8 @@
             <el-button v-if="canControl(scope.row)" type="danger" link :icon="Delete" @click="deleteRow(scope.row)">删除</el-button>
             </template>
         </el-table-column>
-        </template>
         </el-table>
-        <div class="gva-pagination">
+        <div v-if="!personalView || total > 10" class="gva-pagination">
             <el-pagination
             layout="total, sizes, prev, pager, next, jumper"
             :current-page="page"
@@ -282,11 +273,11 @@
 
     <GPUPower ref="power" @refresh="refreshAfterTransition" />
     <EnvironmentSnapshots v-if="userStore.canCreateInstances" ref="snapshots" @restore="restoreSnapshot" />
-    <!-- 新建容器弹窗 - 参考图片设计 -->
+    <!-- 新建实例 -->
     <el-dialog 
       v-if="userStore.canCreateInstances"
       v-model="createDialogVisible" 
-      title="新建容器" 
+      title="新建实例"
       width="min(1200px, 96vw)"
       top="5vh"
       :close-on-click-modal="false"
@@ -368,10 +359,6 @@
                     <span v-if="diskUnavailable(spec)" class="form-tip">
                       当前节点无法应用此规格的磁盘配额
                     </span>
-                    <div class="spec-price" v-if="spec.price_per_hour">
-                      <span class="price">¥{{ spec.price_per_hour }}</span>
-                      <span class="unit">/小时</span>
-                    </div>
                   </div>
                 </div>
               </div>
@@ -458,7 +445,6 @@
                 <el-tag type="success">已自动选择</el-tag>
                 <strong class="break-all">{{ onlyNode.name }}</strong>
                 <span v-if="onlyNode.region">{{ onlyNode.region }}</span>
-                <span v-if="onlyNode.pricePerHour" class="price-text">¥{{ onlyNode.pricePerHour }}/时</span>
               </div>
               <p class="text-sm leading-relaxed">
                 可分配资源 · CPU {{ onlyNode.availableCpu }} 核 · 内存 {{ onlyNode.availableMemory }} GiB
@@ -510,11 +496,6 @@
               </el-table-column>
 
               <el-table-column prop="region" label="区域" width="100" />
-              <el-table-column label="价格" width="120">
-                <template #default="scope">
-                  <span class="price-text">¥{{ scope.row.pricePerHour }}/时</span>
-                </template>
-              </el-table-column>
             </el-table>
           </div>
         </div>
@@ -589,11 +570,6 @@
       <template #footer>
         <p v-if="creationError" role="alert" class="creation-error">{{ creationError }}</p>
         <div class="dialog-footer">
-          <div class="summary" v-if="specMode === 'preset' && selectedSpec">
-            <span>费用: </span>
-            <span class="total-price">¥{{ selectedSpec.price_per_hour || 0 }}</span>
-            <span class="price-unit">/小时</span>
-          </div>
           <div class="actions">
             <el-button @click="createDialogVisible = false">取消</el-button>
             <el-button 
@@ -709,53 +685,12 @@
       </el-dialog>
     </template>
 
-    <!-- 编辑弹窗 -->
-    <el-drawer destroy-on-close :size="appStore.drawerSize" v-model="dialogFormVisible" :show-close="false" :before-close="closeDialog">
-       <template #header>
-              <div class="flex justify-between items-center">
-                <span class="text-lg">编辑</span>
-                <div>
-                  <el-button :loading="btnLoading" type="primary" @click="enterDialog">确 定</el-button>
-                  <el-button @click="closeDialog">取 消</el-button>
-                </div>
-              </div>
-            </template>
-
-          <el-form :model="formData" label-position="top" ref="elFormRef" :rules="rule" label-width="80px">
-            <el-form-item label="镜像:" prop="imageId">
-    <el-select v-model="formData.imageId" placeholder="请选择镜像" filterable style="width:100%" :clearable="true">
-        <el-option v-for="(item,key) in dataSource.imageId" :key="key" :label="item.label" :value="item.value" />
-    </el-select>
-</el-form-item>
-            <el-form-item label="产品规格:" prop="specId">
-    <el-select v-model="formData.specId" placeholder="请选择产品规格" filterable style="width:100%" :clearable="true">
-        <el-option v-for="(item,key) in dataSource.specId" :key="key" :label="item.label" :value="item.value" />
-    </el-select>
-</el-form-item>
-            <el-form-item label="算力节点:" prop="nodeId">
-    <el-select v-model="formData.nodeId" placeholder="请选择算力节点" filterable style="width:100%" :clearable="true">
-        <el-option v-for="(item,key) in searchDataSource.nodeId" :key="key" :label="item.label" :value="item.value" />
-    </el-select>
-</el-form-item>
-            <el-form-item label="实例名称:" prop="name">
-    <el-input v-model="formData.name" :clearable="true" placeholder="请输入实例名称" />
-</el-form-item>
-            <el-form-item label="备注:" prop="remark">
-    <el-input v-model="formData.remark" :clearable="true" placeholder="请输入备注" />
-</el-form-item>
-          </el-form>
-    </el-drawer>
-
     <el-drawer destroy-on-close :size="appStore.drawerSize" v-model="detailShow" :show-close="true" :before-close="closeDetailShow" title="查看">
-            <EnvironmentResources v-if="personalView" :row="detailForm" :directory="directoryFor(detailForm)" />
+            <EnvironmentResources v-if="personalView" detail :limit-gi-b="workspaceLimit" :row="detailForm" :directory="directoryFor(detailForm)" />
             <EnvironmentTools v-if="personalView" detail :row="detailForm" @files="workspaceInstance = $event"
               @terminal="openTerminalDialog" @logs="openLogsDialog" @ssh="showSshConnectionInfo" />
             <el-descriptions :column="1" border>
-                    <el-descriptions-item label="镜像">
-    <template #default="scope">
-        <span>{{ filterDataSource(dataSource.imageId,detailForm.imageId) }}</span>
-    </template>
-</el-descriptions-item>
+              <el-descriptions-item label="镜像">{{ filterDataSource(dataSource.imageId,detailForm.imageId) }}</el-descriptions-item>
               <el-descriptions-item label="配置规格">
                 <template v-if="detailForm.spec">
                   <strong>{{ detailForm.spec.name }}</strong>
@@ -767,7 +702,6 @@
                   </div>
                   <div v-if="detailForm.spec.systemDiskGb" class="spec-summary">系统盘 {{ detailForm.spec.systemDiskGb }}GiB</div>
                   <div v-if="detailForm.spec.dataDiskGb" class="spec-summary">数据盘 {{ detailForm.spec.dataDiskGb }}GB</div>
-                  <div v-if="detailForm.spec.pricePerHour" class="spec-summary">¥{{ detailForm.spec.pricePerHour }}/小时</div>
                 </template>
                 <span v-else>{{ getSpecName(detailForm.specId) }}</span>
               </el-descriptions-item>
@@ -776,11 +710,7 @@
                   <code>{{ binding.target || '挂载路径未知' }}</code> · {{ binding.version || '版本未知' }} · 只读
                 </div>
               </el-descriptions-item>
-                    <el-descriptions-item label="算力节点">
-    <template #default="scope">
-        <span>{{ filterDataSource(searchDataSource.nodeId,detailForm.nodeId) }}</span>
-    </template>
-</el-descriptions-item>
+              <el-descriptions-item label="算力节点">{{ filterDataSource(searchDataSource.nodeId,detailForm.nodeId) }}</el-descriptions-item>
                     <el-descriptions-item label="容器ID">
     {{ detailForm.containerId || '-' }}
 </el-descriptions-item>
@@ -958,6 +888,9 @@
 </template>
 
 <script setup>
+import { useStorage } from '@vueuse/core'
+import service from '@/utils/request'
+import ActionMenu from './ActionMenu.vue'
 import GPUQueue from './GPUQueue.vue'
 import GPUGrant from './GPUGrant.vue'
 import GPUChooser from './GPUChooser.vue'
@@ -975,14 +908,13 @@ import EnvironmentSnapshots from './EnvironmentSnapshots.vue'
 import { getWorkDirectories } from '@/api/workDirectories'
 import IdleActivity from './IdleActivity.vue'
 import {
-    getInstanceDataSource,
+  getInstanceDataSource,
   createInstance,
   newCreationRequestId,
   resetInstancePassword,
   revealInstancePassword,
   deleteInstance,
   deleteInstanceByIds,
-  updateInstance,
   findInstance,
   getInstanceList,
   getAvailableNodes,
@@ -1001,14 +933,12 @@ import SshPasswordField, { isValidSshPassword, passwordHint } from './sshPasswor
 import ComputeUsage from '@/components/ComputeUsage.vue'
 import EnvironmentResources from './EnvironmentResources.vue'
 import EnvironmentTools from './EnvironmentTools.vue'
-import { localDateTime } from '@/utils/hostFormat'
 import { getQuota } from '@/api/instance/computeQuota'
 import DatasetMountPicker from './datasetMountPicker.vue'
 import ModelMountPicker from '@/view/models/ModelMountPicker.vue'
 import { datasetMountPath } from '@/utils/datasetMount'
 
-// 全量引入格式化工具 请按需保留
-import { getDictFunc, formatDate, formatBoolean, filterDict ,filterDataSource, returnArrImg, onDownloadFile } from '@/utils/format'
+import { formatDate, filterDataSource } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { provide, defineAsyncComponent, ref, reactive, computed, watch, onMounted, onDeactivated, onUnmounted, nextTick } from 'vue'
 import { useAppStore, useUserStore } from "@/pinia"
@@ -1051,14 +981,6 @@ const router = useRouter()
 const showAllQuery = ref(false)
 const filters = ref(Boolean(route.query.name))
 
-// 自动化生成的字典（可能为空）以及字段
-const formData = ref({
-            imageId: undefined,
-            specId: undefined,
-            nodeId: undefined,
-            name: '',
-            remark: '',
-        })
   const dataSource = ref({
     imageId: [],
     specId: [],
@@ -1092,40 +1014,6 @@ const formData = ref({
 
 
 
-// 验证规则
-const rule = reactive({
-               imageId : [{
-                   required: true,
-                   message: '请选择镜像',
-                   trigger: ['input','blur'],
-               },
-              ],
-               specId : [{
-                   required: true,
-                   message: '请选择产品规格',
-                   trigger: ['input','blur'],
-               },
-              ],
-               nodeId : [{
-                   required: true,
-                   message: '请选择算力节点',
-                   trigger: ['input','blur'],
-               },
-              ],
-               name : [{
-                   required: true,
-                   message: '请输入实例名称',
-                   trigger: ['input','blur'],
-               },
-               {
-                   whitespace: true,
-                   message: '不能只输入空格',
-                   trigger: ['input', 'blur'],
-              }
-              ],
-})
-
-const elFormRef = ref()
 const elSearchFormRef = ref()
 
 // =========== 表格控制部分 ===========
@@ -1133,10 +1021,64 @@ const page = ref(1)
 const total = ref(0)
 const pageSize = ref(10)
 const tableData = ref([])
+const layouts = [
+  { value: 'cards', label: '卡片式' },
+  { value: 'list', label: '紧凑列表' }
+]
+const layoutMode = useStorage('medai-environment-layout', 'cards')
+if (!layouts.some(mode => mode.value === layoutMode.value)) layoutMode.value = 'cards'
+const quotaOpen = ref(false)
+const batchMode = ref(false)
+const selectedIds = ref([])
+const listLoaded = ref(false)
+const listFailed = ref(false)
+const statusFilter = ref('all')
+const workspaceLimit = ref()
+let limitRequest
+// The storage report measures every account for administrators. Reuse the limit
+// across pagination and power changes until the user explicitly refreshes.
+async function loadWorkspaceLimit(owner) {
+  if (limitRequest?.owner === owner) return
+  const controller = new AbortController()
+  limitRequest = { owner, controller }
+  try {
+    const report = await service.get('/instance/storageQuota', { quiet: true, signal: controller.signal })
+    if (controller.signal.aborted || owner !== userStore.userInfo.ID) return
+    workspaceLimit.value = report.code === 0
+      ? report.data?.accounts?.find(item => item.ownerId === owner)?.workspace?.limitGiB
+      : undefined
+  } catch {
+    if (!controller.signal.aborted) workspaceLimit.value = undefined
+  } finally {
+    if (limitRequest?.controller === controller) limitRequest = undefined
+  }
+}
+function resetWorkspaceLimit() {
+  limitRequest?.controller.abort()
+  limitRequest = undefined
+  workspaceLimit.value = undefined
+}
+function refreshUsage() {
+  resetWorkspaceLimit()
+  getTableData()
+}
+
+const running = row => row.containerStatus === 'running'
+const stopped = row => ['stopped', 'exited'].includes(row.containerStatus)
+// The API paginates before returning live statuses. Only count and filter the displayed page.
+const statusOptions = computed(() => [
+  { id: 'all', name: '全部', count: tableData.value.length },
+  { id: 'running', name: '运行中', count: tableData.value.filter(running).length },
+  { id: 'stopped', name: '已停机', count: tableData.value.filter(stopped).length }
+])
+const filteredRows = computed(() => statusFilter.value === 'all' ? tableData.value :
+  tableData.value.filter(statusFilter.value === 'running' ? running : stopped))
+watch([batchMode, statusFilter, tableData], () => { selectedIds.value = [] }, { flush: 'sync' })
 const ownInstances = computed(() => tableData.value.filter(row => row.userId === userStore.userInfo.ID))
 const searchInfo = ref(typeof route.query.name === "string" ? { name: route.query.name } : {})
 // 重置
 const onReset = () => {
+  statusFilter.value = 'all'
   if (route.query.name) router.replace({ name: "instance" })
   searchInfo.value = {}
   page.value = 1
@@ -1154,6 +1096,7 @@ const onSubmit = () => {
 
 // 分页
 const handleSizeChange = (val) => {
+  page.value = 1
   pageSize.value = val
   getTableData()
 }
@@ -1178,49 +1121,56 @@ const getTableData = async() => {
   const mine = userStore.isAdmin && personalView.value
   const params = { page: page.value, pageSize: pageSize.value, ...searchInfo.value }
   if (mine) params.mine = true
+  listFailed.value = false
   const table = await getInstanceList(params)
-  if (current === revision && owner === userStore.userInfo.ID && table.code === 0) {
-    const rows = table.data.list || []
-    tableData.value = mine ? rows.filter(row => row.userId === owner) : rows
-    total.value = table.data.total
-    page.value = table.data.page
-    pageSize.value = table.data.pageSize
-    if (!personalView.value) return
-    const [quota, storage] = await Promise.allSettled([
-      userStore.canManageInstances ? getQuota() : null,
-      tableData.value.some(row => row.userId === owner && row.hasWorkspace) ? getWorkDirectories(personalParams()) : null
-    ])
-    if (current !== revision || owner !== userStore.userInfo.ID) return
-    account.value = quota.value?.code === 0 ? quota.value.data.accounts?.find(item => item.ownerId === owner) : undefined
-    directories.value = storage.value?.code === 0 ? storage.value.data.directories || [] : []
+  if (current !== revision || owner !== userStore.userInfo.ID) return
+  if (table.code !== 0) {
+    listFailed.value = true
+    return
   }
+  listLoaded.value = true
+  const rows = table.data.list || []
+  tableData.value = mine ? rows.filter(row => row.userId === owner) : rows
+  total.value = table.data.total ?? tableData.value.length
+  page.value = table.data.page ?? params.page
+  pageSize.value = table.data.pageSize ?? params.pageSize
+  if (!personalView.value) return
+  const hasDirectory = tableData.value.some(row => row.userId === owner && row.hasWorkspace)
+  if (hasDirectory && workspaceLimit.value == null) loadWorkspaceLimit(owner)
+  const [quota, storage] = await Promise.allSettled([
+    userStore.canManageInstances ? getQuota() : null,
+    hasDirectory ? getWorkDirectories(personalParams()) : null
+  ])
+  if (current !== revision || owner !== userStore.userInfo.ID) return
+  account.value = quota.value?.code === 0 ? quota.value.data.accounts?.find(item => item.ownerId === owner) : undefined
+  directories.value = storage.value?.code === 0 ? storage.value.data.directories || [] : []
 }
 
 // ============== 表格控制部分结束 ===============
 
-// 获取需要的字典 可能为空 按需保留
-const setOptions = async () =>{
-}
-
-// 获取需要的字典 可能为空 按需保留
-setOptions()
-
-
 // 多选数据
-const multipleSelection = ref([])
+const adminSelection = ref([])
+const multipleSelection = computed(() => personalView.value
+  ? filteredRows.value.filter(row => selectedIds.value.includes(row.ID) && canControl(row))
+  : adminSelection.value)
 // 多选
 const handleSelectionChange = (val) => {
-    multipleSelection.value = val
+    adminSelection.value = val
 }
 
 watch([instanceScope, () => userStore.userInfo.ID], ([scope, owner], [, lastOwner]) => {
+  if (owner !== lastOwner) resetWorkspaceLimit()
   if (owner !== lastOwner && scope !== 'mine') {
     instanceScope.value = 'mine'
     return
   }
   tableData.value = []
   total.value = 0
-  multipleSelection.value = []
+  adminSelection.value = []
+  statusFilter.value = 'all'
+  quotaOpen.value = false
+  batchMode.value = false
+  listLoaded.value = false
   account.value = undefined
   directories.value = []
   filters.value = false
@@ -1259,6 +1209,7 @@ const deleteRow = (row) => {
 
 // 多选删除
 const onDelete = async() => {
+  if (!userStore.isAdmin) return
   ElMessageBox.confirm(deletionWarning, '批量删除实例', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
@@ -1290,20 +1241,6 @@ const onDelete = async() => {
       }).catch(() => {})
     }
 
-// 行为控制标记（弹窗内部需要增还是改）
-const type = ref('')
-
-// 更新行
-const updateInstanceFunc = async(row) => {
-    const res = await findInstance({ ID: row.ID })
-    type.value = 'update'
-    if (res.code === 0) {
-        formData.value = res.data
-        dialogFormVisible.value = true
-    }
-}
-
-
 // 删除行
 const deleteInstanceFunc = async (row) => {
     const res = await deleteInstance({ ID: row.ID })
@@ -1318,49 +1255,6 @@ const deleteInstanceFunc = async (row) => {
         }
         getTableData()
     }
-}
-
-// 弹窗控制标记
-const dialogFormVisible = ref(false)
-
-// 关闭弹窗
-const closeDialog = () => {
-    dialogFormVisible.value = false
-    formData.value = {
-        imageId: undefined,
-        specId: undefined,
-        nodeId: undefined,
-        name: '',
-        remark: '',
-        }
-}
-// 弹窗确定
-const enterDialog = async () => {
-     btnLoading.value = true
-     elFormRef.value?.validate( async (valid) => {
-             if (!valid) return btnLoading.value = false
-              let res
-              switch (type.value) {
-                case 'create':
-                  res = await createInstance(formData.value)
-                  break
-                case 'update':
-                  res = await updateInstance(formData.value)
-                  break
-                default:
-                  res = await createInstance(formData.value)
-                  break
-              }
-              btnLoading.value = false
-              if (res.code === 0) {
-                ElMessage({
-                  type: 'success',
-                  message: '创建/更改成功'
-                })
-                closeDialog()
-                getTableData()
-              }
-      })
 }
 
 const detailForm = ref({})
@@ -1413,15 +1307,6 @@ const refreshDetail = async () => {
   }
 }
 
-// 格式化字节数
-const formatBytes = (bytes) => {
-  if (!bytes || bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
-}
-
 // 获取进度条颜色
 const getProgressColor = (percentage) => {
   if (!percentage) return '#909399'
@@ -1446,7 +1331,7 @@ const closeDetailShow = () => {
   detailForm.value = {}
 }
 
-// ============== 新建容器弹窗相关 ==============
+// ============== 新建实例弹窗相关 ==============
 const createDialogVisible = ref(false)
 const modelPicker = ref()
 const datasetPicker = ref()
@@ -1534,7 +1419,7 @@ const createFormRules = reactive({
   ],
 })
 
-// 打开新建容器弹窗
+// 打开新建实例弹窗
 const directoryId = ref(0)
 const idleDirectories = ref([])
 const directoriesLoading = ref(false)
@@ -1822,27 +1707,6 @@ const getStatusType = (status) => {
   return statusMap[status] || 'info'
 }
 
-// 处理容器操作
-const handleContainerAction = async (command, row) => {
-  switch (command) {
-    case 'start':
-      await handleStartContainer(row)
-      break
-    case 'stop':
-      await handleStopContainer(row)
-      break
-    case 'restart':
-      await handleRestartContainer(row)
-      break
-    case 'logs':
-      openLogsDialog(row)
-      break
-    case 'terminal':
-      openTerminalDialog(row)
-      break
-  }
-}
-
 // 启动容器
 const refreshAfterTransition = (row) => {
   getTableData()
@@ -1960,9 +1824,6 @@ let terminal = null
 let terminalWs = null
 let fitAddon = null
 let resizeHandler = null
-
-// WebSocket 状态常量，用于模板
-const WS_OPEN = WebSocket.OPEN
 
 const openTerminalDialog = async (row) => {
   currentTerminalInstance.value = row
@@ -2234,7 +2095,7 @@ const connectTerminal = () => {
     }
   }
   
-  socket.onclose = (event) => {
+  socket.onclose = () => {
     if (terminalWs !== socket) return
     // 更新连接状态
     terminalConnected.value = false
@@ -2291,9 +2152,9 @@ const closeTerminal = () => {
 
 // 组件卸载时清理
 onMounted(() => {
-  if (route.query.create === '1') {
+  const { create, modelVersionId, datasetReference, ...query } = route.query
+  if (create === '1') {
     openCreateDialog()
-    const { create, modelVersionId, datasetReference, ...query } = route.query
     if (datasetReference !== undefined) {
       createForm.value.mountedDatasets = [typeof datasetReference === 'string' ? datasetReference : '']
     }
@@ -2309,6 +2170,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  revision++
+  resetWorkspaceLimit()
   clearInterval(statsTimer)
   clearTimeout(nodeTimer)
   nodeRequest?.abort()
@@ -2319,15 +2182,44 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.environment-header, .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
-.environment-header { justify-content: space-between; margin-bottom: 16px; }
-.environment-header h2 { margin: 0; font-size: 21px; }
-.environment { white-space: normal; text-align: left; padding: 12px 0; }
-.environment-meta { display: block; overflow-wrap: anywhere; line-height: 1.6; color: var(--el-text-color-regular); }
-.tools :deep(.el-button) { margin: 0; min-height: 36px; }
-.tools { border-top: 1px solid var(--el-border-color-lighter); margin-top: 8px; padding-top: 6px; }
+.environment-header, .environment-bar, .status-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.environment-header, .environment-bar { justify-content: space-between; margin-bottom: 16px; }
+.environment-header :deep(.el-button) { height: 36px; font-size: 13px; }
+.environment-bar :deep(.menu-trigger) { margin-left: auto; background: transparent; border: 0; color: var(--medai-muted); padding: 0; font-size: 13px; }
+.status-filters small { color: var(--medai-muted); }
+.list-message { text-align: center; padding: 32px 0; color: var(--medai-muted); }
+.environments { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.environments.cards { grid-template-columns: repeat(auto-fit, minmax(min(100%,445px), 1fr)); }
+.cards .environment { display: grid; }
+.cards .environment-body { display: flex; flex-direction: column; }
+.cards .environment-actions { margin-top: auto; }
+.environment { padding: 22px 24px; container-type: inline-size; }
+.environment:has(.menu-trigger[aria-expanded="true"]) { position: relative; z-index: 1; }
+.environment-body { min-width: 0; }
+.list { gap: 0; border: 1px solid var(--medai-border); border-radius: var(--medai-radius); }
+.list .environment { border: none; border-radius: 0; padding-block: 16px; background: transparent; }
+.list .environment + .environment { border-top: 1px solid var(--medai-border); }
+.list .environment-body { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
+.list .environment-body > :deep(.resources) { flex: 1 1 260px; }
+.list .environment-actions { margin-left: auto; }
+.layout-switch { display: flex; width: fit-content; margin: 22px auto 0; }
+.layout-switch button[aria-pressed=true] { background: var(--medai-action); color: var(--medai-action-text); }
+@media (max-width: 900px) {
+  .environment { padding: 18px; }
+  .environments.cards { gap: 12px; }
+}
+@media (max-width: 600px) {
+  .environment { padding: 15px; }
+  .environment-bar { gap: 6px; }
+  .list .environment-actions { width: 100%; }
+}
 .account :deep(.usage) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
-.account :deep(.dimension) { padding: 8px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; }
+.account :deep(.dimension) { padding: 12px; border: 1px solid var(--medai-border); border-radius: 14px; background: var(--medai-surface); }
 .account :deep(.dimension strong) { width: 100%; }
 @media (max-width: 600px) {
   .account :deep(.dimension) { gap: 3px 8px; }
@@ -2349,7 +2241,7 @@ onUnmounted(() => {
 .step-section {
   margin-bottom: 24px;
   border: 1px solid var(--medai-border);
-  border-radius: 8px;
+  border-radius: 16px;
   overflow: hidden;
 }
 
@@ -2399,7 +2291,7 @@ onUnmounted(() => {
 
 .spec-card {
   border: 2px solid var(--medai-border);
-  border-radius: 8px;
+  border-radius: 16px;
   padding: 16px;
   cursor: pointer;
   transition: all 0.3s;
@@ -2461,22 +2353,6 @@ onUnmounted(() => {
   font-size: 12px;
 }
 
-.spec-price {
-  margin-top: 8px;
-  text-align: right;
-}
-
-.spec-price .price {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--medai-danger);
-}
-
-.spec-price .unit {
-  font-size: 12px;
-  color: var(--medai-muted);
-}
-
 /* 空提示 */
 .empty-tip,
 .loading-tip {
@@ -2499,11 +2375,6 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-.price-text {
-  color: var(--medai-danger);
-  font-weight: 500;
-}
-
 /* 选中行样式 */
 :deep(.selected-row) {
   background-color: var(--medai-soft) !important;
@@ -2516,27 +2387,12 @@ onUnmounted(() => {
 /* 底部 */
 .dialog-footer {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   padding: 16px 20px;
   border-top: 1px solid var(--medai-border);
 }
 
-.summary {
-  font-size: 14px;
-  color: var(--medai-muted);
-}
-
-.total-price {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--medai-danger);
-}
-
-.price-unit {
-  font-size: 14px;
-  color: var(--medai-muted);
-}
 
 .actions {
   display: flex;
@@ -2549,8 +2405,6 @@ onUnmounted(() => {
   .step-content { padding: 10px; }
   .dialog-footer { padding: 8px 0; flex-wrap: wrap; gap: 6px; }
   .dialog-footer .actions { margin-left: auto; }
-  .dialog-footer .summary { font-size: 12px; }
-  .total-price { font-size: 16px; }
 }
 
 /* 容器ID样式 */

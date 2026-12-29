@@ -17,6 +17,7 @@ for (const width of [375, 1440]) {
     })
     await signIn(page)
     await page.goto('/#/layout/instance')
+    await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
     await page.getByRole('button', { name: 'GPU 用量报表' }).click()
     const panel = page.getByRole('dialog', { name: 'GPU 用量报表' })
     await expect(panel.getByRole('heading', { name: '训练进展' })).toBeVisible()

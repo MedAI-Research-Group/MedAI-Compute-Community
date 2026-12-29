@@ -10,11 +10,11 @@
         </el-button>
       </div>
     </header>
-    <el-tabs v-model="visibility" @tab-change="search = ''">
+    <el-tabs class="page-tabs" v-model="visibility" @tab-change="search = ''">
       <el-tab-pane label="公开模型" name="public" />
       <el-tab-pane label="私有模型" name="private" />
     </el-tabs>
-    <div class="row summary">
+    <div class="row summary medai-card">
       <div class="usage">
         <div class="amounts">
           <span>{{ visibility === 'public' ? '公开库' : '私有库' }}</span>
@@ -53,7 +53,7 @@
     <el-skeleton v-else-if="loading && !models.length" animated :rows="4" />
     <el-empty v-else-if="!matches.length" :description="search ? '没有匹配的模型' : '暂无就绪模型'" />
     <div v-else class="cards">
-      <article v-for="item in matches" :key="item.id">
+      <article class="medai-card" v-for="item in matches" :key="item.id">
         <div class="title">
           <el-icon><Box /></el-icon>
           <div>
@@ -148,7 +148,7 @@ import PublicationForm from './PublicationForm.vue'
 const user = useUserStore()
 const router = useRouter()
 const route = useRoute()
-const visibility = ref('public')
+const visibility = ref(route.query.visibility === 'private' ? 'private' : 'public')
 const search = ref('')
 const sort = ref('date')
 const models = ref([])
@@ -274,7 +274,7 @@ h2 { font-size: 17px; }
 h3 { font-size: 15px; margin: 16px 0 8px; }
 header { margin-bottom: 10px; }
 p { margin: 5px 0; color: var(--el-text-color-regular); line-height: 1.6; }
-.summary, article { border: 1px solid var(--el-border-color-light); border-radius: 12px; padding: 16px; background: var(--el-bg-color); }
+.summary, article { padding: 20px; }
 .summary { font-size: 13px; }
 .usage { flex: 1 1 480px; min-width: 0; overflow-wrap: anywhere; }
 .amounts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
@@ -288,7 +288,7 @@ p { margin: 5px 0; color: var(--el-text-color-regular); line-height: 1.6; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 16px; }
 article { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; }
 .title { flex-wrap: nowrap; }
-.title .el-icon { flex: none; padding: 10px; box-sizing: content-box; border-radius: 12px; font-size: 23px; color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.title .el-icon { flex: none; padding: 10px; box-sizing: content-box; border-radius: 14px; font-size: 22px; color: #6d28d9; background: linear-gradient(135deg, #ede9fe, #ddd6fe); }
 .title p { margin: 2px 0 0; }
 .description { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 footer { margin-top: auto; border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; }

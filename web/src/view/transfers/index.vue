@@ -325,14 +325,22 @@ onBeforeUnmount(() => {
 .transfers h1, .transfers h2, .transfers strong { flex: 1; margin: 0; }
 .transfers h1 { font-size: var(--medai-title-size, 24px); }
 .transfers h2 { font-size: 17px; }
-.transfers .panel { padding: 20px; margin-top: 16px; background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 12px; }
+.transfers .panel { padding: 20px; margin-top: 16px; background: var(--medai-surface); border: 1px solid var(--medai-border); border-radius: var(--medai-radius); }
 .transfers article { padding: 14px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
 .transfers label { display: block; margin: 12px 0; }
 .transfers :is(button, input, select, textarea) { font: inherit; color: inherit; background: var(--el-bg-color); border-radius: 8px; border: 1px solid var(--el-border-color); padding: 7px 12px; max-width: 100%; }
 .transfers label :is(input:not([type=checkbox]), textarea, select) { display: block; width: 100%; margin-top: 5px; }
-.transfers button { cursor: pointer; }
+.transfers button { cursor: pointer; border-radius: 8px; }
+.transfers button:not(:disabled):hover { border-color: var(--medai-ring); }
+.transfers .task-list { margin-top: 16px; display: grid; gap: 14px; }
+.transfers .task { padding: 20px; }
+.transfers .task .summary { overflow-wrap: anywhere; }
+.transfers .filters .medai-segments button { padding: 5px 11px; font-size: 13px; background: transparent; border-color: transparent; }
+.transfers .filters .medai-segments button[aria-pressed=true] { background: var(--medai-surface); border-color: var(--medai-border); }
+.transfers .task-list .filters { padding: 0; border: none; }
+.transfers .filters { padding-bottom: 12px; border-bottom: 1px solid var(--medai-border); }
 .transfers button:disabled { opacity: .5; cursor: not-allowed; }
-.transfers .primary { background: var(--el-color-primary); color: white; border-color: transparent; }
+.transfers .primary { background: var(--el-color-primary); color: var(--medai-action-text); border-color: transparent; }
 .transfers [role=alert] { color: var(--el-color-danger); }
 
 .transfers .hint, .transfers small { color: var(--medai-muted, var(--el-text-color-secondary)); }
@@ -342,21 +350,29 @@ onBeforeUnmount(() => {
 .transfers .filters input { flex: 1; min-width: 140px; }
 .transfers .summary { flex: 2; }
 .transfers .progress { flex: 1; }
-.transfers progress { display: block; height: 10px; width: 100%; accent-color: var(--el-color-primary); }
+.transfers progress { display: block; height: 8px; width: 100%; accent-color: var(--medai-primary); border: 0; border-radius: 999px; overflow: hidden; }
+@supports selector(progress::-webkit-progress-value) {
+  .transfers progress { appearance: none; }
+}
+.transfers progress::-webkit-progress-bar { background: var(--medai-border); border-radius: 999px; }
+.transfers progress::-webkit-progress-value { background: var(--medai-primary); border-radius: 999px; }
 .transfers .wide, .transfers footer, .transfers h3 { margin: 18px 0 8px; }
 .transfers .entries { display: grid; max-height: 210px; overflow: auto; margin-top: 8px; }
 .transfers .entries button { display: flex; justify-content: space-between; gap: 8px; text-align: left; }
-.transfers .picked, .transfers .estimate, .transfers .review { background: var(--el-color-primary-light-9); border-radius: 8px; padding: 12px; }
-.transfers .status { font-size: 13px; padding: 3px 10px; border-radius: 8px; background: var(--el-fill-color); }
-.transfers .preparing, .transfers .pending, .transfers .waiting { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
+.transfers .picked, .transfers .estimate, .transfers .review { background: var(--el-color-primary-light-9); border-radius: 12px; padding: 12px; }
+.transfers .status { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--el-fill-color); }
+.transfers .preparing, .transfers .pending, .transfers .waiting { background: var(--medai-warning-bg); color: var(--medai-warning); }
 .transfers .running, .transfers .verifying { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
-.transfers .done { color: var(--el-color-success-dark-2); background: var(--el-color-success-light-9); }
+.transfers .done { color: var(--medai-success); background: var(--medai-success-bg); }
 .transfers .failed, .transfers .rejected { color: var(--el-color-danger); }
 .transfers .empty { text-align: center; padding: 30px 10px; }
 .transfers summary { cursor: pointer; color: var(--el-color-primary); }
 .transfers footer .hint { flex: 1; }
 @media (max-width: 680px) {
-  .transfers .task .summary, .transfers .filters input { flex-basis: 100%; }
+  .transfers > header h1 { flex-basis: 100%; }
+  .transfers .task { padding: 14px; }
+  .transfers .task .summary { flex: 1 1 calc(100% - 60px); }
+  .transfers .task .progress, .transfers .filters input { flex-basis: 100%; }
   .transfers .panel { padding: 14px; }
   .transfers .row { gap: 8px; }
   .transfers footer .hint { flex-basis: 100%; }
