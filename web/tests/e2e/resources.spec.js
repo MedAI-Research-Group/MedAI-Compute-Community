@@ -47,7 +47,7 @@ test('空资源库也可从分类进入对应的私有管理页', async ({ page 
   const library = page.getByRole('region', { name: '资源库' })
   await expect(library.getByRole('status')).toHaveText('暂无就绪版本')
   await library.getByRole('button', { name: '数据集', exact: true }).click()
-  await library.getByRole('combobox', { name: '可见范围' }).click()
+  await library.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '可见范围' }) }).click()
   await page.getByRole('option', { name: '私有', exact: true }).click()
   await expect(library.getByRole('link', { name: '管理数据集' })).toHaveAttribute('href', '#/layout/datasets?visibility=private')
   await library.getByRole('button', { name: '模型', exact: true }).click()

@@ -95,12 +95,15 @@ func (*InstanceApi) Training(c *gin.Context) {
 	var change service.TrainingChange
 	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10))
 	dec.DisallowUnknownFields()
-	if c.Request.Method != http.MethodPost || c.ContentType() != "application/json" || dec.Decode(&change) != nil || dec.Decode(new(any)) != io.EOF || change.ID == 0 ||
-		(change.Op != "submit" && change.Op != "plan" && change.Op != "cancel") {
+	if c.Request.Method != http.MethodPost || c.ContentType() != "application/json" || dec.Decode(&change) != nil || dec.Decode(new(any)) != io.EOF || change.ID == 0 {
 		response.FailWithMessage("训练请求无效", c)
 		return
 	}
 	c.Set("auditID", change.ID)
+	if change.Op != "submit" && change.Op != "plan" && change.Op != "cancel" {
+		response.FailWithMessage("训练请求无效", c)
+		return
+	}
 	if change.Op == "submit" {
 		run, err := service.SubmitTraining(ctx, owner, change)
 		if err != nil {

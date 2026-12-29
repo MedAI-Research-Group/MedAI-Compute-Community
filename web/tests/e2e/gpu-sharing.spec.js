@@ -193,6 +193,7 @@ test.describe('手动申请', () => {
     await expect(dialog).toBeHidden()
     expect(actions).toMatchObject([{ action: 'preview', allowBorrow: true }, { action: 'confirm', allowBorrow: true }])
     for (const operation of ['重启', '启动']) {
+      if (operation === '重启') await card.getByRole('button', { name: '更多操作', exact: true }).click()
       await card.getByRole('button', { name: operation, exact: true }).click()
       const confirm = page.getByRole('dialog', { name: '确认' + operation })
       await expect(confirm).toContainText('公共卡 1 张 · 借用贡献卡 1 张')

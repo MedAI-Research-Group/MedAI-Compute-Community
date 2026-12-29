@@ -448,7 +448,11 @@ func (instanceApi *InstanceApi) GetInstanceList(c *gin.Context) {
 	isAdmin := authorityId == system.MedAIAdminAuthority && c.Query("mine") != "true"
 
 	if authorityId != system.MedAIAdminAuthority {
-		pageInfo = instanceReq.InstanceSearch{Name: pageInfo.Name, ContainerStatus: pageInfo.ContainerStatus, PageInfo: pageInfo.PageInfo}
+		// Preserve an explicit owner constraint in addition to the authenticated user's scope.
+		pageInfo = instanceReq.InstanceSearch{
+			Name: pageInfo.Name, ContainerStatus: pageInfo.ContainerStatus,
+			UserId: pageInfo.UserId, PageInfo: pageInfo.PageInfo,
+		}
 	}
 	list, total, err := instanceService.GetInstanceInfoList(ctx, pageInfo, userID, isAdmin)
 	if err != nil {
