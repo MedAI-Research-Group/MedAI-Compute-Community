@@ -14,6 +14,50 @@ import (
 
 func quotaEnabled() bool { return os.Getenv("MEDAI_PROJECT_QUOTA") == "1" }
 
+func unlimitedLibrary(kind string) bool {
+	return (kind == "private" || kind == "public") && os.Getenv("MEDAI_UNLIMITED_LIBRARIES") == "1"
+}
+
+// Remove existing block limits on startup. New accounts and retried writes
+// go through the same kernel check before reserving space or writing files.
+func SyncLibraryProjects(ctx context.Context) error {
+	if !quotaEnabled() || !unlimitedLibrary("public") {
+		return nil
+	}
+	storageMu.Lock()
+	defer storageMu.Unlock()
+	var owners []uint
+	if err := global.GVA_DB.WithContext(ctx).Model(&system.SysUser{}).Pluck("id", &owners).Error; err != nil {
+		return err
+	}
+	root, err := filemanager.OpenWorkspace(storageRoot("public"))
+	if err != nil {
+		return ErrStorageQuota
+	}
+	defer root.Close()
+	_, result := root.UncappedLibraryUsage(projectID("public", 0), true)
+	for _, owner := range owners {
+		if _, err := root.UncappedLibraryUsage(projectID("private", owner), true); err != nil {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+func (u storageUsage) ensureProject(scope *filemanager.Scope, id uint32) (uint64, error) {
+	if u.Unlimited {
+		return scope.UncappedLibraryUsage(id, true)
+	}
+	if u.LimitGiB <= 0 {
+		return 0, ErrStorageQuota
+	}
+	actual, used, err := scope.ProjectQuota(id, 0)
+	if err != nil || actual != u.LimitGiB {
+		_, used, err = scope.ProjectQuota(id, u.LimitGiB)
+	}
+	return used, err
+}
+
 func projectID(kind string, owner uint) uint32 {
 	if kind == "public" && owner == 0 {
 		return 3000000
@@ -89,10 +133,7 @@ func PrepareStorageWrite(ctx context.Context, scope *filemanager.Scope, kind str
 	if err != nil {
 		return ErrStorageQuota
 	}
-	limit := l.usage(kind, owner).LimitGiB
-	if limit == 0 {
-		return ErrStorageQuota
-	}
+	usage := l.usage(kind, owner)
 	root, err := filemanager.OpenWorkspace(storageRoot(kind))
 	if err != nil {
 		return ErrStorageQuota
@@ -122,11 +163,8 @@ func PrepareStorageWrite(ctx context.Context, scope *filemanager.Scope, kind str
 			}
 		}
 	}
-	actual, _, err := scope.ProjectQuota(id, 0)
-	if err != nil || actual != limit {
-		if _, _, err := scope.ProjectQuota(id, limit); err != nil {
-			return ErrStorageQuota
-		}
+	if _, err := usage.ensureProject(scope, id); err != nil {
+		return ErrStorageQuota
 	}
 	if err := scope.BindProject(id, initialize); err != nil {
 		if reason, _ := filemanager.StorageFailure(err); reason != "" {
@@ -138,7 +176,7 @@ func PrepareStorageWrite(ctx context.Context, scope *filemanager.Scope, kind str
 }
 
 // An unconfigured installation retains administrative legacy maintenance.
-// A member always requires an enforced limit, including after a rollback.
+// Member writes always require a verified filesystem project.
 func requireStorage(ctx context.Context, scope *filemanager.Scope, kind string, owner uint, initialize, admin bool) error {
 	if admin && !quotaEnabled() && os.Getenv("MEDAI_PROJECT_QUOTA") == "" {
 		l, err := storageLimits(global.GVA_DB.WithContext(ctx))

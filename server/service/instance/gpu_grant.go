@@ -132,11 +132,11 @@ func UpdateGPUGrant(ctx context.Context, actor uint, admin bool, req GrantReques
 					kind string
 					next int64
 				}{{"private", 100}, {"workspace", req.WorkspaceGiB}} {
-					if current[d.kind][0] == d.next {
+					if unlimitedLibrary(d.kind) || current[d.kind][0] == d.next {
 						continue
 					}
 					if err = applyStorageLimit(tx, current, d.kind, 0, d.next); err != nil {
-						if d.kind == "workspace" && current["private"][0] > 0 && current["private"][0] != 100 {
+						if d.kind == "workspace" && !unlimitedLibrary("private") && current["private"][0] > 0 && current["private"][0] != 100 {
 							if restore := applyStorageLimit(tx, current, "private", 0, current["private"][0]); restore != nil {
 								return errors.Join(err, restore)
 							}

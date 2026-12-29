@@ -43,6 +43,7 @@ type Entry struct {
 }
 
 type Quota struct {
+	Unlimited   bool   `json:"unlimited,omitempty"`
 	ModelUsed   uint64 `json:"modelUsed"`
 	DatasetUsed uint64 `json:"datasetUsed"`
 	Total       uint64 `json:"total"`
@@ -131,6 +132,7 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 		return out, errUnavailable
 	}
 	q := &out.Quota
+	q.Unlimited = usage.Unlimited
 	q.ModelUsed, q.DatasetUsed = usage.ModelUsed, usage.DatasetUsed
 	q.Total, q.Used = uint64(usage.LimitGiB)<<30, usage.UsedBytes
 	q.Enforced, q.Reason = usage.Enforced, usage.Reason

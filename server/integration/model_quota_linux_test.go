@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
@@ -276,4 +277,43 @@ func TestModelProjectQuota(t *testing.T) {
 		}
 		action("withdraw", "withdrawn")
 	}
+
+	// Use this disposable XFS mount to exercise upgrading existing projects.
+	t.Setenv("MEDAI_UNLIMITED_LIBRARIES", "1")
+	if err := instance.SyncLibraryProjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scope.UncappedLibraryUsage(1000000+uint32(owner), true); err == nil {
+		t.Fatal("workspace limit can be cleared through the library path")
+	}
+	for _, tc := range []struct {
+		kind    string
+		owner   uint
+		project uint32
+	}{{"private", owner, private}, {"public", 0, public}} {
+		usage, err := instance.LibraryUsage(ctx, model.DatasetVisibility(tc.kind), tc.owner)
+		if err != nil || !usage.Unlimited || !usage.Enforced || usage.LimitGiB != 0 || tc.kind == "public" && usage.UsedBytes < uint64(len(data)) {
+			t.Fatalf("%s accounting after sync: %+v %v", tc.kind, usage, err)
+		}
+		// Even a reintroduced kernel limit must be removed on admission.
+		if _, _, err := scope.ProjectQuota(tc.project, 1); err != nil {
+			t.Fatal(err)
+		}
+		available, disk, _, err := instance.TransferCapacity(ctx, tc.kind, tc.owner)
+		if err != nil || available != disk || disk <= 0 {
+			t.Fatalf("%s: available=%d disk=%d err=%v", tc.kind, available, disk, err)
+		}
+		if _, err := scope.UncappedLibraryUsage(tc.project, false); err != nil {
+			t.Fatal(err)
+		}
+		expectFileResponse(t, f.json("PUT", "/instance/storageQuota", admin, map[string]any{"kind": tc.kind, "ownerId": 0, "limitGiB": 1}), 7, nil)
+	}
+	t.Setenv("MEDAI_UNLIMITED_LIBRARIES", "")
+	for kind, id := range map[string]uint{"private": owner, "public": 0} {
+		if _, _, _, err := instance.TransferCapacity(ctx, kind, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	used(private)
+	used(public)
 }

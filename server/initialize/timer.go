@@ -91,6 +91,9 @@ func Timer() {
 			global.GVA_LOG.Error("算力后台任务注册失败", zap.String("job", name), zap.Error(err))
 		}
 	}
+	if err := instance.SyncLibraryProjects(context.Background()); err != nil {
+		global.GVA_LOG.Warn("资源库项目上限同步未完成，写入时将重新核验", zap.Error(err))
+	}
 	collectStorage := func(ctx context.Context) {
 		if err := instance.CollectStorageSnapshot(ctx, time.Now()); err != nil {
 			global.GVA_LOG.Warn("采集存储快照失败", zap.Error(err))

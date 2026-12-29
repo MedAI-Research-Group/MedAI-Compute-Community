@@ -12,17 +12,18 @@
       <el-alert v-if="failed" type="error" title="无法读取配额，请稍后重试" :closable="false" />
       <template v-if="report && account">
         <section v-for="row in rows" :key="row.kind">
-          <h3>{{ row.title }} · {{ row.data.limitGiB ? row.data.limitGiB + ' GiB' : '未配置' }}
-            <el-tag :type="row.data.enforced ? 'success' : 'warning'">{{ row.data.enforced ? '硬配额生效' : '仅统计' }}</el-tag>
+          <h3>{{ row.title }} · {{ row.data.unlimited ? '不设固定上限' : row.data.limitGiB ? row.data.limitGiB + ' GiB' : '未配置' }}
+            <el-tag v-if="!row.data.unlimited" :type="row.data.enforced ? 'success' : 'warning'">{{ row.data.enforced ? '硬配额生效' : '仅统计' }}</el-tag>
           </h3>
           <p v-if="row.data.reason" class="warning">{{ row.data.reason }}</p>
           <p v-if="row.data.unknown">部分目录无法统计，分项数据可能不完整。</p>
           <p>已用 {{ displayBytes(row.data.usedBytes) }}
-            <template v-if="row.data.enforced"> · 剩余 {{ displayBytes(row.data.remainingBytes) }}</template>
+            <template v-if="row.data.unlimited"> · 数据集和模型共用磁盘可用空间</template>
+            <template v-else-if="row.data.enforced"> · 剩余 {{ displayBytes(row.data.remainingBytes) }}</template>
             <template v-if="row.kind === 'workspace'"> · 活动 {{ displayBytes(row.data.activeBytes) }} · 闲置 {{ displayBytes(row.data.idleBytes) }}</template>
           </p>
-          <el-alert v-if="row.data.enforced && !row.data.remainingBytes" type="warning" title="已达上限，请下载备份并删除不再需要的文件。" :closable="false" />
-          <template v-if="user.isAdmin">
+          <el-alert v-if="!row.data.unlimited && row.data.enforced && !row.data.remainingBytes" type="warning" title="已达上限，请下载备份并删除不再需要的文件。" :closable="false" />
+          <template v-if="user.isAdmin && !row.data.unlimited">
             <div class="controls">
               <span>{{ row.kind === 'public' ? '全平台' : '默认' }}（GiB）</span>
               <el-input-number v-model="defaults[row.kind]" :min="1" :max="4194304" :precision="0" :aria-label="row.title + '默认额度'" />
@@ -59,8 +60,8 @@ const defaults = ref({})
 const account = computed(() => report.value?.accounts.find(a => a.ownerId === accountId.value))
 const rows = computed(() => [
   { kind: 'workspace', title: '工作目录', data: account.value.workspace },
-  { kind: 'private', title: '私有数据集', data: account.value.private },
-  { kind: 'public', title: '公开数据集', data: report.value.public }
+  { kind: 'private', title: '私有资源库', data: account.value.private },
+  { kind: 'public', title: '公开资源库', data: report.value.public }
 ])
 
 function open() {

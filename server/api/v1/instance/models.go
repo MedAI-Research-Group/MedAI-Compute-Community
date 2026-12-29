@@ -85,7 +85,7 @@ func (*InstanceApi) ModelQuota(c *gin.Context) {
 		out[string(scope)] = gin.H{
 			"modelUsed": u.ModelUsed, "datasetUsed": u.DatasetUsed,
 			"used": u.UsedBytes, "limit": u.LimitGiB << 30, "reserved": reserved,
-			"enforced": u.Enforced, "reason": u.Reason,
+			"enforced": u.Enforced, "reason": u.Reason, "unlimited": u.Unlimited,
 		}
 	}
 	response.OkWithData(out, c)

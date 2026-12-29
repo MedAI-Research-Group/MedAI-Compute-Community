@@ -27,14 +27,15 @@
         <template v-if="quota">
           <div class="amounts">
             <span>共享磁盘已用 {{ displayBytes(quota.used) }}</span>
-            <span>上限 {{ quota.limit ? displayBytes(quota.limit) : '未配置' }}</span>
+            <span v-if="!quota.unlimited">上限 {{ quota.limit ? displayBytes(quota.limit) : '未配置' }}</span>
             <span>预留 {{ displayBytes(quota.reserved) }}</span>
-            <span>剩余 {{ quota.limit ? displayBytes(Math.max(0, quota.limit - quota.used - quota.reserved)) : '—' }}</span>
+            <span v-if="!quota.unlimited">剩余 {{ quota.limit ? displayBytes(Math.max(0, quota.limit - quota.used - quota.reserved)) : '—' }}</span>
           </div>
-          <el-progress v-if="quota.limit" :percentage="Math.min(100, 100 * (quota.used + quota.reserved) / quota.limit)"
+          <el-progress v-if="!quota.unlimited && quota.limit" :percentage="Math.min(100, 100 * (quota.used + quota.reserved) / quota.limit)"
             :show-text="false" :stroke-width="5" />
-          <p v-if="quota.enforced === false">硬配额未生效，磁盘用量为估算值。{{ quota.reason }}</p>
-          <p>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
+          <p v-if="quota.enforced === false">磁盘用量为估算值。{{ quota.reason }}</p>
+          <p v-if="quota.unlimited">资源库不设固定上限，上传受磁盘可用空间限制。文件大小包含历史版本。</p>
+          <p v-else>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
         </template>
         <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '上传和导入须经管理员批准。申请公开后，管理员可核验所选版本的文件。审核通过后发布公开副本，原件和训练记录保持私有。' }}</p>
       </div>

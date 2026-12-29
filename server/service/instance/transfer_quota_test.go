@@ -8,6 +8,23 @@ import (
 	"testing"
 )
 
+func TestUnlimitedLibraryPolicy(t *testing.T) {
+	l := limits{"private": {0: 100, 9: 50}, "public": {0: 1024}, "workspace": {0: 500}}
+	t.Setenv("MEDAI_UNLIMITED_LIBRARIES", "1")
+	for _, u := range []storageUsage{l.usage("private", 9), l.usage("private", 10), l.usage("public", 0)} {
+		if !u.Unlimited || u.LimitGiB != 0 || u.Override {
+			t.Fatal(u)
+		}
+	}
+	if u := l.usage("workspace", 9); u.Unlimited || u.LimitGiB != 500 {
+		t.Fatal(u)
+	}
+	t.Setenv("MEDAI_UNLIMITED_LIBRARIES", "")
+	if u := l.usage("private", 9); u.Unlimited || u.LimitGiB != 50 || !u.Override {
+		t.Fatal(u)
+	}
+}
+
 func TestTransferQuotaRemaining(t *testing.T) {
 	const gib = 1 << 30
 	for _, tc := range []struct {

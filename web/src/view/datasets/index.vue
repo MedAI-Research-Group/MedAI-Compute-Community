@@ -21,16 +21,17 @@
         <span>模型文件 {{ displayBytes(quota.modelUsed) }}</span>
       </div>
       <span>共享磁盘已用 {{ displayBytes(quota.used) }}</span>
-      <span>上限 {{ quota.total ? displayBytes(quota.total) : '未配置' }}</span>
+      <span v-if="!quota.unlimited">上限 {{ quota.total ? displayBytes(quota.total) : '未配置' }}</span>
       <span>预留 {{ displayBytes(quota.reserved) }}</span>
-      <span>剩余 {{ quota.total ? displayBytes(quota.remaining) : '—' }}</span>
-      <span v-if="quota.enforced === false">硬配额未生效，磁盘用量为估算值</span>
+      <span v-if="!quota.unlimited">剩余 {{ quota.total ? displayBytes(quota.remaining) : '—' }}</span>
+      <span v-if="quota.enforced === false">磁盘用量为估算值</span>
       <span v-if="quota.reason">{{ quota.reason }}</span>
-      <div v-if="quota.total > 0" class="meter">
+      <div v-if="!quota.unlimited && quota.total > 0" class="meter">
         <i :style="{ width: quota.used / quota.total * 100 + '%' }"></i>
         <i :style="{ width: quota.reserved / quota.total * 100 + '%' }"></i>
       </div>
-      <p>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
+      <p v-if="quota.unlimited">资源库不设固定上限，上传受磁盘可用空间限制。文件大小包含历史版本。</p>
+      <p v-else>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
     </div>
     <div v-if="manage" class="bar intro medai-card">
       <div>

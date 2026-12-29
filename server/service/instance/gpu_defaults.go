@@ -12,15 +12,16 @@ import (
 )
 
 type GPUDefaults struct {
-	Current   *model.ComputeAmounts `json:"current"`
-	Proposed  model.ComputeAmounts  `json:"proposed"`
-	Overrides []model.ComputeQuota  `json:"overrides"`
-	Workspace int64                 `json:"workspace"`
-	Private   int64                 `json:"private"`
-	Disk      int64                 `json:"disk"`
-	Add       []product.ProductSpec `json:"add"`
-	Existing  []product.ProductSpec `json:"existing"`
-	Version   string                `json:"version"`
+	PrivateUnlimited bool                  `json:"privateUnlimited,omitempty"`
+	Current          *model.ComputeAmounts `json:"current"`
+	Proposed         model.ComputeAmounts  `json:"proposed"`
+	Overrides        []model.ComputeQuota  `json:"overrides"`
+	Workspace        int64                 `json:"workspace"`
+	Private          int64                 `json:"private"`
+	Disk             int64                 `json:"disk"`
+	Add              []product.ProductSpec `json:"add"`
+	Existing         []product.ProductSpec `json:"existing"`
+	Version          string                `json:"version"`
 }
 
 func PreviewGPUDefaults(db *gorm.DB) (GPUDefaults, error) {
@@ -49,6 +50,9 @@ func PreviewGPUDefaults(db *gorm.DB) (GPUDefaults, error) {
 		}
 	}
 	var disk model.SystemDiskLimit
+	if unlimitedLibrary("private") {
+		p.Private, p.PrivateUnlimited = 0, true
+	}
 	if err := db.Where("owner_id=0").Find(&disk).Error; err != nil {
 		return p, err
 	}
@@ -93,12 +97,15 @@ func SaveGPUDefaults(tx *gorm.DB, actor uint, version string, workspace int64) e
 	if err != nil {
 		return err
 	}
-	for _, row := range []any{
+	rows := []any{
 		&model.ComputeQuota{ComputeAmounts: p.Proposed},
 		&model.SystemDiskLimit{LimitGiB: 100},
 		&model.StorageLimit{Kind: "workspace", LimitGiB: workspace},
-		&model.StorageLimit{Kind: "private", LimitGiB: 100},
-	} {
+	}
+	if !p.PrivateUnlimited {
+		rows = append(rows, &model.StorageLimit{Kind: "private", LimitGiB: 100})
+	}
+	for _, row := range rows {
 		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(row).Error; err != nil {
 			return err
 		}

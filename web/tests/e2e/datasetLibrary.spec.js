@@ -34,6 +34,14 @@ async function openPrivateLibrary(page, library) {
   await page.getByRole('tab', { name: '私有数据集' }).click()
 }
 
+test('私有数据集不再按固定容量显示剩余额度', async ({ page }) => {
+  await openPrivateLibrary(page, { quota: { ...quota, unlimited: true, total: 0, enforced: true } })
+  await expect(page.getByText(/资源库不设固定上限/)).toBeVisible()
+  await expect(page.getByText('共享磁盘已用 4.0 GB')).toBeVisible()
+  await expect(page.getByText('上限 未配置')).toHaveCount(0)
+  await expect(page.getByText('剩余 —')).toHaveCount(0)
+})
+
 for (const width of [1440, 390]) {
   test.describe('成员数据集库 ' + width, () => {
     test.use({ role: 'member', viewport: { width, height: 900 } })

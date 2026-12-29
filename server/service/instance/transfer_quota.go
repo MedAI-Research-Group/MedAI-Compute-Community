@@ -41,8 +41,8 @@ func TransferCapacity(ctx context.Context, kind string, owner uint) (quota int64
 	if err != nil {
 		return 0, 0, 0, ErrStorageQuota
 	}
-	limit := l.usage(kind, owner).LimitGiB
-	if limit == 0 {
+	usage := l.usage(kind, owner)
+	if usage.LimitGiB == 0 && !usage.Unlimited {
 		return 0, 0, 0, ErrTransferQuotaUnset
 	}
 	root, err := filemanager.OpenWorkspace(storageRoot(kind))
@@ -50,20 +50,19 @@ func TransferCapacity(ctx context.Context, kind string, owner uint) (quota int64
 		return 0, 0, 0, ErrStorageQuota
 	}
 	defer root.Close()
-	actual, used, err := root.ProjectQuota(id, 0)
-	if err != nil || actual != limit {
-		// As in PrepareStorageWrite, apply the configured limit and require
-		// kernel accounting, enforcement and an exact read-back before admission.
-		actual, used, err = root.ProjectQuota(id, limit)
-		if err != nil || actual != limit {
-			return 0, 0, 0, ErrStorageQuota
-		}
+	used, err := usage.ensureProject(root, id)
+	if err != nil {
+		return 0, 0, 0, ErrStorageQuota
 	}
 	disk, device, err = root.TransferSpace()
 	if err != nil {
 		return 0, 0, 0, ErrStorageQuota
 	}
-	return transferRemaining(actual, used), disk, device, nil
+	if usage.Unlimited {
+		// The transfer service subtracts outstanding reservations on this device.
+		return disk, disk, device, nil
+	}
+	return transferRemaining(usage.LimitGiB, used), disk, device, nil
 }
 
 // TransferTarget opens an authorized destination after approval. The caller

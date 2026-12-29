@@ -10,7 +10,7 @@
           <p>当前 · {{ describe(defaults.current) }}</p>
           <p>启用后 · {{ describe(defaults.proposed) }}</p>
           <p>工作目录 {{ defaults.workspace || '未配置' }} → <el-input-number v-model="workspace" aria-label="工作目录 GiB" :min="200" :max="500" :precision="0" /> GiB</p>
-          <p>私有数据集 {{ defaults.private || '未配置' }} → 100 GiB，系统盘累计 {{ defaults.disk ?? '未配置' }} → 100 GiB。</p>
+          <p><template v-if="!defaults.privateUnlimited">私有资源库 {{ defaults.private || '未配置' }} → 100 GiB，</template>系统盘累计 {{ defaults.disk ?? '未配置' }} → 100 GiB。</p>
           <p>保留已有规格、个人覆盖和运行中的任务。未覆盖账号跟随默认，0 表示禁用。可在算力节点的计算配额中恢复跟随默认。</p>
           <div v-for="a in defaults.overrides" :key="a.ownerId">#{{ a.ownerId }} · GPU {{ a.gpu || '禁用' }} · {{ describe(a) }}</div>
           <p v-for="s in defaults.existing" :key="s.ID">保留 · {{ spec(s) }} {{ s.isOnShelf ? '' : '（已下架）' }}</p>

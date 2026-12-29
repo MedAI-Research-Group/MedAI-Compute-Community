@@ -42,6 +42,14 @@ async function openLibrary(page, models = [personal, shared], publicQuota = { ..
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
 }
 
+test('公开模型库取消固定上限后保留占用统计', async ({ page }) => {
+  await openLibrary(page, [shared], { ...quota, unlimited: true, limit: 0, enforced: true })
+  await expect(page.getByText(/资源库不设固定上限/)).toBeVisible()
+  await expect(page.getByText('共享磁盘已用 1.0 KB')).toBeVisible()
+  await expect(page.getByText('上限 未配置')).toHaveCount(0)
+  await expect(page.getByText('剩余 —')).toHaveCount(0)
+})
+
 async function openPrivateLibrary(page, models) {
   await openLibrary(page, models)
   await page.getByRole('tab', { name: '私有模型' }).click()

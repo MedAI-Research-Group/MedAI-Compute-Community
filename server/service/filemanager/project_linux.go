@@ -49,9 +49,23 @@ func attributes(fd, cmd uintptr, a *projectAttributes) error {
 	return nil
 }
 
-// ProjectQuota reads the actual kernel limit and usage. A nonzero limit
-// requests an update of the block limit only. Never send zero (unlimited).
+// ProjectQuota keeps zero as a read-only request. Workspaces always require
+// a positive limit, even when libraries on the same mount are uncapped.
 func (s *Scope) ProjectQuota(id uint32, limitGiB int64) (int64, uint64, error) {
+	return s.projectQuota(id, limitGiB, false, false)
+}
+
+// UncappedLibraryUsage keeps project accounting and inheritance intact. Only
+// library project IDs may have their block limits cleared, never project zero.
+func (s *Scope) UncappedLibraryUsage(id uint32, clearLimit bool) (uint64, error) {
+	if id <= 2000000 || id > 3000000 {
+		return 0, ErrRestricted
+	}
+	_, used, err := s.projectQuota(id, 0, true, clearLimit)
+	return used, err
+}
+
+func (s *Scope) projectQuota(id uint32, limitGiB int64, uncapped, clearLimit bool) (int64, uint64, error) {
 	f, err := s.root.Open(".")
 	if err != nil {
 		return 0, 0, err
@@ -76,9 +90,33 @@ func (s *Scope) ProjectQuota(id uint32, limitGiB int64) (int64, uint64, error) {
 			return 0, 0, err
 		}
 	}
-	q = diskQuota{}
-	if err := quota(f.Fd(), getQuota, uintptr(id), unsafe.Pointer(&q)); err != nil {
+	read := func() error {
+		q = diskQuota{}
+		err := quota(f.Fd(), getQuota, uintptr(id), unsafe.Pointer(&q))
+		if uncapped && errors.Is(err, unix.ENOENT) && fs.Type == unix.XFS_SUPER_MAGIC {
+			// XFS can drop a project record when it has no limits or usage.
+			q = diskQuota{Valid: 1}
+			return nil
+		}
+		return err
+	}
+	if err := read(); err != nil {
 		return 0, 0, err
+	}
+	if uncapped {
+		if clearLimit && q.Valid&1 != 0 && (q.HardKiB != 0 || q.SoftKiB != 0) {
+			q = diskQuota{Valid: 1}
+			if err := quota(f.Fd(), setQuota, uintptr(id), unsafe.Pointer(&q)); err != nil {
+				return 0, 0, err
+			}
+			if err := read(); err != nil {
+				return 0, 0, err
+			}
+		}
+		if q.Valid&1 == 0 || q.HardKiB != 0 || q.SoftKiB != 0 {
+			return 0, 0, ErrRestricted
+		}
+		return 0, q.Bytes, nil
 	}
 	if q.Valid&1 == 0 || q.HardKiB == 0 || q.HardKiB%(1<<20) != 0 || limitGiB > 0 && q.HardKiB != uint64(limitGiB)<<20 {
 		return 0, 0, ErrRestricted

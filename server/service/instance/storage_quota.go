@@ -35,6 +35,9 @@ func storageLimits(db *gorm.DB) (limits, error) {
 }
 
 func SetStorageLimit(ctx context.Context, kind string, owner uint, limit *int64) error {
+	if unlimitedLibrary(kind) {
+		return errors.New("资源库不设固定上限，无需设置个人或默认额度")
+	}
 	storageMu.Lock()
 	defer storageMu.Unlock()
 	db := global.GVA_DB.WithContext(ctx)
@@ -73,6 +76,7 @@ func SetStorageLimit(ctx context.Context, kind string, owner uint, limit *int64)
 }
 
 type storageUsage struct {
+	Unlimited      bool   `json:"unlimited,omitempty"`
 	UsedBytes      uint64 `json:"usedBytes"`
 	ActiveBytes    uint64 `json:"activeBytes"`
 	IdleBytes      uint64 `json:"idleBytes"`
@@ -128,7 +132,7 @@ func (u *storageUsage) measure(ctx context.Context, kind string, owner uint, dir
 	switch {
 	case !quotaEnabled():
 		u.Reason = "未启用 MEDAI_PROJECT_QUOTA，自助写入已关闭"
-	case u.LimitGiB == 0:
+	case u.LimitGiB == 0 && !u.Unlimited:
 		u.Reason = "管理员尚未配置上限"
 	case !verified:
 		u.Reason = "存在未迁移或无法核实的目录"
@@ -143,7 +147,13 @@ func (u *storageUsage) measure(ctx context.Context, kind string, owner uint, dir
 			u.Reason = "数据集与配额根目录不在同一文件系统"
 			break
 		}
-		actual, used, err := root.ProjectQuota(id, 0)
+		var actual int64
+		var used uint64
+		if u.Unlimited {
+			used, err = root.UncappedLibraryUsage(id, false)
+		} else {
+			actual, used, err = root.ProjectQuota(id, 0)
+		}
 		if err != nil || actual != u.LimitGiB {
 			u.Reason = "无法核实项目配额执行状态或内核上限与配置不一致"
 			break
@@ -188,6 +198,9 @@ type storageReport struct {
 }
 
 func (l limits) usage(kind string, id uint) storageUsage {
+	if unlimitedLibrary(kind) {
+		return storageUsage{Unlimited: true, Reason: ErrStorageQuota.Error()}
+	}
 	limit, ok := l[kind][id]
 	if !ok {
 		limit = l[kind][0]
@@ -203,7 +216,7 @@ func StorageQuotaReport(ctx context.Context, id uint, admin bool) (storageReport
 	}
 	report.Public = l.usage("public", 0)
 	report.Public.measure(ctx, "public", 0, nil)
-	report.Defaults = map[string]int64{"workspace": l["workspace"][0], "private": l["private"][0]}
+	report.Defaults = map[string]int64{"workspace": l["workspace"][0], "private": l.usage("private", 0).LimitGiB}
 	var users []system.SysUser
 	query := db.Select("id", "username").Order("id")
 	if !admin {
