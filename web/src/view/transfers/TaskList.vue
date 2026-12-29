@@ -34,6 +34,7 @@
         <small v-else-if="item.state === 'waiting' && item.kind === 'workspace' && !item.approvedBy">{{ item.ownerId === actor ? '打开详情开始上传' : '等待本人上传' }}</small>
         <small v-else-if="item.state === 'waiting' && item.source === 'local'">{{ item.ownerId === actor ? '已批准，打开详情开始上传' : '已批准，等待申请人上传' }}</small>
         <small v-else>{{ displayBytes(item.received || 0) }} / {{ displayBytes(item.size) }}</small>
+        <small v-if="item.timing" class="timing">{{ item.timing }}</small>
       </div>
       <span class="status" :class="item.state">{{ states[item.state] }}</span>
       <button v-if="item.ownerId === actor && ['preparing', 'pending'].includes(item.state)" :disabled="busy" @click="$emit('withdraw', item)">撤回</button>

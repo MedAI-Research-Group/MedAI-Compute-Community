@@ -33,7 +33,9 @@
     <FileManager :key="version.id" datasets :dataset-visibility="item.visibility" :version-id="version.id"
       :version-label="item.name + ' v' + version.number" :writable="false" />
     <el-dialog v-model="applying" title="申请公开" append-to-body width="min(480px, 94vw)">
-      <p>仅公开「{{ item.name }}」v{{ version.number }} 的独立副本。批准发布后，所有已登录成员均可使用。</p>
+      <p>「{{ item.name }}」v{{ version.number }} 将转为公开，所有已登录成员均可只读挂载。</p>
+      <p><strong>发布成功后会移除该版本的私有原件。</strong>其他版本不受影响。发布失败时保留原件。</p>
+      <p v-if="version.mounts?.length">此版本仍有实例挂载，请在发布前解除挂载。</p>
       <el-form label-position="top" @submit.prevent="submit">
         <el-form-item v-for="(label, field) in fields" :key="field" :label="label">
           <el-input v-model="form[field]" type="textarea" />
@@ -43,7 +45,7 @@
     </el-dialog>
     <el-dialog v-if="impact" v-model="confirming" title="确认删除" append-to-body width="min(480px, 94vw)">
       <strong>「{{ item.name }}」{{ impact.versionId ? 'v' + version.number : '全部版本' }}</strong>
-      <p>将永久删除 {{ impact.versions }} 个版本，共 {{ displayBytes(impact.size) }}。已独立发布的副本不受影响。</p>
+      <p>将永久删除 {{ impact.versions }} 个版本，共 {{ displayBytes(impact.size) }}。{{ item.visibility === 'public' ? '删除后不会恢复私有原件。' : '已发布的公开版本不受影响。' }}</p>
       <p>挂载实例 {{ impact.mounts }} · 进行中的传输 {{ impact.transfers }} · 公开申请 {{ impact.reviews }}</p>
       <p v-if="protectedResource">仍有引用，暂时无法删除。已停止的实例也会保留引用。</p>
       <template #footer>

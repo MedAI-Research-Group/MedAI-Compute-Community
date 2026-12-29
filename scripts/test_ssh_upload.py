@@ -60,6 +60,17 @@ class SSHUploadTest(unittest.TestCase):
             {"path": self.file.name, "size": 6, "sha256": hashlib.sha256(b"abcdef").hexdigest()}
         ]})
 
+    def test_speed_excludes_resumed_bytes_and_approval_wait(self):
+        self.proc.stdout = io.BytesIO(b'{"status":"waiting"}\n{"status":"ready","offsets":[2]}\n{"status":"done"}\n')
+        with patch.object(upload, "BLOCK", 2), patch("builtins.print") as output, \
+                patch.object(upload.time, "monotonic", side_effect=[100, 101, 102, 103]):
+            upload.exchange(self.proc, b"manifest\n", [(self.file.name, self.file, self.file.stat())])
+        lines = [call.args[0] for call in output.call_args_list if call.args]
+        estimates = [line for line in lines if "预计剩余" in line]
+        self.assertEqual(len(estimates), 1)
+        self.assertIn("2 B/s · 预计剩余 00:00:01", estimates[0])
+        self.assertIn("等待服务器校验", lines[-1])
+
     def test_no_payload_without_approval_and_valid_offsets(self):
         for response in [{"status": "waiting"}, {"status": "done"},
                          {"status": "error", "message": "已驳回"}] + [

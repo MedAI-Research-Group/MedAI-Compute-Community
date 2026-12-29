@@ -38,6 +38,7 @@
       <template v-if="job.state !== 'preparing'">
         <progress class="wide" :value="progressValue(job)" max="1" />
         <p>{{ displayBytes(job.received || 0) }} / {{ displayBytes(job.size) }}&emsp;{{ job.message }}</p>
+        <p v-if="jobTiming" class="timing">{{ jobTiming }}</p>
       </template>
       <SshUpload v-if="own(job) && job.source === 'ssh' && (resumable || ['preparing', 'pending'].includes(job.state))"
         :key="job.id" :job="job" :ssh="overview.ssh" :initial-code="issued?.id === job.id ? issued.code : ''"
@@ -118,7 +119,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/pinia/modules/user'
@@ -131,6 +132,7 @@ import LocalFiles from './LocalFiles.vue'
 import SshUpload from './SshUpload.vue'
 import { request, sources, kinds, states, progressValue, spaceMessage, publicationRoute } from './transfer'
 import { match, upload } from './upload'
+import { sampleRate, transferTiming } from './transferRate'
 
 const active = ['waiting', 'running', 'paused', 'failed']
 const user = useUserStore()
@@ -138,6 +140,9 @@ const own = item => item.ownerId === user.userInfo.ID
 const overview = shallowRef({})
 const jobs = computed(() => overview.value.jobs || [])
 const job = ref()
+const samples = shallowReactive(new Map())
+const timing = item => transferTiming(item, samples.get(item.id))
+const jobTiming = computed(() => job.value && timing(job.value))
 const reviewing = computed(() => user.isAdmin && job.value?.state === 'pending')
 const issued = shallowRef()
 const creating = ref(false)
@@ -160,7 +165,8 @@ const route = useRoute()
 const publications = computed(() => (overview.value.publications || []).map(item => ({ ...item, publication: true })))
 const publication = computed(() => publications.value.find(item => item.id === route.query.publication))
 const inProgress = item => ['running', 'verifying'].includes(item.state)
-const tasks = computed(() => [...jobs.value, ...publications.value].sort((a, b) =>
+const tasks = computed(() => [...jobs.value.map(item =>
+  item.state === 'running' ? { ...item, timing: timing(item) } : item), ...publications.value].sort((a, b) =>
   Number(inProgress(b)) - Number(inProgress(a)) ||
   Date.parse(b.updatedAt || b.submitted) - Date.parse(a.updatedAt || a.submitted)))
 const reason = ref('')
@@ -170,6 +176,21 @@ const formKey = ref(0)
 const resumable = computed(() => active.includes(job.value?.state) && (job.value.state !== 'failed' || !!job.value.expiresAt))
 const free = kind => overview.value.space?.[kind] === -1 ? spaceMessage(overview.value, kind) : displayBytes(overview.value.space?.[kind])
 
+function sampleJobs(list, current) {
+  // The list and detail requests may return different snapshots of the same job.
+  const active = new Set()
+  for (const item of list) {
+    if (item.id === current?.id || item.state !== 'running') continue
+    active.add(item.id)
+    samples.set(item.id, sampleRate(samples.get(item.id), item.received || 0))
+  }
+  if (current?.state === 'running') {
+    active.add(current.id)
+    samples.set(current.id, sampleRate(samples.get(current.id), current.received || 0))
+  }
+  for (const id of samples.keys()) if (!active.has(id)) samples.delete(id)
+}
+
 async function refresh() {
   const key = ++generation
   refreshing = true
@@ -177,6 +198,7 @@ async function refresh() {
     const [data, current] = await Promise.all([request(), selectedId ? request(null, { id: selectedId }) : null])
     if (key !== generation) return
     refreshError.value = ''
+    sampleJobs(data.jobs || [], current)
     overview.value = data
     job.value = current
     if (current && (['done', 'cancelled', 'expired', 'withdrawn', 'rejected'].includes(current.state) ||
@@ -185,7 +207,10 @@ async function refresh() {
       chosen.value = undefined
     }
   } catch (e) {
-    if (key === generation) refreshError.value = e.message
+    if (key === generation) {
+      samples.clear()
+      refreshError.value = e.message
+    }
   } finally {
     if (key === generation) refreshing = false
   }
@@ -254,6 +279,7 @@ async function act(operation, item) {
   error.value = ''
   try {
     const updated = await request(operation, { id: item.id, reason: operation === 'reject' ? reason.value : '' })
+    samples.delete(item.id)
     updateList(updated)
     if (selectedId === item.id) {
       const { fileCount, manifestRef, sourceRef, destinationRef } = job.value || {}
@@ -290,10 +316,18 @@ async function start() {
     if (signal.aborted) return
     if (current.state !== 'running' || !local) throw new Error('请刷新并重新核对清单')
     job.value = current
-    await upload(current, local, overview.value.chunkSize, signal, received => { if (job.value?.id === id) job.value.received = received })
+    samples.set(id, sampleRate(null, current.received || 0))
+    await upload(current, local, overview.value.chunkSize, signal, (received, sent = received) => {
+      if (signal.aborted || job.value?.id !== id) return
+      job.value.received = received
+      samples.set(id, sampleRate(samples.get(id), sent))
+    })
     cache.delete(id)
   } catch (e) {
-    if (!signal.aborted) error.value = '上传中断。' + e.message
+    if (!signal.aborted) {
+      samples.delete(id)
+      error.value = '上传中断。' + e.message
+    }
   } finally {
     if (!signal.aborted) await refresh()
     uploading.value = false
@@ -302,7 +336,12 @@ async function start() {
 
 let idleTicks = 0
 const timer = setInterval(() => {
-  if (refreshing || creating.value || uploading.value || busy.value || document.hidden || grants.value) return
+  if (refreshing || creating.value || busy.value || document.hidden || grants.value) return
+  if (uploading.value) {
+    const sample = samples.get(selectedId)
+    if (sample) samples.set(selectedId, sampleRate(sample, sample.bytes))
+    return
+  }
   const activePublication = publications.value.some(p => p.stage)
   const activeJob = jobs.value.some(j => ['preparing','pending','running','verifying'].includes(j.state) ||
     (j.source === 'ssh' && j.state === 'waiting'))
@@ -350,6 +389,7 @@ onBeforeUnmount(() => {
 .transfers .filters input { flex: 1; min-width: 140px; }
 .transfers .summary { flex: 2; }
 .transfers .progress { flex: 1; }
+.transfers .timing { display: block; font-variant-numeric: tabular-nums; color: var(--medai-text, var(--el-text-color-primary)); }
 .transfers progress { display: block; height: 8px; width: 100%; accent-color: var(--medai-primary); border: 0; border-radius: 999px; overflow: hidden; }
 @supports selector(progress::-webkit-progress-value) {
   .transfers progress { appearance: none; }

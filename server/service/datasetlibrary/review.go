@@ -57,7 +57,7 @@ func (v Viewer) Apply(ctx context.Context, a Application) (model.DatasetReview, 
 			return errors.New("该版本已申请公开或已经发布")
 		}
 		review = model.DatasetReview{OwnerID: v.ID, DatasetID: d.ID, VersionID: a.VersionID, Name: d.Name, Number: version.Number,
-			Source: a.Source, License: a.License, Purpose: a.Purpose, Restrictions: a.Restrictions, Status: "pending"}
+			Source: a.Source, License: a.License, Purpose: a.Purpose, Restrictions: a.Restrictions, Status: "pending", MoveOnPublish: true}
 		if db.Create(&review).Error != nil {
 			return errUnavailable
 		}
@@ -115,6 +115,7 @@ func RunPublications(ctx context.Context) {
 
 func ProcessPublications(ctx context.Context) {
 	db := global.GVA_DB.WithContext(ctx)
+	retryPublicationCleanup(db)
 	var ids []uint
 	if db.Model(&model.DatasetReview{}).Where("status = ?", "publishing").Order("id").Pluck("id", &ids).Error != nil {
 		return
@@ -223,6 +224,9 @@ func discardCopy(reviewID uint) error {
 }
 
 func publish(ctx context.Context, r *model.DatasetReview) error {
+	if !r.MoveOnPublish {
+		return errors.New("旧申请约定保留私有原件，请终止后由申请人重新申请转为公开")
+	}
 	ctx, finish := filemanager.TrackPublication(ctx, "dataset", r.ID)
 	defer finish()
 	db := global.GVA_DB.WithContext(ctx)
@@ -231,6 +235,14 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 	if db.Where("owner_id = ? AND visibility = ? AND dataset_id = ? AND number = ?", r.OwnerID, model.DatasetPrivate, r.DatasetID, r.Number).First(&original, r.VersionID).Error != nil ||
 		db.Where("owner_id = ? AND visibility = ?", r.OwnerID, model.DatasetPrivate).First(&dataset, r.DatasetID).Error != nil {
 		return ErrAccess
+	}
+	viewer := Viewer{ID: r.OwnerID}
+	mounts, err := viewer.mounts(db, model.DatasetPrivate, nil)
+	if err != nil {
+		return err
+	}
+	if len(mounts[original.Reference()]) != 0 {
+		return errors.New("私有版本仍有实例挂载，请解除挂载后重试")
 	}
 	source, err := filemanager.OpenDatasets(model.DatasetPrivate, r.OwnerID, false)
 	if err != nil {
@@ -299,15 +311,27 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 			if tx.Save(r).Error != nil {
 				return errUnavailable
 			}
-			return nil
+			// Only this review is closed. Recheck all other references under
+			// the mount lock before committing either catalog change.
+			op, err := viewer.inspect(tx, r.DatasetID, original.ID)
+			if err != nil {
+				return err
+			}
+			return op.retire(tx)
 		})
 	})
-	if errors.Is(err, errConflict) {
+	if errors.Is(err, errInUse) {
+		_ = destination.RemoveDatasetVersion(id)
+		return errors.New("私有版本仍有挂载、传输或其他公开申请，请解除挂载或处理相关任务后重试")
+	} else if errors.Is(err, errConflict) {
 		_ = destination.RemoveDatasetVersion(id)
 	} else if err != nil {
 		// The transaction may have committed. Leave the verified copy for
 		// recovery under this review ID instead of unlinking a live version.
 		return errUnavailable
+	} else {
+		// The committed tombstone also schedules a retry if storage is offline.
+		_ = cleanup(db.WithContext(context.WithoutCancel(ctx)), dataset, []uint{original.ID})
 	}
 	return err
 }

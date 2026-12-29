@@ -13,7 +13,8 @@
       <p>用途 · {{ selected.purpose }}</p>
       <p>限制 · {{ selected.restrictions }}</p>
       <p v-if="selected.reason">{{ selected.reason }}</p>
-      <p>仅核验此版本。发布时将校验公开库剩余容量，并创建独立副本。</p>
+      <p v-if="selected.moveOnPublish === false">旧申请约定保留私有原件，请驳回或终止后通知申请人重新提交。</p>
+      <p v-else>发布成功后仅保留公开版本，移除所选版本的私有原件。发布前须解除该版本的实例挂载。</p>
       <FileManager v-if="selected.status === 'pending'" :key="selected.id" datasets dataset-visibility="private" :version-id="selected.versionId"
         :review-id="selected.id" :version-label="selected.name + ' v' + selected.number" :writable="false" />
       <template #footer>
@@ -22,7 +23,7 @@
           <el-button type="danger" plain :disabled="!reason.trim() || busy" @click="decide(failed ? 'cancel' : 'reject')">
             {{ failed ? '终止发布' : '驳回' }}
           </el-button>
-          <el-button type="primary" :loading="busy" @click="decide(failed ? 'retry' : 'approve')">
+          <el-button type="primary" :disabled="selected.moveOnPublish === false" :loading="busy" @click="decide(failed ? 'retry' : 'approve')">
             {{ failed ? '重试发布' : '批准并发布' }}
           </el-button>
         </div>

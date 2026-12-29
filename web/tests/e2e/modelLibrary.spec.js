@@ -183,7 +183,7 @@ for (const width of [1440, 390]) {
       await expect(form.getByRole('textbox')).toHaveCount(0)
     })
 
-    test('单版本卡片一键申请，提交期间禁止重复申请，失败可重试', async ({ page }) => {
+    test('单版本卡片先确认移除私有原件，提交期间禁止重复申请，失败可重试', async ({ page }) => {
       const requests = []
       const pending = Promise.withResolvers()
       await page.route('**/api/models/reviews', async route => {
@@ -197,15 +197,19 @@ for (const width of [1440, 390]) {
       await openPrivateLibrary(page, [{ ...personal, versions: [latest] }])
       const card = page.getByRole('article')
       const apply = button(card, '申请公开')
+      const form = page.getByRole('dialog', { name: '申请公开' })
       try {
         await apply.click()
+        await expect(form).toContainText('发布成功后会移除该版本的私有原件')
+        expect(requests).toHaveLength(0)
+        await button(form, '提交审核').click()
         await expect(apply).toBeDisabled()
-        await expect(page.getByRole('dialog', { name: '申请公开' })).toHaveCount(0)
+        await expect(button(form, '取消')).toBeDisabled()
       } finally {
         pending.resolve()
       }
       await expect(page.getByText('暂时无法提交')).toBeVisible()
-      await apply.click()
+      await button(form, '提交审核').click()
       await expect(card).toContainText('公开待审核')
       await expect(apply).toHaveCount(0)
       expect(requests).toEqual([{ versionId: 32 }, { versionId: 32 }])
@@ -220,7 +224,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('button', { name: /申请公开/ })).toHaveCount(0)
     })
 
-    test('详情中一键申请公开当前历史版本，提交后锁定申请', async ({ page }) => {
+    test('详情中确认转为公开的历史版本，提交后锁定申请', async ({ page }) => {
       const item = structuredClone(personal)
       await page.route('**/api/models/reviews', route => {
         item.versions[1].reviewStatus = 'pending'
@@ -231,6 +235,10 @@ for (const width of [1440, 390]) {
       const detail = await historyDetail(page)
       const request = page.waitForRequest('**/api/models/reviews')
       await button(detail, '申请公开').click()
+      const form = page.getByRole('dialog', { name: '申请公开' })
+      await expect(form).toContainText('分割网络 · v1')
+      await expect(form).toContainText('请在发布前解除挂载')
+      await button(form, '提交审核').click()
       expect((await request).postDataJSON()).toEqual({ versionId: 31 })
       await expect(page.getByRole('dialog', { name: '申请公开' })).toHaveCount(0)
       await expect(detail).toContainText('公开待审核')

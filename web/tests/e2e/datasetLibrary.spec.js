@@ -178,6 +178,8 @@ for (const width of [1440, 390]) {
       await button(page, dataset.name).click()
       await page.getByLabel('选择版本').selectOption({ label: 'v1' })
       await button(page, '申请公开').click()
+      await expect(page.getByRole('dialog', { name: '申请公开' })).toContainText('发布成功后会移除该版本的私有原件')
+      expect(submission).toBeUndefined()
       await page.getByLabel('使用授权').fill('已补充授权')
       await button(page, '提交申请').click()
       await expect.poll(() => submission).toEqual({

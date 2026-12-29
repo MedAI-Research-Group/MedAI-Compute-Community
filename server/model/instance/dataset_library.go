@@ -60,6 +60,7 @@ type DatasetReview struct {
 	Reason          string    `json:"reason"`
 	ReviewerID      uint      `json:"-"`
 	PublicVersionID uint      `json:"publicVersionId,omitempty"`
+	MoveOnPublish   bool      `json:"moveOnPublish"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }

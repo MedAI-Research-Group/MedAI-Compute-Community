@@ -26,9 +26,11 @@ func collection(t *testing.T, scope instance.DatasetVisibility, owner uint) stri
 	return s.LibraryRoot()
 }
 
+func noUpload(*gorm.DB, uint, map[string]bool) (bool, error) { return false, nil }
+
 func TestBackgroundModelPublication(t *testing.T) {
 	db, root := library(t)
-	if err := db.AutoMigrate(&system.SysOperationRecord{}); err != nil {
+	if err := db.AutoMigrate(&system.SysOperationRecord{}, &instance.Instance{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("EVAL_DATASETS_ROOT", root)
@@ -43,6 +45,17 @@ func TestBackgroundModelPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := lib.Apply(db, 7, lib.Application{VersionID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling := task
+	sibling.ModelID, sibling.TaskID, sibling.Version = r.ModelID, 2, "v2"
+	sibling.Destination, err = lib.Plan(db, sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putWeight(t, filepath.Join(private, sibling.Destination))
+	siblingID, err := lib.Register(t.Context(), db, sibling, private)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +76,7 @@ func TestBackgroundModelPublication(t *testing.T) {
 	check("publishing", "queued")
 	worker, stop := context.WithCancel(t.Context())
 	defer stop()
-	lib.ProcessPublications(worker, db, func(context.Context, int64, func(context.Context, string) error) error {
+	lib.ProcessPublications(worker, db, func(context.Context, int64, func(context.Context, string, lib.UploadCheck) error) error {
 		check("publishing", "checking")
 		stop()
 		return worker.Err()
@@ -72,18 +85,27 @@ func TestBackgroundModelPublication(t *testing.T) {
 	partial := filepath.Join(public, ".models", "review-1")
 	putWeight(t, partial)
 	count := 0
-	space := func(ctx context.Context, size int64, fn func(context.Context, string) error) error {
+	space := func(ctx context.Context, size int64, fn func(context.Context, string, lib.UploadCheck) error) error {
 		count++
 		if _, err := os.Stat(partial); !os.IsNotExist(err) || size != 3 {
 			t.Fatal("interrupted copy still charged", err, size)
 		}
-		return fn(ctx, public)
+		return fn(ctx, public, noUpload)
 	}
 	lib.ProcessPublications(t.Context(), db, space)
 	check("published", "")
 	lib.ProcessPublications(t.Context(), db, space)
 	if count != 1 {
 		t.Fatal("duplicate publication")
+	}
+	if _, err := os.Stat(filepath.Join(private, task.Destination)); !os.IsNotExist(err) {
+		t.Fatal("private files retained after background publication", err)
+	}
+	if _, err := lib.Receipt(db, task); err == nil {
+		t.Fatal("retired transfer receipt still usable")
+	}
+	if _, err := lib.ResolveMounts(db, 7, []uint{siblingID}); err != nil {
+		t.Fatal("publication affected another private version", err)
 	}
 }
 
@@ -128,6 +150,9 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !r.MoveOnPublish {
+		t.Fatal("new application did not record the move")
+	}
 	if _, _, err := lib.ReviewFile(db, r.ID, "../weight.safetensors"); err == nil {
 		t.Fatal("opened outside manifest")
 	}
@@ -140,7 +165,9 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if n, err := f.Read(first); err != nil || n != 1 || first[0] != 'a' {
 		t.Fatal("cannot begin review download", err)
 	}
-	unavailable := func(context.Context, int64, func(context.Context, string) error) error { return errors.New("no space") }
+	unavailable := func(context.Context, int64, func(context.Context, string, lib.UploadCheck) error) error {
+		return errors.New("no space")
+	}
 	if err = lib.Decide(t.Context(), db, 99, r.ID, "approve", "", unavailable); err == nil {
 		t.Fatal("approved without public space")
 	}
@@ -153,43 +180,63 @@ func TestModelPublicationIsolation(t *testing.T) {
 	if got, err := lib.List(db, 8, false); err != nil || len(got) != 0 {
 		t.Fatalf("leaked draft: %v %v", got, err)
 	}
-	noUpload := func(*gorm.DB, uint, map[string]bool) (bool, error) { return false, nil }
 	if err := lib.Remove(db, 7, false, 1, id, noUpload); err == nil {
 		t.Fatal("deleted retryable source")
 	}
-	space := func(_ context.Context, n int64, fn func(context.Context, string) error) error {
+	uploading := lib.UploadCheck(noUpload)
+	space := func(_ context.Context, n int64, fn func(context.Context, string, lib.UploadCheck) error) error {
 		if n != 3 {
 			t.Fatal(n)
 		}
-		return fn(t.Context(), public)
+		return fn(t.Context(), public, uploading)
+	}
+	// An instance can acquire the private version after the application.
+	bound := instance.Instance{ModelMounts: mounts}
+	if err := db.Create(&bound).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkBlocked := func(reason string) {
+		t.Helper()
+		if err := lib.Decide(t.Context(), db, 99, r.ID, "retry", "", space); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("expected publication to be blocked by %s, got %v", reason, err)
+		}
+		if list, err := lib.List(db, 7, false); err != nil || len(list) != 1 || list[0].Visibility != "private" || list[0].Versions[0].ReviewStatus != "failed" {
+			t.Fatal("failed publication changed catalogs", list, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, task.Files[0].Path)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(public, ".models", "review-1")); !os.IsNotExist(err) {
+			t.Fatal("blocked publication left a duplicate", err)
+		}
+	}
+	checkBlocked("实例")
+	if err := db.Delete(&bound).Error; err != nil {
+		t.Fatal(err)
+	}
+	uploading = func(_ *gorm.DB, modelID uint, keys map[string]bool) (bool, error) {
+		return modelID == r.ModelID && keys["task-1"], nil
+	}
+	checkBlocked("传输")
+	uploading = noUpload
+	if err := db.Model(&r).Update("move_on_publish", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkBlocked("旧申请")
+	if err := db.Model(&r).Update("move_on_publish", true).Error; err != nil {
+		t.Fatal(err)
 	}
 	for range 2 {
 		if err = lib.Decide(t.Context(), db, 99, r.ID, "retry", "", space); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Removing the public copy must unlock a fresh application, without
-	// deleting or changing the private version or the historical receipt.
-	publicList, err := lib.List(db, 8, false)
-	if err != nil || len(publicList) != 1 || len(publicList[0].Versions) != 1 {
-		t.Fatal(publicList, err)
-	}
-	if err := lib.Remove(db, 99, true, publicList[0].ID, 0, noUpload, publicList[0].Versions[0].ID); err != nil {
-		t.Fatal(err)
-	}
 	privateList, err := lib.List(db, 7, false)
-	if err != nil || len(privateList) != 1 || len(privateList[0].Versions) != 1 || privateList[0].Versions[0].ReviewStatus != "removed" || privateList[0].Versions[0].ReviewActive {
+	if err != nil || len(privateList) != 1 || privateList[0].Visibility != "public" || len(privateList[0].Versions) != 1 {
 		t.Fatal(privateList, err)
 	}
-	next, err := lib.Apply(db, 7, lib.Application{VersionID: id})
-	if err != nil || next.ID == r.ID {
-		t.Fatal(next, err)
-	}
-	if err := lib.Decide(t.Context(), db, 99, next.ID, "approve", "", space); err != nil {
-		t.Fatal(err)
-	}
-	if err = lib.Remove(db, 7, false, 1, id, noUpload); err != nil {
-		t.Fatal(err)
+	if _, err := lib.Apply(db, 7, in); err == nil {
+		t.Fatal("retired private version can be published again")
 	}
 	if _, err = os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("private version retained")
@@ -199,7 +246,7 @@ func TestModelPublicationIsolation(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	published := got[0].Versions[0]
-	if published.Training != nil || published.Source != "私有模型共享" || published.ID == id {
+	if published.Training != nil || published.Source != in.Source || published.ID == id {
 		t.Fatal(published)
 	}
 	refs, err := lib.ResolveMounts(db, 8, []uint{published.ID})
@@ -227,7 +274,7 @@ func TestModelPublicationIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	history, err := lib.Reviews(db)
-	if err != nil || len(history) != 2 || history[0].Status != "removed" || history[1].Status != "removed" {
+	if err != nil || len(history) != 1 || history[0].Status != "removed" || history[0].FileCount != 1 {
 		t.Fatal(history, err)
 	}
 	if _, err := os.Stat(refs[0].Source); !os.IsNotExist(err) {

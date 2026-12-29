@@ -21,6 +21,7 @@
 import { computed } from 'vue'
 import { displayBytes } from '@/utils/hostFormat'
 import { progressValue } from './transfer'
+import { duration } from './transferRate'
 
 const props = defineProps({ item: { type: Object, required: true } })
 const stages = {
@@ -31,10 +32,7 @@ const remaining = computed(() => {
   const { size, received, speed } = props.item
   const seconds = Math.ceil((size - received) / speed)
   if (seconds <= 0) return '正在完成复制'
-  const duration = seconds < 60 ? seconds + ' 秒' : seconds < 3600
-    ? Math.ceil(seconds / 60) + ' 分钟'
-    : Math.floor(seconds / 3600) + ' 小时 ' + Math.floor(seconds % 3600 / 60) + ' 分钟'
-  return '复制预计还需 ' + duration
+  return '复制预计还需 ' + duration(seconds)
 })
 </script>
 

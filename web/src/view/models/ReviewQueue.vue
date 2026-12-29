@@ -10,6 +10,9 @@
       <p v-if="item.purpose">用途&emsp;{{ item.purpose }}</p>
       <p v-if="item.restrictions">限制&emsp;{{ item.restrictions }}</p>
       <p v-if="item.reason">原因&emsp;{{ item.reason }}</p>
+      <p v-if="['pending', 'failed'].includes(item.status)">{{ item.moveOnPublish === false
+        ? '旧申请约定保留私有原件，请驳回或终止后通知申请人重新提交。'
+        : '发布成功后仅保留公开版本，移除所选版本的私有原件。发布前须解除该版本的实例挂载。' }}</p>
       <ModelFiles v-if="item.status === 'pending' && item.files?.length" :files="item.files" :size="item.size"
         :review-id="busyId !== item.id ? item.id : undefined" />
       <p v-else>模型文件 · <template v-if="item.fileCount">{{ item.fileCount }} 个文件 · </template>{{ displayBytes(item.size) }}</p>
@@ -22,11 +25,11 @@
       </div>
       <template v-else-if="item.status === 'pending'">
         <p>展开清单可下载核验文件，审核结束后访问权限收回。</p>
-        <el-button type="primary" :disabled="!!busyId || loading" @click="decide(item, 'approve')">批准公开</el-button>
+        <el-button type="primary" :disabled="!!busyId || loading || item.moveOnPublish === false" @click="decide(item, 'approve')">批准公开</el-button>
         <el-button :disabled="!!busyId || loading" @click="decide(item, 'reject')">驳回</el-button>
       </template>
       <template v-else-if="item.status === 'failed'">
-        <el-button type="primary" :disabled="!!busyId || loading" @click="decide(item, 'retry')">重试发布</el-button>
+        <el-button type="primary" :disabled="!!busyId || loading || item.moveOnPublish === false" @click="decide(item, 'retry')">重试发布</el-button>
         <el-button :disabled="!!busyId || loading" @click="decide(item, 'terminate')">终止发布</el-button>
       </template>
     </article>
@@ -101,7 +104,7 @@ async function decide(item, action) {
     if (!input) return
     reason = input.value.trim()
   } else {
-    const ok = await ElMessageBox.confirm('将独立发布「' + target + '」供全体成员使用，并计入公开库配额。', '确认发布', {
+    const ok = await ElMessageBox.confirm('将「' + target + '」转为公开供全体成员使用。发布成功后移除私有原件，仅计入公开库配额。', '确认发布', {
       confirmButtonText: '确认发布', cancelButtonText: '取消'
     }).catch(() => false)
     if (!ok) return

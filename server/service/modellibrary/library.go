@@ -60,27 +60,28 @@ type Reference struct {
 }
 
 type Review struct {
-	ID           uint      `json:"id"`
-	OwnerID      uint      `json:"-"`
-	ModelID      uint      `json:"modelId"`
-	VersionID    uint      `json:"versionId" gorm:"index"`
-	Name         string    `json:"name"`
-	Version      string    `json:"version"`
-	Source       string    `json:"source"`
-	License      string    `json:"license" gorm:"type:text"`
-	Purpose      string    `json:"purpose" gorm:"type:text"`
-	Restrictions string    `json:"restrictions" gorm:"type:text"`
-	Status       string    `json:"status" gorm:"size:20"`
-	Reason       string    `json:"reason" gorm:"type:text"`
-	ReviewerID   uint      `json:"-"`
-	PublishedID  uint      `json:"publishedId,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-	Files        []File    `json:"files,omitempty" gorm:"-"`
-	FileCount    int       `json:"fileCount,omitempty" gorm:"-"`
-	Stage        string    `json:"stage,omitempty" gorm:"-"`
-	Copied       int64     `json:"copied" gorm:"-"`
-	Size         int64     `json:"size"`
+	ID            uint      `json:"id"`
+	OwnerID       uint      `json:"-"`
+	ModelID       uint      `json:"modelId"`
+	VersionID     uint      `json:"versionId" gorm:"index"`
+	Name          string    `json:"name"`
+	Version       string    `json:"version"`
+	Source        string    `json:"source"`
+	License       string    `json:"license" gorm:"type:text"`
+	Purpose       string    `json:"purpose" gorm:"type:text"`
+	Restrictions  string    `json:"restrictions" gorm:"type:text"`
+	Status        string    `json:"status" gorm:"size:20"`
+	Reason        string    `json:"reason" gorm:"type:text"`
+	ReviewerID    uint      `json:"-"`
+	PublishedID   uint      `json:"publishedId,omitempty"`
+	MoveOnPublish bool      `json:"moveOnPublish"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+	Files         []File    `json:"files,omitempty" gorm:"-"`
+	FileCount     int       `json:"fileCount,omitempty" gorm:"-"`
+	Stage         string    `json:"stage,omitempty" gorm:"-"`
+	Copied        int64     `json:"copied" gorm:"-"`
+	Size          int64     `json:"size"`
 }
 
 func (Model) TableName() string   { return "library_models" }

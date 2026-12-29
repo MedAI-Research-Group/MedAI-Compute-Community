@@ -214,30 +214,22 @@ func TestModelProjectQuota(t *testing.T) {
 	published := used(public)
 	decide("approve")
 	catalog := list(other)
-	if published < baseline+uint64(len(data)) || used(public) != published || used(private) != charged || len(catalog) != 1 || len(catalog[0].Versions) != 1 {
+	if published < baseline+uint64(len(data)) || used(public) != published || len(catalog) != 1 || len(catalog[0].Versions) != 1 {
 		t.Fatal("incorrect public project accounting or duplicate publication")
 	}
+	if own := list(member); len(own) != 1 || own[0].Visibility != "public" {
+		t.Fatal("private catalog entry survived publication")
+	}
+	if _, err := os.Stat(original); !os.IsNotExist(err) {
+		t.Fatal("private original not reclaimed", err)
+	}
 	copyPath := filepath.Join(pubRoot, ".models", fmt.Sprintf("review-%d", review.ID), name)
-	check := func(path string) os.FileInfo {
-		t.Helper()
-		content, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(content, data) {
-			t.Fatalf("invalid payload %s: %v", path, err)
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return info
+	if content, err := os.ReadFile(copyPath); err != nil || !bytes.Equal(content, data) {
+		t.Fatal("published bytes unavailable", err)
 	}
-	if os.SameFile(check(original), check(copyPath)) {
-		t.Fatal("public copy aliases private original")
-	}
-	expectFileResponse(t, f.json("DELETE", "/models", member, map[string]any{"modelId": own[0].ID, "versionId": v.ID, "confirm": true}), 0, nil)
-	check(copyPath)
-	waitProjectUsage(t, scope, private, charged-1)
+	waitProjectUsage(t, scope, private, charged-uint64(len(data)))
 	if used(public) != published {
-		t.Fatal("private deletion affected wrong project")
+		t.Fatal("private cleanup changed public usage")
 	}
 	// A missing shard must release admission and staging so a corrected
 	// request with the same model name can be submitted immediately.

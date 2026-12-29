@@ -58,7 +58,7 @@ func Apply(db *gorm.DB, owner uint, in Application) (Review, error) {
 		if n != 0 {
 			return Message("此版本已申请公开，请勿重复提交")
 		}
-		r = Review{OwnerID: owner, ModelID: m.ID, VersionID: v.ID, Name: m.Name, Version: v.Version, Source: in.Source, License: in.License, Purpose: in.Purpose, Restrictions: in.Restrictions, Size: v.Size, Status: "pending"}
+		r = Review{OwnerID: owner, ModelID: m.ID, VersionID: v.ID, Name: m.Name, Version: v.Version, Source: in.Source, License: in.License, Purpose: in.Purpose, Restrictions: in.Restrictions, Size: v.Size, Status: "pending", MoveOnPublish: true}
 		return tx.Create(&r).Error
 	})
 	return r, err
@@ -176,7 +176,7 @@ func ReviewFile(db *gorm.DB, id uint, name string) (io.ReadCloser, int64, error)
 	return nil, 0, ErrDenied
 }
 
-type PublicSpace func(context.Context, int64, func(context.Context, string) error) error
+type PublicSpace func(context.Context, int64, func(context.Context, string, UploadCheck) error) error
 
 // A single storage controller owns this filesystem. After process recovery a
 // retry of a 'publishing' review can safely replace an interrupted copy.
@@ -237,8 +237,11 @@ func runPublication(ctx context.Context, db *gorm.DB, r Review, space PublicSpac
 	cleanUnpublished(r.ID)
 	ctx, finish := filemanager.TrackPublication(ctx, "model", r.ID)
 	defer finish()
-	err := space(ctx, r.Size, func(ctx context.Context, publicRoot string) error {
-		return publish(ctx, db, r, publicRoot)
+	err := space(ctx, r.Size, func(ctx context.Context, publicRoot string, uploading UploadCheck) error {
+		if !r.MoveOnPublish {
+			return Message("旧申请约定保留私有原件，请终止后由申请人重新申请转为公开")
+		}
+		return publish(ctx, db, r, publicRoot, uploading)
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -268,8 +271,10 @@ func publicationFailure(stage string, err error) Message {
 		return ErrConflict
 	case errors.Is(err, ErrDenied), errors.Is(err, ErrContent):
 		return "私有模型版本不可用或文件与清单不符，请核对原版本"
-	case errors.Is(err, ErrStorage):
-		return ErrStorage
+	}
+	var message Message
+	if errors.As(err, &message) {
+		return message
 	}
 	switch stage {
 	case "checking":
@@ -296,11 +301,20 @@ func cleanUnpublished(id uint) {
 	}
 }
 
-func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
+func publish(ctx context.Context, db *gorm.DB, r Review, root string, uploading UploadCheck) error {
 	filemanager.SetPublicationStage(ctx, "source")
 	v, src, err := reviewed(db, r)
 	if err != nil {
 		return err
+	}
+	// Avoid copying a mounted model. The final transaction checks again
+	// because an instance could acquire a binding during the copy.
+	refs, err := references(db, r.OwnerID, true)
+	if err != nil {
+		return err
+	}
+	if len(refs[fmt.Sprint(v.ID)]) != 0 {
+		return Message("运行中或已停止的实例仍在引用该模型版本，请解除挂载后重试")
 	}
 	if _, err = VerifyDirectory(ctx, src, v.Files); err != nil {
 		return ErrContent
@@ -323,8 +337,9 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
 	if err = os.Mkdir(dest, 0700); err != nil {
 		return err
 	}
+	discard := true
 	defer func() {
-		if err != nil {
+		if discard {
 			_ = os.RemoveAll(dest)
 		}
 	}()
@@ -342,7 +357,8 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
 		return err
 	}
 	filemanager.SetPublicationStage(ctx, "registering")
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var op removal
+	register := func(tx *gorm.DB) error {
 		var public Model
 		q := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("visibility = ? AND owner_id = 0 AND name = ?", "public", r.Name).Take(&public)
 		if errors.Is(q.Error, gorm.ErrRecordNotFound) {
@@ -370,8 +386,19 @@ func publish(ctx context.Context, db *gorm.DB, r Review, root string) error {
 		if res.Error != nil || res.RowsAffected != 1 {
 			return errDecision
 		}
+		if err := op.retire(tx, r.OwnerID, false, r.ModelID, v.ID, uploading); err != nil {
+			return err
+		}
+		// A lost commit acknowledgement must never unlink a live public version.
+		discard = false
 		return nil
+	}
+	err = filemanager.WithDatasetMutation(func() error {
+		return db.WithContext(ctx).Transaction(register)
 	})
+	if err == nil {
+		cleanupVersions(db.WithContext(context.WithoutCancel(ctx)), op.pending)
+	}
 	return err
 }
 

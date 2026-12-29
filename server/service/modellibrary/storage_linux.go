@@ -196,89 +196,99 @@ func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
 	return models, nil
 }
 
-// Remove holds the same row locks as admission and review submission. Hide
-// content in the database before unlinking so a rollback never loses files.
-func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading func(*gorm.DB, uint, map[string]bool) (bool, error), expected ...uint) error {
-	var pending []Version
-	remove := func(tx *gorm.DB) error {
-		var m Model
-		if modelID == 0 || tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, modelID).Error != nil ||
-			m.Visibility == "public" && !admin || m.Visibility == "private" && m.OwnerID != owner {
-			return ErrDenied
+type UploadCheck func(*gorm.DB, uint, map[string]bool) (bool, error)
+
+type removal struct {
+	pending []Version
+}
+
+// Hold the same row locks as admission and review submission. Both ordinary
+// removal and publication unlink files only after their transaction commits.
+func (op *removal) retire(tx *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading UploadCheck, expected ...uint) error {
+	var m Model
+	if modelID == 0 || tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, modelID).Error != nil ||
+		m.Visibility == "public" && !admin || m.Visibility == "private" && m.OwnerID != owner {
+		return ErrDenied
+	}
+	var versions []Version
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("model_id = ?", modelID).Order("id").Find(&versions).Error; err != nil {
+		return err
+	}
+	if versionID == 0 {
+		slices.Sort(expected)
+		if len(versions) != len(expected) {
+			return Message("模型版本已变化，请刷新后重新确认")
 		}
-		var versions []Version
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("model_id = ?", modelID).Order("id").Find(&versions).Error; err != nil {
-			return err
-		}
-		if versionID == 0 {
-			slices.Sort(expected)
-			if len(versions) != len(expected) {
+		for i, v := range versions {
+			if v.ID != expected[i] {
 				return Message("模型版本已变化，请刷新后重新确认")
 			}
-			for i, v := range versions {
-				if v.ID != expected[i] {
-					return Message("模型版本已变化，请刷新后重新确认")
-				}
-			}
 		}
-		whole := versionID == 0 || len(versions) == 1
-		keys := make(map[string]bool)
-		for _, v := range versions {
-			if versionID == 0 || v.ID == versionID {
-				keys[v.TaskKey] = true
-			}
+	}
+	whole := versionID == 0 || len(versions) == 1
+	keys := make(map[string]bool)
+	for _, v := range versions {
+		if versionID == 0 || v.ID == versionID {
+			keys[v.TaskKey] = true
 		}
-		var deletingModel uint
-		if whole {
-			deletingModel = modelID
+	}
+	var deletingModel uint
+	if whole {
+		deletingModel = modelID
+	}
+	busy, err := uploading(tx, deletingModel, keys)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return Message("尚有新版本传输未结束，请先处理传输任务")
+	}
+	refs, err := references(tx, owner, true)
+	if err != nil {
+		return err
+	}
+	for _, v := range versions {
+		if versionID != 0 && v.ID != versionID {
+			continue
 		}
-		busy, err := uploading(tx, deletingModel, keys)
-		if err != nil {
+		if len(refs[fmt.Sprint(v.ID)]) > 0 {
+			return Message("运行中或已停止的实例仍在引用该模型版本")
+		}
+		var n int64
+		if err = tx.Model(&Review{}).Where("version_id = ? AND status IN ?", v.ID, activeReviewStates).Count(&n).Error; err != nil {
 			return err
 		}
-		if busy {
-			return Message("尚有新版本传输未结束，请先处理传输任务")
+		if n != 0 {
+			return Message("请先完成公开审核、重试或终止发布")
 		}
-		refs, err := references(tx, owner, true)
-		if err != nil {
+		if _, err := versionPath(m, v); err != nil {
 			return err
 		}
-		for _, v := range versions {
-			if versionID != 0 && v.ID != versionID {
-				continue
-			}
-			if len(refs[fmt.Sprint(v.ID)]) > 0 {
-				return Message("运行中或已停止的实例仍在引用该模型版本")
-			}
-			var n int64
-			if err = tx.Model(&Review{}).Where("version_id = ? AND status IN ?", v.ID, activeReviewStates).Count(&n).Error; err != nil {
+		if m.Visibility == "public" {
+			if err := tx.Model(&Review{}).Where("published_id = ? AND status = ?", v.ID, "published").Update("status", "removed").Error; err != nil {
 				return err
 			}
-			if n != 0 {
-				return Message("请先完成公开审核、重试或终止发布")
-			}
-			if _, err := versionPath(m, v); err != nil {
-				return err
-			}
-			if m.Visibility == "public" {
-				if err := tx.Model(&Review{}).Where("published_id = ? AND status = ?", v.ID, "published").Update("status", "removed").Error; err != nil {
-					return err
-				}
-			}
-			v.CleanupPool, v.CleanupOwner = m.Visibility, m.OwnerID
-			res := tx.Model(&v).Updates(map[string]any{"retired_id": v.ID, "cleanup_pool": v.CleanupPool, "cleanup_owner": v.CleanupOwner, "deleted_at": tx.NowFunc()})
-			if res.Error != nil || res.RowsAffected != 1 {
-				return ErrStorage
-			}
-			pending = append(pending, v)
 		}
-		if len(pending) == 0 {
-			return ErrDenied
+		v.CleanupPool, v.CleanupOwner = m.Visibility, m.OwnerID
+		res := tx.Model(&v).Updates(map[string]any{"retired_id": v.ID, "cleanup_pool": v.CleanupPool, "cleanup_owner": v.CleanupOwner, "deleted_at": tx.NowFunc()})
+		if res.Error != nil || res.RowsAffected != 1 {
+			return ErrStorage
 		}
-		if whole {
-			return tx.Delete(&m).Error
-		}
-		return nil
+		op.pending = append(op.pending, v)
+	}
+	if len(op.pending) == 0 {
+		return ErrDenied
+	}
+	if whole {
+		return tx.Delete(&m).Error
+	}
+	return nil
+}
+
+func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, uploading UploadCheck, expected ...uint) error {
+	var op removal
+	remove := func(tx *gorm.DB) error {
+		return op.retire(tx, owner, admin, modelID, versionID, uploading, expected...)
 	}
 	// Serialize with transfer submission so a new version cannot enter
 	// approval between the outstanding-task check and deleting the model.
@@ -286,7 +296,7 @@ func Remove(db *gorm.DB, owner uint, admin bool, modelID, versionID uint, upload
 	if err != nil {
 		return err
 	}
-	if !cleanupVersions(db.WithContext(context.WithoutCancel(db.Statement.Context)), pending) {
+	if !cleanupVersions(db.WithContext(context.WithoutCancel(db.Statement.Context)), op.pending) {
 		return Message("版本已下架，部分文件清理未完成，系统将自动重试")
 	}
 	return nil

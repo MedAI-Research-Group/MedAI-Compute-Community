@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -54,6 +55,20 @@ def progress(label, total, last, force=False):
         print(f"\r{label} {total / BLOCK:.1f} MiB", end="\n" if force else "", flush=True)
         return now
     return last
+
+
+def upload_progress(total, size, last, previous):
+    now = time.monotonic()
+    if now - last < 1 or total >= size:
+        return last, previous
+    speed = (total - previous) / (now - last)
+    minutes, seconds = divmod(math.ceil((size - total) / speed), 60)
+    hours, minutes = divmod(minutes, 60)
+    rate = (f"{speed / 2**20:.1f} MiB/s" if speed >= 2**20 else
+            f"{speed / 1024:.1f} KiB/s" if speed >= 1024 else f"{speed:.0f} B/s")
+    print(f"\r上传进度（含断点） {total / BLOCK:.1f} / {size / BLOCK:.1f} MiB · "
+          f"{rate} · 预计剩余 {hours:02}:{minutes:02}:{seconds:02}    ", end="", flush=True)
+    return now, total
 
 
 def scan(root):
@@ -117,14 +132,18 @@ def exchange(proc, line, items):
             or any(type(n) is not int or not 0 <= n <= info.st_size
                    for n, (_, _, info) in zip(offsets, items))):
         raise ValueError("未收到有效的上传许可和断点")
-    total, last = sum(offsets), 0
+    size = sum(info.st_size for _, _, info in items)
+    total = previous = resumed = sum(offsets)
+    last = time.monotonic()
     for (_, path, info), offset in zip(items, offsets):
         for data in blocks(path, info, offset):
             proc.stdin.write(data)
             total += len(data)
-            last = progress("上传进度（含断点）", total, last)
+            last, previous = upload_progress(total, size, last, previous)
     proc.stdin.flush()
     proc.stdin.close()
+    if previous > resumed:
+        print()
     progress("等待服务器校验，共", total, last, True)
     if reply(proc.stdout).get("status") != "done" or proc.wait() != 0:
         raise ValueError("SSH 未正常完成上传")

@@ -2,7 +2,9 @@
   <el-dialog v-model="visible" title="申请公开" width="min(500px, 94vw)" append-to-body
     :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy" @closed="emit('closed')">
     <strong>{{ name }} · {{ version.version }}</strong>
-    <p>管理员可核验所选版本的文件。审核通过后，公开副本可供全体成员只读挂载，私有原件和训练记录保持私有。</p>
+    <p>管理员可核验所选版本的文件。转为公开后，全体成员均可只读挂载，训练记录不会公开。</p>
+    <p><strong>发布成功后会移除该版本的私有原件。</strong>其他版本不受影响。发布失败时保留原件。</p>
+    <p v-if="version.instances?.length">此版本仍有实例挂载，请在发布前解除挂载。</p>
     <el-select v-if="versions.length > 1" v-model="versionId" aria-label="申请公开的版本" :disabled="busy">
       <el-option v-for="v in versions" :key="v.id" :value="v.id" :label="v.version" />
     </el-select>

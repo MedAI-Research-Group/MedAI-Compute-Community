@@ -417,16 +417,25 @@ test.describe('重提和取消', () => {
     expect(jobs[0].state).toBe('rejected')
   })
   test('暂停和继续同一服务器任务，取消需要确认', async ({ page }) => {
-    const job = { id: 66, ownerId: 1, state: 'running', name: '迁移', source: 'remote', kind: 'dataset', size: 7, received: 3 }
+    await page.clock.install()
+    const job = { id: 66, ownerId: 1, state: 'running', name: '迁移', source: 'remote', kind: 'dataset', size: 70000, received: 30000 }
     const actions = []
     await open(page, [job], (route, data) => {
       actions.push(data.action)
       job.state = { pause: 'paused', retry: 'running', cancel: 'cancelled' }[data.action]
       return ok(route, job)
     })
+    await expect(page.getByRole('article')).toContainText('正在测算传输速度')
+    job.received += 10000
+    await page.clock.fastForward(5100)
+    await expect(page.getByRole('article')).toContainText(/KB\/s · 预计剩余 \d+ 秒/)
     await button(page, '详情').click()
+    await expect(page.locator('.transfers .panel')).toContainText(/KB\/s · 预计剩余 \d+ 秒/)
     await button(page, '暂停').click()
+    await expect(page.getByText('已暂停', { exact: true })).toBeVisible()
+    await expect(page.getByText(/预计剩余/)).toHaveCount(0)
     await button(page, '继续传输').click()
+    await expect(page.getByText(/正在测算传输速度/)).toBeVisible()
     await expect(button(page, '暂停')).toBeVisible()
     await button(page, '取消传输').click()
     await button(page, '确定').click()

@@ -24,8 +24,12 @@ export async function upload(job, local, chunkSize, signal, progress) {
     while (offset < entry.size) {
       signal.throwIfAborted()
       const blob = local[file].slice(offset, offset + chunkSize)
+      const confirmed = total
       const result = await service.put(endpoint, blob, {
         params: { id, file, offset }, headers: { 'Content-Type': 'application/octet-stream' },
+        onUploadProgress: ({ loaded }) => {
+          if (total === confirmed) progress(confirmed, confirmed + loaded)
+        },
         signal, quiet: true, timeout: 600000
       })
       if (result.code !== 0) throw new Error(result.msg || '分片未确认')

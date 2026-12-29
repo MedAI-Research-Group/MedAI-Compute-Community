@@ -37,7 +37,7 @@
           <p v-if="quota.unlimited">资源库不设固定上限，上传受磁盘可用空间限制。文件大小包含历史版本。</p>
           <p v-else>文件大小包含历史版本。模型和数据集共用配额，磁盘占用还包括目录和临时文件。</p>
         </template>
-        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '上传和导入须经管理员批准。申请公开后，管理员可核验所选版本的文件。审核通过后发布公开副本，原件和训练记录保持私有。' }}</p>
+        <p>{{ visibility === 'public' ? '全体成员可只读挂载，不占用个人配额。' : '上传和导入须经管理员批准。所选版本转为公开后，私有库不再保留该版本。训练记录不会公开。' }}</p>
       </div>
       <el-button v-if="canManage" @click="transfer('workspace')">从工作目录导入</el-button>
     </div>
@@ -115,7 +115,7 @@
           <el-button v-if="canManage" @click="transfer('workspace', model)">从工作目录导入</el-button>
           <el-button v-if="canManage && model.visibility === 'private' && canPublish(version)"
             :disabled="loading || busy || !!applyingId" :loading="applyingId === version.id"
-            @click="submitApplication(model.name, version)">申请公开</el-button>
+            @click="apply(model, version)">申请公开</el-button>
         </div>
         <template v-if="canManage">
           <el-divider />
@@ -179,9 +179,8 @@ const matches = computed(() => models.value
 watch(model, item => { if (item) visibility.value = item.visibility })
 watch(versionId, () => { application.value = undefined })
 
-function apply(item) {
-  if (item.versions.length === 1) return submitApplication(item.name, item.versions[0])
-  application.value = { name: item.name, versions: item.versions.filter(canPublish) }
+function apply(item, selected) {
+  application.value = { name: item.name, versions: selected ? [selected] : item.versions.filter(canPublish) }
 }
 async function submitApplication(name, target) {
   if (applyingId.value || !canPublish(target)) return
@@ -245,7 +244,7 @@ async function remove(all) {
   const target = version.value
   const scope = all ? item.name + ' 的全部 ' + item.versions.length + ' 个版本' : item.name + ' · ' + target.version
   const size = all ? item.versions.reduce((sum, v) => sum + v.size, 0) : target.size
-  const impact = item.visibility === 'public' ? '删除后所有成员都无法再挂载所删内容。' : '已发布的公开副本不受影响。'
+  const impact = item.visibility === 'public' ? '删除后所有成员都无法再挂载所删内容，也不会恢复私有原件。' : '已发布的公开版本不受影响。'
   const ok = await ElMessageBox.confirm('将永久删除「' + scope + '」（' + displayBytes(size) + '）。' + impact, '确认删除', {
     type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消'
   }).catch(() => false)

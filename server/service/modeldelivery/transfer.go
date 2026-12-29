@@ -17,14 +17,14 @@ import (
 	"gorm.io/gorm"
 )
 
-func WithPublicSpace(ctx context.Context, size int64, publish func(context.Context, string) error) error {
+func WithPublicSpace(ctx context.Context, size int64, publish func(context.Context, string, lib.UploadCheck) error) error {
 	return transfer.WithPublicSpace(ctx, size, func(ctx context.Context) error {
 		scope, err := instance.TransferTarget(ctx, "public", 0, 0)
 		if err != nil {
 			return lib.ErrStorage
 		}
 		defer scope.Close()
-		return publish(ctx, scope.LibraryRoot())
+		return publish(ctx, scope.LibraryRoot(), Uploading)
 	})
 }
 

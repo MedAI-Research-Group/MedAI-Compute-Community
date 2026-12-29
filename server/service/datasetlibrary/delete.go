@@ -126,22 +126,7 @@ func (v Viewer) Delete(ctx context.Context, datasetID, versionID uint, confirmat
 			if op.impact.Confirmation != confirmation {
 				return errors.New("删除影响已变化，请重新确认")
 			}
-			if op.impact.Mounts != 0 || op.impact.Transfers != 0 || op.impact.Reviews != 0 {
-				return errors.New("存在挂载、进行中的传输或未结束的公开申请，无法删除")
-			}
-			result := tx.Model(&model.DatasetVersion{}).Where("id IN ?", op.ids).
-				Updates(map[string]any{"retired_id": gorm.Expr("id"), "deleted_at": tx.NowFunc()})
-			if result.Error != nil || result.RowsAffected != int64(len(op.ids)) {
-				return errUnavailable
-			}
-			if op.dataset.Visibility == model.DatasetPublic && tx.Model(&model.DatasetReview{}).
-				Where("public_version_id IN ? AND status = ?", op.ids, "approved").Update("status", "removed").Error != nil {
-				return errUnavailable
-			}
-			if op.whole && tx.Delete(&op.dataset).Error != nil {
-				return errUnavailable
-			}
-			return nil
+			return op.retire(tx)
 		})
 	})
 	if err != nil {
@@ -155,9 +140,46 @@ func (v Viewer) Delete(ctx context.Context, datasetID, versionID uint, confirmat
 	return nil
 }
 
+var errInUse = errors.New("存在挂载、进行中的传输或未结束的公开申请，无法删除")
+
+func (op removal) retire(tx *gorm.DB) error {
+	if op.impact.Mounts != 0 || op.impact.Transfers != 0 || op.impact.Reviews != 0 {
+		return errInUse
+	}
+	result := tx.Model(&model.DatasetVersion{}).Where("id IN ?", op.ids).
+		Updates(map[string]any{"retired_id": gorm.Expr("id"), "deleted_at": tx.NowFunc()})
+	if result.Error != nil || result.RowsAffected != int64(len(op.ids)) {
+		return errUnavailable
+	}
+	if op.dataset.Visibility == model.DatasetPublic && tx.Model(&model.DatasetReview{}).
+		Where("public_version_id IN ? AND status = ?", op.ids, "approved").Update("status", "removed").Error != nil {
+		return errUnavailable
+	}
+	if op.whole && tx.Delete(&op.dataset).Error != nil {
+		return errUnavailable
+	}
+	return nil
+}
+
 // A tombstone with a manifest is a durable request to finish reclaiming files.
 // Retry a bounded batch on the next visit even after a service restart.
 var cleanupLock sync.Mutex
+
+// A crash can leave the private files behind even when the owner never
+// visits the private library again. Only committed tombstones authorize cleanup.
+func retryPublicationCleanup(db *gorm.DB) {
+	moved := db.Model(&model.DatasetReview{}).Select("version_id").
+		Where("move_on_publish = ? AND status IN ?", true, []string{"approved", "removed"})
+	var versions []model.DatasetVersion
+	db.Unscoped().Select("id", "owner_id").Where("visibility = ? AND owner_id > 0 AND id IN (?)", model.DatasetPrivate, moved).
+		Where("deleted_at IS NOT NULL AND manifest IS NOT NULL AND COALESCE(in_place_path, '') = ''").
+		FindInBatches(&versions, 32, func(_ *gorm.DB, _ int) error {
+			for _, v := range versions {
+				_ = cleanup(db, model.Dataset{OwnerID: v.OwnerID, Visibility: model.DatasetPrivate}, []uint{v.ID})
+			}
+			return db.Statement.Context.Err()
+		})
+}
 
 func retryCleanup(db *gorm.DB, visibility model.DatasetVisibility, owner uint) {
 	var ids []uint
