@@ -266,7 +266,9 @@ test.describe('服务器来源', () => {
         jobs.push({ ...data, id: 2, state: 'pending', size: 7, ownerId: 1 })
         return ok(route, jobs[0])
       })
-      await page.goto('/#/layout/transfers?kind=' + kind + '&source=' + source + '&name=sample&version=3')
+      const target = new URLSearchParams({ kind, source, name: 'sample', version: '3' })
+      if (kind === 'dataset') target.set('resourceId', '8')
+      await page.goto('/#/layout/transfers?' + target)
       await expect(page.getByLabel('目标类型')).toHaveValue(kind)
       await page.getByLabel('来源范围').selectOption(String(id))
       await button(page, '浏览目录').click()
@@ -287,7 +289,7 @@ test.describe('服务器来源', () => {
       expect(actions.map(a => a.action)).toEqual(['browse', 'inspect', 'submit'])
       expect(actions[2]).toMatchObject({ source, sourceId: id, sourcePath: 'sample.zip', kind,
         ...(kind === 'workspace' ? { directoryId: 12, destination: 'archive/sample.zip' } : { version: '3' }),
-        ...(kind === 'dataset' ? { extract: true, expandedSize: 100 } : {}) })
+        ...(kind === 'dataset' ? { resourceId: '8', extract: true, expandedSize: 100 } : {}) })
     })
   }
 })
