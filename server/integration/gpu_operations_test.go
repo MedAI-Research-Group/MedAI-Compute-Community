@@ -1,7 +1,9 @@
 package integration
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -128,6 +130,40 @@ func TestGPUProbeWaitsForPostProbeSample(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGPURequestPause(t *testing.T) {
+	f := newFileFixture(t)
+	node := mockGPUNode(t, f)
+	_, member := f.memberLogin(t)(1)
+	req := service.GPUOperation{NodeID: node, ControlKey: strings.Repeat("0", 64), Action: "pause", Reason: "test"}
+	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, req), 7, nil)
+	req.ControlKey = fmt.Sprintf("%x", sha256.Sum256([]byte(verifyUUID)))
+	expectFileResponse(t, f.json("POST", gpuAdminPath, member, req), 7, nil)
+	check := func(paused bool, available int64, state string) {
+		t.Helper()
+		var nodes []service.GPUNode
+		expectFileResponse(t, f.call("GET", gpuAdminPath, f.admin, "", nil, nil), 0, &nodes)
+		for _, n := range nodes {
+			if n.ID != node || n.Available != available {
+				continue
+			}
+			for _, c := range n.Cards {
+				if c.UUID == verifyUUID && c.RequestsPaused == paused && c.State == state && !c.Isolated && c.Verification == "passed" {
+					return
+				}
+			}
+		}
+		t.Fatal(nodes)
+	}
+	check(false, 1, "available")
+	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, req), 0, nil)
+	check(true, 0, "paused")
+	req.Action = "resume"
+	expectFileResponse(t, f.json("POST", gpuAdminPath, member, req), 7, nil)
+	check(true, 0, "paused")
+	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, req), 0, nil)
+	check(false, 1, "available")
 }
 
 func TestGPUAdministrativeHold(t *testing.T) {

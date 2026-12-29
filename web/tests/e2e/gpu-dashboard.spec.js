@@ -1,5 +1,69 @@
 import { expect, metrics, signIn, test } from './fixtures.js'
 
+test('管理员逐卡暂停及恢复申请，保留占用者和闲置时间', async ({ page }) => {
+  const controlKey = 'a'.repeat(64)
+  const gpus = [0, 1].map(index => ({ index, name: 'NVIDIA L20', memoryUsedMiB: 0, memoryTotalMiB: 46068, utilizationPercent: 0 }))
+  const gpuStatus = {
+    0: { state: 'idle', owner: '成员甲', idleSeconds: 2100, idleCandidate: 'test', nodeId: 1, controlNode: 1, controlKey, requestsPaused: false },
+    1: { state: 'free', controlNode: 1, controlKey: 'b'.repeat(64) }
+  }
+  await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
+  await page.route('**/api/instance/gpuInventory', route => {
+    const request = route.request().postDataJSON()
+    expect(request).toMatchObject({ nodeId: 1, controlKey, action: gpuStatus[0].requestsPaused ? 'resume' : 'pause' })
+    gpuStatus[0].requestsPaused = request.action === 'pause'
+    return route.fulfill({ json: { code: 0 } })
+  })
+  await signIn(page)
+  const first = page.getByRole('article', { name: 'GPU 0' })
+  const toggle = first.getByRole('switch', { name: 'GPU 0 允许申请' })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await expect(first).toContainText('已暂停申请')
+  await expect(first).toContainText('成员甲')
+  await expect(first).toContainText('已闲置 35 分钟')
+  await expect(first.getByRole('button', { name: '申请使用' })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: 'GPU 1 允许申请' })).toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(first.getByRole('button', { name: '申请使用' })).toBeVisible()
+})
+
+test.describe('成员视图', () => {
+  test.use({ role: 'member' })
+  test('已暂停的卡不显示申请入口或管理开关', async ({ page }) => {
+    const gpus = [{ index: 0, name: 'NVIDIA L20', utilizationPercent: 0, memoryUsedMiB: 0 }]
+    const gpuStatus = { 0: { state: 'paused', requestsPaused: true } }
+    await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
+    await signIn(page)
+    const card = page.getByRole('article', { name: 'GPU 0' })
+    await expect(card).toContainText('管理员已暂停申请')
+    await expect(card.getByRole('switch')).toHaveCount(0)
+    await expect(card.getByRole('button')).toHaveCount(0)
+  })
+})
+
+test('分配和闲置分别计时，倒计时不提前开放申请', async ({ page }) => {
+  const gpus = [0, 1].map(index => ({ index, name: 'NVIDIA L20', memoryUsedMiB: 0,
+    memoryTotalMiB: 46068, utilizationPercent: 0, temperatureC: 31 }))
+  const gpuStatus = {
+    0: { state: 'occupied', owner: '成员甲', seconds: 7200, idleSeconds: 1080, idleWait: 720 },
+    1: { state: 'idle', owner: '成员乙', seconds: 10800, idleSeconds: 2100, idleCandidate: 'test', nodeId: 1 }
+  }
+  await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
+  await signIn(page)
+  const first = page.getByRole('article', { name: 'GPU 0' })
+  await expect(first).toContainText('已分配 2 小时')
+  await expect(first).toContainText('已闲置 18 分钟')
+  await expect(first).toContainText('距可申请约')
+  await expect(first.getByRole('button')).toHaveCount(0)
+  const second = page.getByRole('article', { name: 'GPU 1' })
+  await expect(second).toContainText('已闲置 35 分钟')
+  await expect(second).not.toContainText('自动归还')
+  await expect(second.getByRole('button', { name: '申请使用' })).toBeVisible()
+})
+
 test('宿主机预留显示原因和剩余时间，训练时不倒计时', async ({ page }) => {
   const gpus = [0, 1, 2].map(index => ({ index, name: 'NVIDIA L20', memoryUsedMiB: 0,
     memoryTotalMiB: 46068, utilizationPercent: 0, temperatureC: 31.5 }))

@@ -192,7 +192,7 @@ type gpuCapacity struct {
 // Only publish fixed categories. Node, proof, UUID and owner details stay private.
 func memberGPUCapacity(nodes []GPUNode) *gpuCapacity {
 	labels := map[string]string{
-		"allocated": "占用中", "external": "占用中", "reserved": "已预留",
+		"allocated": "占用中", "external": "占用中", "reserved": "已预留", "paused": "已暂停申请",
 		"unhealthy": "异常", "unknown": "状态待核", "checking": "复验中",
 		"unverified": "待验证", "expired": "已过期", "failed": "复验失败", "isolated": "已隔离",
 	}

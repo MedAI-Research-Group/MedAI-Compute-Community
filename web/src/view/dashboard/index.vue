@@ -30,7 +30,8 @@
         <p v-if="!metrics" class="summary">{{ unavailable ? '暂时无法读取 GPU 状态' : '正在读取 GPU 状态…' }}</p>
         <p v-else-if="!metrics.gpus.length" class="summary">暂未检测到独立 GPU（安装 NVIDIA 驱动后自动显示）</p>
         <GpuStatus v-else :gpus="metrics.gpus" :status="unavailable ? undefined : metrics.gpuStatus"
-          :can-queue="canQueue" :busy="queue?.busy" @apply="queue.open($event)" />
+          :admin="user.isAdmin" :pending-key="pendingKey" :can-queue="canQueue" :busy="queue?.busy"
+          @toggle="toggleRequests" @apply="queue.open($event)" />
       </section>
     </DefineGpuPanel>
     <GpuPanel v-if="!user.isAdmin" />
@@ -164,6 +165,7 @@ import { ElMessage } from 'element-plus'
 import ComputeUsage from '@/components/ComputeUsage.vue'
 import { getQuota } from '@/api/instance/computeQuota'
 import { getHostMetrics } from '@/api/hostMetrics'
+import service from '@/utils/request'
 import { displayBytes, percentage } from '@/utils/hostFormat'
 import { useUserStore } from '@/pinia/modules/user'
 import { copyText } from '@/utils/copyText'
@@ -196,6 +198,7 @@ const modes = [{ id: 'network', label: '流量' }, { id: 'disk', label: '磁盘 
 const labels = { running: '运行中', exited: '已停止', stopped: '已停止', created: '已创建', creating: '创建中', paused: '已暂停', failed: '创建失败', restarting: '重启中', dead: '异常' }
 
 const metrics = shallowRef(null)
+const pendingKey = ref('')
 const includeReserved = ref(false)
 const hasReservedSpace = computed(() => metrics.value?.disks?.some(disk => disk.allocation && !disk.unavailable))
 const ringLength = value => Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
@@ -322,12 +325,38 @@ async function refreshQuota() {
   }
 }
 
+async function toggleRequests(card) {
+  const { controlNode: nodeId, controlKey, index, requestsPaused } = card
+  if (!user.isAdmin || pendingKey.value || !controlKey || !nodeId) return
+  pendingKey.value = controlKey
+  try {
+    const { code } = await service({
+      url: '/instance/gpuInventory', method: 'post',
+      data: { nodeId, controlKey, action: requestsPaused ? 'resume' : 'pause',
+        reason: requestsPaused ? '仪表盘恢复显卡申请' : '仪表盘暂停显卡申请' }
+    })
+    if (code !== 0) return
+    currentRequest?.abort()
+    const status = metrics.value?.gpuStatus
+    if (status?.[index]?.controlKey === controlKey) {
+      const updated = { ...status[index], requestsPaused: !requestsPaused }
+      // Restoring admission does not prove that a previously paused card is free.
+      if (updated.state === 'paused' && requestsPaused) updated.state = 'updating'
+      metrics.value = { ...metrics.value, gpuStatus: { ...status, [index]: updated } }
+    }
+    ElMessage.success('GPU ' + index + (requestsPaused ? ' 已恢复申请，仍按原有条件分配' : ' 已暂停申请，当前任务不受影响'))
+  } finally {
+    pendingKey.value = ''
+  }
+}
+
 async function refresh() {
   if (currentRequest) return
   const request = new AbortController()
   currentRequest = request
   try {
     const response = await getHostMetrics(request.signal)
+    if (request.signal.aborted || pendingKey.value) return
     if (response.code !== 0) {
       unavailable.value = true
       return

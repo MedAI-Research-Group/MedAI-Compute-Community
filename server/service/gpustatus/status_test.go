@@ -95,8 +95,18 @@ func TestDashboardGPU(t *testing.T) {
 	if view(peer)["uuid-a"].State != "idle" {
 		t.Fatal("missing idle state")
 	}
+	snap.Devices["uuid-a"] = Device{State: "allocated", InstanceID: 10, Requestable: true, RequestsPaused: true, ControlKey: "device-key"}
+	if got := view(peer)["uuid-a"]; !got.RequestsPaused || got.ControlKey != "" || got.ControlNode != 0 || got.IdleCandidate != "" || got.IdleWait != nil || got.Owner != owner.NickName || got.IdleSeconds == nil {
+		t.Fatal("paused allocation must remain visible without application or management controls", got)
+	}
+	if got := view(admin)["uuid-a"]; got.ControlKey != "device-key" || got.ControlNode != 1 || got.IdleCandidate != "" || !got.RequestsPaused {
+		t.Fatal("admin must be able to resume a paused allocation", got)
+	}
 	snap.Devices["uuid-a"] = Device{State: "allocated", InstanceID: 10, Requestable: true, NeedsVerification: true}
 	candidate := view(peer)["uuid-a"]
+	if candidate.IdleSeconds == nil || *candidate.IdleSeconds != 1800 || candidate.IdleWait != nil || view(other)["uuid-a"].IdleSeconds != nil {
+		t.Fatal("idle duration missing or disclosed outside the workspace", candidate)
+	}
 	if candidate.IdleHint != "验证已过期，可先申请，归还后自动复验" || view(other)["uuid-a"].IdleHint != "" {
 		t.Fatal("verification notice must be scoped to eligible peers")
 	}
@@ -121,7 +131,7 @@ func TestDashboardGPU(t *testing.T) {
 	}
 	busy, zeroInt := 1, 0
 	changed := ByIndex([]hostmetrics.GPU{{UUID: "uuid-a", UtilizationPercent: &busy, MemoryUsedMiB: &zeroInt}}, view(peer))[0]
-	if changed.IdleCandidate != "" || changed.IdleHint != "" || changed.State != "occupied" {
+	if changed.IdleCandidate != "" || changed.IdleHint != "" || changed.State != "occupied" || changed.IdleSeconds != nil || changed.IdleWait != nil {
 		t.Fatal("new telemetry must revoke the idle application", changed)
 	}
 	snap.PrivatePools = map[uint]bool{peer.ID: true}
@@ -163,6 +173,10 @@ func TestDashboardGPU(t *testing.T) {
 	}
 	check(db.Delete(&readings[10]).Error)
 	check(snap.MeasureIdle(db))
+	short := view(peer)["uuid-a"]
+	if short.IdleSeconds == nil || *short.IdleSeconds != 270 || short.IdleWait == nil || *short.IdleWait != 1530 || short.IdleCandidate != "" || view(owner)["uuid-a"].IdleWait != nil {
+		t.Fatal("incorrect countdown after an interruption", short)
+	}
 	if view(peer)["uuid-a"].State != "occupied" {
 		t.Fatal("sampling gap counted as idle")
 	}
@@ -185,6 +199,22 @@ func TestDashboardGPU(t *testing.T) {
 	snap.At = now.Add(-time.Minute)
 	if view(peer) != nil {
 		t.Fatal("stale inventory")
+	}
+}
+
+func TestDashboardDurationHistory(t *testing.T) {
+	now := time.Now().UTC()
+	start := now.Add(-2 * time.Hour)
+	prev := Snapshot{NodeID: 1, At: now.Add(-30 * time.Second), Devices: map[string]Device{"a": {State: "available", ObservedSince: start}}, quiet: map[uint]quietPeriod{1: {start, now.Add(-time.Minute), "run", false}}}
+	next := Snapshot{NodeID: 1, At: now, Devices: map[string]Device{"a": {State: "available"}}, quiet: map[uint]quietPeriod{1: {now.Add(-31 * time.Minute), now, "run", true}}}
+	next.TrackDurations(&prev)
+	if next.Devices["a"].ObservedSince != start || next.quiet[1].start != start || next.IdleRun(1) != "" {
+		t.Fatal("display continuity must not grant admission")
+	}
+	next.At = now.Add(time.Minute)
+	next.TrackDurations(&prev)
+	if next.Devices["a"].ObservedSince != next.At {
+		t.Fatal("stale free observation reused")
 	}
 }
 

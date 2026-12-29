@@ -305,6 +305,7 @@ func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeN
 					c := &r.cards[i]
 					if strings.EqualFold(control.UUID, c.UUID) {
 						ApplyGPUControl(c, control.Isolated, control.Probe, control.Reason)
+						c.RequestsPaused = control.RequestsPaused
 						c.probeAttempt, c.probeStarted = control.Attempt, control.StartedAt
 						c.verifiedAttempt = control.VerifiedAttempt
 						c.ProbeFailure = control.Failure
@@ -383,21 +384,23 @@ func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeN
 	}
 
 	for _, r := range remaining {
-		if len(r.owners) == 0 {
-			continue
-		}
 		for i := range r.cards {
 			c := &r.cards[i]
 			if c.State != "available" {
 				continue
 			}
-			if _, ok := r.owners[c.UUID]; !ok {
+			if _, ok := r.owners[c.UUID]; len(r.owners) > 0 && !ok {
 				c.State, c.Reason = "unknown", "GPU 归属未匹配，请管理员核对设备 UUID"
 			} else if h, ok := r.holds[c.UUID]; ok {
 				c.State, c.Reason = "reserved", "收回中，等待核实设备释放"
 				if h.Status == "held" {
-					c.State, c.Reason = "held", "贡献者专属预留"
+					c.Reason = "贡献者专属预留"
+					if !c.RequestsPaused {
+						c.State = "held"
+					}
 				}
+			} else if c.RequestsPaused {
+				c.State, c.Reason = "paused", "管理员已暂停申请"
 			}
 		}
 	}

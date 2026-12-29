@@ -69,7 +69,7 @@
 import { ref } from 'vue'
 import service from '@/utils/request'
 
-const labels = { available: '可分配', allocated: '已分配', reserved: '临时保留', external: '外部占用', unknown: '待核', unhealthy: '异常',
+const labels = { available: '可分配', paused: '已暂停申请', allocated: '已分配', reserved: '临时保留', external: '外部占用', unknown: '待核', unhealthy: '异常',
   passed: '已通过', expired: '已过期', failed: '复验失败', checking: '复验中', unverified: '待验证', isolated: '已隔离' }
 const titles = { isolate: '隔离设备', verify: '单卡复验', release: '解除隔离' }
 const hints = {

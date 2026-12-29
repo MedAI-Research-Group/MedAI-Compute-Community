@@ -45,7 +45,11 @@ func (*InstanceApi) GPUInventory(c *gin.Context) {
 			return
 		}
 		c.Set("gpuNode", in.NodeID)
-		c.Set("gpuDevice", in.UUID)
+		if in.ControlKey != "" {
+			c.Set("gpuDevice", in.ControlKey)
+		} else {
+			c.Set("gpuDevice", in.UUID)
+		}
 		if err := instance.ChangeGPU(c.Request.Context(), utils.GetUserID(c), in); err != nil {
 			c.Set("operationFailed", true)
 			response.FailWithMessage(err.Error(), c)

@@ -37,8 +37,12 @@ func applyHostHolds(db *gorm.DB, nodes map[int64]*nodeResources) error {
 			continue
 		}
 		c.HostReason, c.HostUntil = h.Reason, h.Until
+		c.hostPhase = h.Phase
 		if h.Phase != "pending" && time.Since(h.SampledAt) > maxGap {
+			c.hostPhase = "stale"
 			c.HostReason, c.HostUntil = "预留中 · 等待恢复显卡监测", time.Time{}
+		} else if h.Phase == "running" && h.Reason == "显卡仍有活动 · 等待确认闲置" {
+			c.hostPhase = "busy"
 		}
 		// Old bindings remain visible while waiting. Even the original owner
 		// cannot rebind the UUID through an exclusion, preview or explicit choice.

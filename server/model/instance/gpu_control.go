@@ -7,6 +7,7 @@ import "time"
 type GPUControl struct {
 	NodeID              uint   `gorm:"primaryKey;autoIncrement:false"`
 	UUID                string `gorm:"primaryKey;size:40"`
+	RequestsPaused      bool   `gorm:"not null;default:false"`
 	Isolated            bool
 	Reason              string
 	Probe               string

@@ -36,7 +36,7 @@ func automaticProbeDue(c *GPUCard, now time.Time) bool {
 	switch c.State {
 	case "expired", "unverified", "failed":
 		return true
-	case "available":
+	case "available", "paused":
 		return c.Proof != nil && !now.Before(c.Proof.PassedAt.Add(12*time.Hour))
 	}
 	return false
@@ -113,7 +113,7 @@ func RunGPUChecks(ctx context.Context, clock func() time.Time) error {
 				continue
 			}
 			op := GPUOperation{NodeID: node.ID, UUID: c.UUID, Action: "verify", Reason: "自动复验 · " + c.Reason}
-			if c.State == "available" {
+			if c.State == "available" || c.State == "paused" {
 				routine = append(routine, op)
 			} else {
 				urgent = append(urgent, op)

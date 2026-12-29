@@ -11,6 +11,31 @@ import (
 	service "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 )
 
+func TestPausedGPURejectsStaleChoices(t *testing.T) {
+	f := newContentionFixture(t, 1)
+	a := f.members[0]
+	f.free(t, 2)
+	options := func() []service.GPUOption {
+		t.Helper()
+		var cards []service.GPUOption
+		path := fmt.Sprintf("/instance/gpuOptions?instanceId=%d", a.id)
+		expectFileResponse(t, f.call("GET", path, a.token, "", nil, nil), 0, &cards)
+		return cards
+	}
+	cards := options()
+	pick := cards[0].GPUChoice
+	pause := service.GPUOperation{NodeID: f.node, ControlKey: pick.Key, Action: "pause", Reason: "test"}
+	expectFileResponse(t, f.json("POST", gpuAdminPath, f.admin, pause), 0, nil)
+	if slices.ContainsFunc(options(), func(c service.GPUOption) bool { return c.Key == pick.Key }) {
+		t.Fatal("paused GPU still offered for new applications")
+	}
+	req := service.SwitchRequest{Action: "preview", GPUs: ptr(int64(1)), InstanceID: a.id, GPUChoices: []model.GPUChoice{pick}}
+	expectFileResponse(t, f.json("POST", "/instance/switchSpec", a.token, req), 7, nil)
+	f.change(t, a, service.QueueInput{Action: "join", RequestID: "paused", GPUs: 1, GPUChoices: req.GPUChoices}, 7)
+	req.GPUChoices = []model.GPUChoice{cards[1].GPUChoice}
+	expectFileResponse(t, f.json("POST", "/instance/switchSpec", a.token, req), 0, nil)
+}
+
 func TestGPUChoicesPreviewAndQueue(t *testing.T) {
 	f := newContentionFixture(t, 2)
 	a, b := f.members[0], f.members[1]

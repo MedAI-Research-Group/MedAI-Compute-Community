@@ -133,8 +133,14 @@ func prepareQueue(ctx context.Context, db *gorm.DB, r *model.GPURequest, in Queu
 		return errors.New("GPU 健康或容器引擎尚未通过核验")
 	}
 	if r.GPUChoices != nil {
-		if _, err := capacity.resolveChoices(r.GPUChoices, r.GPUs); err != nil {
+		ids, err := capacity.resolveChoices(r.GPUChoices, r.GPUs)
+		if err != nil {
 			return err
+		}
+		for _, id := range ids {
+			if capacity.card(id).RequestsPaused {
+				return errors.New("管理员已暂停该显卡的申请，请重新选卡")
+			}
 		}
 	}
 	if in.training && r.GPUs == 2 {

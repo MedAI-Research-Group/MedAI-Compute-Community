@@ -134,11 +134,19 @@ func refreshDashboardLocked(ctx context.Context) error {
 			}
 			requestable := sharingErr == nil && policyErr == nil && n.Reason == "" && pool.eligible(c.UUID, 0, false) &&
 				!slices.Contains(policy.ExemptIDs, c.instanceID) && idlePublicCard(c)
-			snapshot.Devices[c.UUID] = gpustatus.Device{State: state, InstanceID: c.instanceID, Requestable: requestable, NeedsVerification: c.Verification == "expired", HostReason: c.HostReason, HostUntil: c.HostUntil}
+			hint := map[string]string{"expired": "显卡验证已过期，等待复验", "unverified": "等待设备验证", "isolated": "设备已隔离", "unhealthy": "设备健康检查异常"}[state]
+			snapshot.Devices[c.UUID] = gpustatus.Device{
+				ControlKey: gpuChoiceID(c.UUID), RequestsPaused: c.RequestsPaused,
+				State: state, InstanceID: c.instanceID, Requestable: requestable,
+				NeedsVerification: c.Verification == "expired", UnavailableHint: hint,
+				HostReason: c.HostReason, HostUntil: c.HostUntil, HostPhase: c.hostPhase,
+				Contributed: owners[c.UUID].OwnerID != 0,
+			}
 		}
 	}
 	if snapshot != nil {
 		err = snapshot.MeasureIdle(global.GVA_DB.WithContext(ctx))
+		snapshot.TrackDurations(dashboardGPUs.Load())
 	}
 	dashboardGPUs.Store(snapshot)
 	return err

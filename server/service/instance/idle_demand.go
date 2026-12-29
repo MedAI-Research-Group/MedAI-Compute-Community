@@ -36,7 +36,7 @@ func (cap *nodeResources) idleCardFor(device string, instanceID uint) *GPUCard {
 func idlePublicCard(c GPUCard) bool {
 	// An expired, previously successful check permits a request only. The
 	// normal inventory still excludes the card from every actual allocation.
-	return c.HostReason == "" && c.State == "allocated" && c.instanceID != 0 && c.Health == "正常" && !c.Isolated &&
+	return !c.RequestsPaused && c.HostReason == "" && c.State == "allocated" && c.instanceID != 0 && c.Health == "正常" && !c.Isolated &&
 		c.Probe == "" && c.Utilization == 0 && c.UsedMiB == 0 &&
 		(c.Engine || c.Verification == "expired" && c.matchesVerifiedAttempt() && GPUChecksEnabled())
 }

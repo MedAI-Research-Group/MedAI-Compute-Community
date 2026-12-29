@@ -62,7 +62,7 @@ func probeIdle(r *nodeResources, c *GPUCard) bool {
 		return false
 	}
 	switch c.State {
-	case "available", "isolated", "expired", "unverified", "failed", "checking":
+	case "available", "paused", "isolated", "expired", "unverified", "failed", "checking":
 		return true
 	}
 	return false
@@ -90,7 +90,7 @@ func beginProbe(ctx context.Context, actor uint, in GPUOperation) (GPUProbeReque
 		req.Previous = c.Proof.Attempt
 	}
 	control := model.GPUControl{NodeID: in.NodeID, UUID: strings.ToLower(c.UUID), Isolated: c.Isolated, Reason: c.IsolationReason, Probe: "checking", StartedAt: gpuNow(ctx), Attempt: req.Attempt,
-		ConsecutiveFailures: c.ConsecutiveFailures, Failure: c.ProbeFailure}
+		RequestsPaused: c.RequestsPaused, ConsecutiveFailures: c.ConsecutiveFailures, Failure: c.ProbeFailure}
 	event := model.GPUControlEvent{Actor: actor, NodeID: in.NodeID, UUID: c.UUID, Reason: in.Reason, Action: "verify", Result: "checking", Attempt: req.Attempt}
 	return req, saveControl(global.GVA_DB.WithContext(ctx), &control, event)
 }

@@ -24,6 +24,12 @@ const (
 )
 
 type Device struct {
+	ControlKey        string
+	RequestsPaused    bool
+	ObservedSince     time.Time
+	HostPhase         string
+	Contributed       bool
+	UnavailableHint   string
 	HostReason        string
 	HostUntil         time.Time
 	State             string
@@ -40,19 +46,37 @@ type Snapshot struct {
 	Devices      map[string]Device
 	PrivatePools map[uint]bool
 	idle         map[uint]string
+	quiet        map[uint]quietPeriod
+}
+
+type quietPeriod struct {
+	start, last time.Time
+	run         string
+	lowerBound  bool
 }
 
 // Status is the only per-card object exposed to clients.
 type Status struct {
-	HostReason    string `json:"hostReason,omitempty"`
-	HostSeconds   *int64 `json:"hostSeconds,omitempty"`
-	State         string `json:"state"`
-	Previous      string `json:"previous,omitempty"`
-	Owner         string `json:"owner,omitempty"`
-	Seconds       *int64 `json:"seconds,omitempty"`
-	IdleCandidate string `json:"idleCandidate,omitempty"`
-	IdleHint      string `json:"idleHint,omitempty"`
-	NodeID        uint   `json:"nodeId,omitempty"`
+	ControlKey      string `json:"controlKey,omitempty"`
+	ControlNode     uint   `json:"controlNode,omitempty"`
+	RequestsPaused  bool   `json:"requestsPaused,omitempty"`
+	ObservedSeconds *int64 `json:"observedSeconds,omitempty"`
+	IdleSeconds     *int64 `json:"idleSeconds,omitempty"`
+	IdleLowerBound  bool   `json:"idleLowerBound,omitempty"`
+	IdleWait        *int64 `json:"idleWait,omitempty"`
+	HostPhase       string `json:"hostPhase,omitempty"`
+	HostAccount     string `json:"hostAccount,omitempty"`
+	Contributed     bool   `json:"contributed,omitempty"`
+	UnavailableHint string `json:"unavailableHint,omitempty"`
+	HostReason      string `json:"hostReason,omitempty"`
+	HostSeconds     *int64 `json:"hostSeconds,omitempty"`
+	State           string `json:"state"`
+	Previous        string `json:"previous,omitempty"`
+	Owner           string `json:"owner,omitempty"`
+	Seconds         *int64 `json:"seconds,omitempty"`
+	IdleCandidate   string `json:"idleCandidate,omitempty"`
+	IdleHint        string `json:"idleHint,omitempty"`
+	NodeID          uint   `json:"nodeId,omitempty"`
 }
 
 // The fingerprint identifies an observation, never grants permission.
@@ -72,8 +96,10 @@ func (s *Snapshot) MeasureIdle(db *gorm.DB) error {
 		return err
 	}
 	s.idle = make(map[uint]string)
+	s.quiet = make(map[uint]quietPeriod)
 	var prev model.GPUReading
 	var start time.Time
+	var truncated bool
 	for _, r := range samples {
 		if r.AllocationID != prev.AllocationID || r.Run != prev.Run || r.At.Sub(prev.At) > maxGap {
 			start = time.Time{}
@@ -82,6 +108,12 @@ func (s *Snapshot) MeasureIdle(db *gorm.DB) error {
 			start = time.Time{}
 		} else if start.IsZero() {
 			start = r.At
+			truncated = r.AllocationID != prev.AllocationID && s.At.Sub(start) >= idleWindow+maxGap
+		}
+		if !start.IsZero() && s.At.Sub(r.At) <= maxGap {
+			s.quiet[r.AllocationID] = quietPeriod{start, r.At, r.Run, truncated}
+		} else {
+			delete(s.quiet, r.AllocationID)
 		}
 		if !start.IsZero() && r.At.Sub(start) >= idleWindow && s.At.Sub(r.At) <= maxGap {
 			s.idle[r.AllocationID] = r.Run
@@ -91,6 +123,32 @@ func (s *Snapshot) MeasureIdle(db *gorm.DB) error {
 		prev = r
 	}
 	return nil
+}
+
+// Extend display history across overlapping observations only. Admission
+// continues to use the independently verified 30-minute sample window.
+func (s *Snapshot) TrackDurations(previous *Snapshot) {
+	continuous := previous != nil && s.NodeID == previous.NodeID && !s.At.Before(previous.At) && s.At.Sub(previous.At) <= maxGap
+	for id, card := range s.Devices {
+		card.ObservedSince = s.At
+		if continuous {
+			old := previous.Devices[id]
+			if old.State == card.State && old.HostPhase == card.HostPhase && old.HostReason == card.HostReason && !old.ObservedSince.IsZero() {
+				card.ObservedSince = old.ObservedSince
+			}
+		}
+		s.Devices[id] = card
+	}
+	if !continuous {
+		return
+	}
+	for id, q := range s.quiet {
+		old, ok := previous.quiet[id]
+		if ok && q.lowerBound && q.run == old.run && !q.start.After(old.last) && old.start.Before(q.start) {
+			q.start, q.lowerBound = old.start, old.lowerBound
+			s.quiet[id] = q
+		}
+	}
 }
 
 type account struct {
@@ -124,7 +182,7 @@ func (s *Snapshot) DashboardView(db *gorm.DB, viewer *request.CustomClaims, now 
 				previous = "free"
 			case "allocated", "external":
 				previous = "occupied"
-			case "reserved", "checking", "failed":
+			case "reserved", "checking", "failed", "paused":
 				previous = card.State
 			case "unknown":
 				continue
@@ -188,7 +246,7 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 	group := accounts[viewer.BaseClaims.ID].WorkspaceID
 	result := make(map[string]Status, len(s.Devices))
 	for uuid, card := range s.Devices {
-		status := Status{State: "unavailable"}
+		status := Status{State: "unavailable", Contributed: card.Contributed, UnavailableHint: card.UnavailableHint}
 		a, found := active[uuid]
 		switch card.State {
 		case "available":
@@ -196,7 +254,7 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 			if found {
 				status.State = "unknown"
 			}
-		case "reserved", "external", "unknown", "checking", "failed":
+		case "reserved", "external", "unknown", "checking", "failed", "paused":
 			status.State = card.State
 		case "allocated":
 			status.State = "unknown"
@@ -208,15 +266,26 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 					seconds := int64(now.Sub(a.StartedAt) / time.Second)
 					status.Seconds = &seconds
 				}
+				visiblePeer := status.Seconds != nil && accounts[viewer.BaseClaims.ID].ID != 0 && owner.ID != 0 && owner.ExternalSub == a.OwnerSubject
+				if q, ok := s.quiet[a.ID]; ok && status.Seconds != nil && card.HostReason == "" {
+					seconds := int64(now.Sub(q.start) / time.Second)
+					status.IdleSeconds, status.IdleLowerBound = &seconds, q.lowerBound
+					if card.Requestable && visiblePeer && viewer.BaseClaims.ID != a.OwnerID && !s.PrivatePools[viewer.BaseClaims.ID] && s.IdleRun(a.ID) == "" {
+						wait := max(int64(0), int64(idleWindow/time.Second)-seconds)
+						status.IdleWait = &wait
+					}
+				}
 				if run := s.IdleRun(a.ID); run != "" {
 					status.State = "idle"
 					switch {
-					case status.Seconds == nil || accounts[viewer.BaseClaims.ID].ID == 0 || owner.ID == 0 || owner.ExternalSub != a.OwnerSubject:
+					case !visiblePeer:
 						// Fleet visibility alone does not validate the applicant or allocation.
 					case viewer.BaseClaims.ID == a.OwnerID:
 						status.IdleHint = "你已占用这张卡，可在实例管理中归还"
 					case s.PrivatePools[viewer.BaseClaims.ID]:
 						status.IdleHint = "贡献者账号使用自己的显卡池"
+					case card.Contributed:
+						status.IdleHint = "贡献卡按借用和收回规则分配"
 					case card.Requestable:
 						status.IdleCandidate = CandidateToken(a, run)
 						status.NodeID = s.NodeID
@@ -227,7 +296,15 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 				}
 			}
 		}
+		if !card.ObservedSince.IsZero() && (status.State == "free" || status.State == "external" || status.State == "reserved" || status.State == "checking" || status.State == "failed" || status.State == "unavailable" || status.State == "paused") {
+			seconds := int64(now.Sub(card.ObservedSince) / time.Second)
+			status.ObservedSeconds = &seconds
+		}
 		if card.HostReason != "" {
+			status.HostPhase = card.HostPhase
+			if admin {
+				status.HostAccount = "scj"
+			}
 			status.HostReason = card.HostReason
 			if !card.HostUntil.IsZero() {
 				left := max(int64(0), int64(card.HostUntil.Sub(now).Seconds()))
@@ -237,6 +314,13 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 				status.State = "occupied"
 				status.IdleCandidate, status.NodeID, status.IdleHint = "", 0, ""
 			}
+		}
+		if admin && card.ControlKey != "" {
+			status.ControlKey, status.ControlNode = card.ControlKey, s.NodeID
+		}
+		if card.RequestsPaused {
+			status.RequestsPaused = true
+			status.IdleWait, status.IdleCandidate, status.NodeID, status.IdleHint = nil, "", 0, ""
 		}
 		result[uuid] = status
 	}
@@ -253,6 +337,7 @@ func ByIndex(cards []hostmetrics.GPU, states map[string]Status) map[int]Status {
 			continue
 		}
 		if c.UtilizationPercent == nil || c.MemoryUsedMiB == nil || *c.UtilizationPercent != 0 || *c.MemoryUsedMiB != 0 {
+			status.IdleSeconds, status.IdleWait, status.IdleLowerBound = nil, nil, false
 			switch status.State {
 			case "updating":
 				if status.Previous == "free" {
@@ -260,6 +345,7 @@ func ByIndex(cards []hostmetrics.GPU, states map[string]Status) map[int]Status {
 				}
 			case "free":
 				status.State = "unknown"
+				status.ObservedSeconds = nil
 			case "idle":
 				status.State = "occupied"
 				status.IdleCandidate, status.NodeID, status.IdleHint = "", 0, ""

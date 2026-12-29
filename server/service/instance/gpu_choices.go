@@ -92,7 +92,7 @@ func GPUOptions(ctx context.Context, actor uint, admin bool, instanceID, nodeID 
 	r.forMember(owner, true)
 	options := make([]GPUOption, 0, len(r.cards))
 	for _, c := range r.cards {
-		if c.State == "ineligible" {
+		if c.State == "ineligible" || c.RequestsPaused {
 			continue
 		}
 		option := GPUOption{GPUChoice: c.choice(), Kind: "public", State: "unavailable"}
