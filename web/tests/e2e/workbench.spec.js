@@ -208,9 +208,9 @@ test.describe('training protection', () => {
 
 for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
   test.use({ role: 'member', viewport: { width, height: 844 }, isMobile: width === 390 })
-  test('按状态筛选、切换布局并记住选择', async ({ page }) => {
+  test('忽略旧列表偏好，始终以卡片展示并支持按状态筛选', async ({ page }) => {
     await page.addInitScript(() => {
-      if (!localStorage.getItem('medai-environment-layout')) localStorage.setItem('medai-environment-layout', 'single')
+      localStorage.setItem('medai-environment-layout', 'list')
     })
     const other = { ...sample, ID: 8, name: 'lung-seg', containerStatus: 'exited' }
     const card = await enter(page, sample, { otherRows: [other] })
@@ -219,7 +219,7 @@ for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
     await expect(rows).toHaveCount(2)
     await expect(card.locator('.track')).toHaveCount(4)
     await expect(rows.getByRole('button', { name: '切换规格' })).toHaveCount(2)
-    await expect(layout.getByRole('button', { name: '卡片式' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(layout).toHaveCount(0)
     await card.getByRole('button', { name: '更多操作', exact: true }).first().click()
     await expect(card.getByRole('button', { name: '释放显卡' })).toHaveCount(0)
     await page.getByRole('button', { name: '资源与工具' }).click()
@@ -235,18 +235,16 @@ for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
       const connect = await card.getByRole('button', { name: '连接', exact: true }).boundingBox()
       expect(Math.abs(start.y - connect.y)).toBeLessThan(1)
     }
-    await layout.getByRole('button', { name: '紧凑列表' }).click()
-    await expect(card.locator('.track')).toHaveCount(0)
     await expect(card.getByRole('button', { name: '切换规格' })).toBeEnabled()
     await page.getByRole('button', { name: '已停机 1' }).click()
     await expect(rows).toHaveCount(1)
     await expect(rows).toContainText('lung-seg')
     await page.getByRole('button', { name: '全部 2' }).click()
-    await expect(layout.getByRole('button', { name: '单实例' })).toHaveCount(0)
-    await page.reload()
-    await expect(layout.getByRole('button', { name: '紧凑列表' })).toHaveAttribute('aria-pressed', 'true')
-    await layout.getByRole('button', { name: '卡片式' }).click()
     await expect(rows).toHaveCount(2)
+    await page.reload()
+    await expect(layout).toHaveCount(0)
+    await expect(rows).toHaveCount(2)
+    await expect(card.locator('.track')).toHaveCount(4)
   })
   test('未配置目录配额时只显示实测用量', async ({ page }) => {
     const card = await enter(page, sample, { limitGiB: null })

@@ -100,13 +100,13 @@
         <el-button v-if="personalView" @click="batchMode = false">退出批量选择</el-button>
       </div>
       <template v-if="personalView">
-        <div v-if="filteredRows.length" role="table" aria-label="开发环境" class="environments" :class="layoutMode">
+        <div v-if="filteredRows.length" role="table" aria-label="开发环境" class="environments">
           <article v-for="row in filteredRows" :key="row.ID" class="medai-card environment" role="row">
             <div role="cell" class="environment-body">
               <el-checkbox v-if="userStore.isAdmin && batchMode" v-model="selectedIds" :value="row.ID"
                 :disabled="!canControl(row)" :aria-label="'选择 ' + row.name">选择</el-checkbox>
               <EnvironmentResources :row="row" :directory="directoryFor(row)" :limit-gi-b="workspaceLimit"
-                :compact="layoutMode === 'list'" :image="filterDataSource(dataSource.imageId, row.imageId) || '镜像待核对'"
+                :image="filterDataSource(dataSource.imageId, row.imageId) || '镜像待核对'"
                 @details="getDetails(row)" />
               <div class="environment-actions">
                 <EnvironmentTools :row="row" @refresh="getTableData" @files="workspaceInstance = $event" @terminal="openTerminalDialog"
@@ -138,10 +138,6 @@
         </div>
         <el-empty v-else-if="listLoaded" :description="total ? '本页没有符合条件的实例' : '暂无实例'" />
         <p v-else class="list-message" role="status">正在读取实例…</p>
-        <div v-if="!batchMode" class="layout-switch medai-segments" role="group" aria-label="实例布局">
-          <button v-for="mode in layouts" :key="mode.value" type="button" :aria-pressed="layoutMode === mode.value"
-            @click="layoutMode = mode.value">{{ mode.label }}</button>
-        </div>
       </template>
       <el-table v-else :key="instanceScope" ref="multipleTable" style="width: 100%" tooltip-effect="dark"
         :data="tableData" row-key="ID" @selection-change="handleSelectionChange">
@@ -888,7 +884,6 @@
 </template>
 
 <script setup>
-import { useStorage } from '@vueuse/core'
 import service from '@/utils/request'
 import ActionMenu from './ActionMenu.vue'
 import GPUQueue from './GPUQueue.vue'
@@ -1021,12 +1016,6 @@ const page = ref(1)
 const total = ref(0)
 const pageSize = ref(10)
 const tableData = ref([])
-const layouts = [
-  { value: 'cards', label: '卡片式' },
-  { value: 'list', label: '紧凑列表' }
-]
-const layoutMode = useStorage('medai-environment-layout', 'cards')
-if (!layouts.some(mode => mode.value === layoutMode.value)) layoutMode.value = 'cards'
 const quotaOpen = ref(false)
 const batchMode = ref(false)
 const selectedIds = ref([])
@@ -2200,30 +2189,18 @@ onUnmounted(() => {
 .environment-bar :deep(.menu-trigger) { margin-left: auto; background: transparent; border: 0; color: var(--medai-muted); padding: 0; font-size: 13px; }
 .status-filters small { color: var(--medai-muted); }
 .list-message { text-align: center; padding: 32px 0; color: var(--medai-muted); }
-.environments { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.environments.cards { grid-template-columns: repeat(auto-fit, minmax(min(100%,445px), 1fr)); }
-.cards .environment { display: grid; }
-.cards .environment-body { display: flex; flex-direction: column; }
-.cards .environment-actions { margin-top: auto; }
-.environment { padding: 22px 24px; container-type: inline-size; }
+.environments { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 445px), 1fr)); }
+.environment { display: grid; padding: 22px 24px; container-type: inline-size; }
 .environment:has(.menu-trigger[aria-expanded="true"]) { position: relative; z-index: 1; }
-.environment-body { min-width: 0; }
-.list { gap: 0; border: 1px solid var(--medai-border); border-radius: var(--medai-radius); }
-.list .environment { border: none; border-radius: 0; padding-block: 16px; background: transparent; }
-.list .environment + .environment { border-top: 1px solid var(--medai-border); }
-.list .environment-body { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
-.list .environment-body > :deep(.resources) { flex: 1 1 260px; }
-.list .environment-actions { margin-left: auto; }
-.layout-switch { display: flex; width: fit-content; margin: 22px auto 0; }
-.layout-switch button[aria-pressed=true] { background: var(--medai-action); color: var(--medai-action-text); }
+.environment-body { display: flex; flex-direction: column; min-width: 0; }
+.environment-actions { margin-top: auto; }
 @media (max-width: 900px) {
   .environment { padding: 18px; }
-  .environments.cards { gap: 12px; }
+  .environments { gap: 12px; }
 }
 @media (max-width: 600px) {
   .environment { padding: 15px; }
   .environment-bar { gap: 6px; }
-  .list .environment-actions { width: 100%; }
 }
 .account :deep(.usage) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
 .account :deep(.dimension) { padding: 12px; border: 1px solid var(--medai-border); border-radius: 14px; background: var(--medai-surface); }

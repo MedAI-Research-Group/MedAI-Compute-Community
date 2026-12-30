@@ -7,12 +7,11 @@
       <div class="identity">
         <strong v-if="detail">{{ row.name }}</strong>
         <button v-else type="button" @click="$emit('details')">{{ row.name }}</button>
-        <small v-if="compact && row.spec">{{ metrics.slice(0, 3).map(metric => metric.spec).join(' · ') }}</small>
-        <small v-else-if="image" :title="image">{{ image }}</small>
+        <small v-if="image" :title="image">{{ image }}</small>
       </div>
       <span class="status" :class="{ running }">{{ status }}</span>
     </header>
-    <div v-if="!compact" class="metrics">
+    <div class="metrics">
       <div v-for="metric in metrics" :key="metric.label" class="metric" :style="{ '--tone': metric.color }" :title="metric.hint">
         <small>{{ metric.label }} <span>{{ metric.percent == null ? metric.empty : metric.percent + '%' }}</span></small>
         <b>{{ metric.spec }}</b>
@@ -37,7 +36,7 @@ import { displayBytes, localDateTime } from '@/utils/hostFormat'
 
 const props = defineProps({
   row: { type: Object, required: true }, directory: Object, limitGiB: Number,
-  image: String, compact: Boolean, detail: Boolean
+  image: String, detail: Boolean
 })
 defineEmits(['details'])
 const running = computed(() => props.row.containerStatus === 'running')
