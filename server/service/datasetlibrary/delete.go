@@ -100,7 +100,8 @@ func (v Viewer) inspect(db *gorm.DB, datasetID, versionID uint) (removal, error)
 		// Initial deliveries have no resource ID. Keep the receipt mountable
 		// until the transfer controller acknowledges the new version.
 		_, delivering := slices.BinarySearch(op.ids, deliveryID(j.ID))
-		if delivering || op.whole && j.ResourceID == strconv.FormatUint(uint64(d.ID), 10) {
+		_, inherited := slices.BinarySearch(op.ids, j.BaseVersionID)
+		if delivering || inherited || op.whole && j.ResourceID == strconv.FormatUint(uint64(d.ID), 10) {
 			op.impact.Transfers++
 		}
 	}

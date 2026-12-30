@@ -65,7 +65,13 @@ func validateTarget(ctx context.Context, owner uint, admin bool, r *Request) err
 	if r.Visibility == "" {
 		r.Visibility = "private"
 	}
-	if r.Visibility != "private" && !(admin && r.Visibility == "public") {
+	if r.PublicRequest && !r.newPublicUpload() {
+		return errDenied
+	}
+	if r.Visibility != "private" && !(r.Visibility == "public" && (admin || r.newPublicUpload())) {
+		return errDenied
+	}
+	if r.BaseVersionID != 0 && (r.ResourceID == "" || r.Source != "local" || r.Kind == "workspace" || r.Extract || r.Visibility != "private") {
 		return errDenied
 	}
 	if r.Kind == "workspace" {
@@ -179,6 +185,12 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		rec.Job.transition(actor, "pending", "已提交申请，审批前不会传输文件")
 	}
 	save := func() error {
+		if r.PublicRequest && !rec.Job.authorized(ctx) {
+			return errDenied
+		}
+		if _, err := rec.Job.prepareBase(ctx); err != nil {
+			return err
+		}
 		if a, ok := libraries[r.Kind]; ok {
 			if _, err := a.plan(ctx, &rec.Job); err != nil {
 				if msg, ok := err.(TargetError); ok {
@@ -187,6 +199,7 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 				return errConflict
 			}
 		}
+		rec.Job.BaseFiles = nil
 		return rec.save(ctx)
 	}
 	if r.Kind == "dataset" || r.Kind == "model" {
@@ -266,6 +279,18 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		}
 		if j.State != "running" || !j.admitted() {
 			return Job{}, errState
+		}
+		if j.BaseVersionID != 0 {
+			if j.Received != j.Size {
+				return Job{}, errState
+			}
+			// Copying and verifying a large base must outlive the browser request.
+			j.transition(actor, "verifying", "正在合并并校验新版本，关闭页面不会中断任务")
+			if err := rec.save(ctx); err != nil {
+				return Job{}, err
+			}
+			notifyWorker()
+			return *j, nil
 		}
 		err = rec.finish(ctx)
 		return *j, err

@@ -16,6 +16,31 @@ import (
 
 const transferRoute = "/instance/transfers"
 
+func TestMemberPublicUploadApproval(t *testing.T) {
+	f := newFileFixture(t)
+	login := f.memberLogin(t)
+	_, member := login(1)
+	_, other := login(2)
+	for _, kind := range []string{"dataset", "model"} {
+		r := transfer.Request{Action: "submit", Source: "local", Kind: kind, Visibility: "public", PublicRequest: true, Name: "New library", Version: "v1", Reason: "sharing", Confirmed: true,
+			Files: []transfer.File{{Path: "sample.pt", Size: 3, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("abc")))}}}
+		j := f.transferAction(t, member, r)
+		if j.State != "pending" || j.ApprovedBy != 0 || !j.PublicRequest {
+			t.Fatal("expected public review")
+		}
+		for _, op := range []string{"start", "approve", "finish"} {
+			expectFileResponse(t, f.json("POST", transferRoute, member, transfer.Request{ID: j.ID, Action: op}), 7, nil)
+		}
+		expectFileResponse(t, f.call("GET", fmt.Sprintf("%s?id=%d", transferRoute, j.ID), other, "", nil, nil), 7, nil)
+		f.transferAction(t, member, transfer.Request{ID: j.ID, Action: "withdraw"})
+		r.ResourceID = "1"
+		expectFileResponse(t, f.json("POST", transferRoute, member, r), 7, nil)
+		r.ResourceID = ""
+		r.Source = "ssh"
+		expectFileResponse(t, f.json("POST", transferRoute, member, r), 7, nil)
+	}
+}
+
 func TestTransferCenterPublications(t *testing.T) {
 	f := newFileFixture(t)
 	login := f.memberLogin(t)

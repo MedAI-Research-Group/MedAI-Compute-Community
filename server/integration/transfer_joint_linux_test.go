@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
@@ -237,5 +239,77 @@ for name, digest in zip(sys.argv[1::2], sys.argv[2::2]):
     else:
         raise RuntimeError("writable resource: " + name)
 `, datasetDir+"/cases.bin", datasetHash, modelDir+"/nested/weights.ckpt", modelHash)
+	t.Run("append to mounted dataset and model", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); transfer.Run(ctx) }()
+		defer func() { cancel(); <-stopped }()
+		body := []byte("new annotation")
+		for _, item := range []struct {
+			kind, original string
+			resource, base uint
+		}{
+			{"dataset", "cases.bin", d.Datasets[0].ID, d.Datasets[0].Versions[0].ID},
+			{"model", "nested/weights.ckpt", m[0].ID, m[0].Versions[0].ID},
+		} {
+			r := transfer.Request{Action: "submit", Source: "local", Kind: item.kind, Visibility: "private", Name: "Synthetic", Reason: "append", Confirmed: true,
+				Version: "v2", ResourceID: fmt.Sprint(item.resource), BaseVersionID: item.base,
+				Files: []transfer.File{{Path: item.original, Size: int64(len(body)), SHA256: fmt.Sprintf("%x", sha256.Sum256(body))}}}
+			expectFileResponse(t, f.json("POST", transferRoute, member, r), 7, nil)
+			r.Files[0].Path = "extras/info.txt"
+			expectFileResponse(t, f.json("POST", transferRoute, outsider, r), 7, nil)
+			j := f.transferAction(t, member, r)
+			approved := f.transferAction(t, admin, transfer.Request{ID: j.ID, Action: "approve"})
+			if approved.BaseCount != 1 || approved.BaseSize == 0 || approved.Reserved != approved.BaseSize+int64(len(body)) || len(approved.BaseFiles) != 0 {
+				t.Fatal("incorrect append reservation")
+			}
+			f.transferAction(t, member, transfer.Request{ID: j.ID, Action: "start"})
+			url := fmt.Sprintf("%s?id=%d&file=0&offset=0", transferRoute, j.ID)
+			expectFileResponse(t, f.call("PUT", url, member, "application/octet-stream", bytes.NewReader(body), nil), 0, nil)
+			f.transferAction(t, member, transfer.Request{ID: j.ID, Action: "finish"})
+			deadline := time.Now().Add(15 * time.Second)
+			for {
+				result, err := transfer.Get(ctx, owner, false, j.ID)
+				if err != nil || result.State == "failed" || time.Now().After(deadline) {
+					t.Fatalf("%s append: %s %s %v", item.kind, result.State, result.Message, err)
+				}
+				if result.State == "done" {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		after, models := catalog(member)
+		if len(after.Datasets[0].Versions) != 2 || after.Datasets[0].Versions[0].FileCount != 2 || after.Datasets[0].Versions[1].FileCount != 1 ||
+			len(models[0].Versions) != 2 || len(models[0].Versions[0].Files) != 2 || len(models[0].Versions[1].Files) != 1 {
+			t.Fatal("append did not create independent versions")
+		}
+		dockerOutput(t, "exec", created.ContainerName, "sh", "-ec", "test ! -e "+datasetDir+"/extras/info.txt && test ! -e "+modelDir+"/extras/info.txt")
+	})
+	t.Run("member public uploads require approval before delivery", func(t *testing.T) {
+		expectFileResponse(t, f.json("PUT", "/instance/storageQuota", admin, map[string]any{"kind": "public", "ownerId": 0, "limitGiB": 1}), 0, nil)
+		data := []byte("public fixture")
+		for _, kind := range []string{"dataset", "model"} {
+			j := f.transferAction(t, member, transfer.Request{Action: "submit", Source: "local", Kind: kind, Visibility: "public", PublicRequest: true, Confirmed: true,
+				Name: "Shared", Version: "v1", Reason: "synthetic", Files: []transfer.File{{Path: "shared.pt", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}}})
+			send := func(code int) {
+				url := fmt.Sprintf("%s?id=%d&file=0&offset=0", transferRoute, j.ID)
+				expectFileResponse(t, f.call("PUT", url, member, "application/octet-stream", bytes.NewReader(data), nil), code, nil)
+			}
+			send(7)
+			f.transferAction(t, admin, transfer.Request{ID: j.ID, Action: "approve"})
+			f.transferAction(t, member, transfer.Request{ID: j.ID, Action: "start"})
+			send(0)
+			if done := f.transferAction(t, member, transfer.Request{ID: j.ID, Action: "finish"}); done.State != "done" {
+				t.Fatal(done.State)
+			}
+		}
+		var shared datasetlibrary.Library
+		expectFileResponse(t, f.call("GET", "/instance/datasetLibrary?visibility=public", outsider, "", nil, nil), 0, &shared)
+		_, models := catalog(outsider)
+		if len(shared.Datasets) != 1 || shared.Datasets[0].Name != "Shared" || len(models) != 1 || models[0].Name != "Shared" {
+			t.Fatal("public catalog mismatch")
+		}
+	})
 	expectFileResponse(t, f.call("DELETE", fmt.Sprintf("/instance/deleteInstance?ID=%d", created.ID), member, "", nil, nil), 0, nil)
 }

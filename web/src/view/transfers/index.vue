@@ -49,7 +49,9 @@
         <div><small>目标</small>{{ kinds[job.kind] }} · {{ job.kind === 'workspace' ? '#' + job.directoryId + ' ' + (job.destination || '指定落点') : (job.visibility === 'public' ? '公开' : '私有') + ' · ' + job.version }}</div>
         <div><small>提交时间</small>{{ localDateTime(job.submitted) }}</div>
         <div v-if="job.fileCount"><small>文件清单</small><span>{{ job.fileCount }} 个文件</span></div>
-        <div v-if="job.kind === 'dataset'"><small>入库方式</small>{{ job.extract ? '解压后入库' : '保留原文件' }}</div>
+        <div v-if="job.baseVersionId"><small>追加文件</small>保留原版 #{{ job.baseVersionId }} 的 {{ job.baseCount }} 个文件，新版约 {{ displayBytes(job.baseSize + job.size) }}</div>
+        <div v-else-if="job.resourceId"><small>入库方式</small>完整新版</div>
+        <div v-else-if="job.kind === 'dataset'"><small>入库方式</small>{{ job.extract ? '解压后入库' : '保留原文件' }}</div>
         <div v-if="job.extract"><small>解压上限</small>{{ displayBytes(job.expandedSize) }}</div>
         <div v-if="job.expiresAt"><small>进度保留至</small>{{ localDateTime(job.expiresAt) }}</div>
       </div>
@@ -65,6 +67,7 @@
       <p v-if="job.description">{{ job.description }}</p>
       <p v-if="job.reason">用途&emsp;{{ job.reason }}</p>
       <p v-if="job.confirmed" class="hint">申请人已确认使用授权和脱敏要求。</p>
+      <p v-if="job.publicRequest" class="hint">申请直接上传到公开库。批准并完成入库后，全体成员可见。</p>
       <p v-if="job.priorId">关联申请 <button @click="detail(job.priorId)">#{{ job.priorId }}</button></p>
       <p v-if="job.rejection" role="alert">驳回原因&emsp;{{ job.rejection }}</p>
       <details v-if="job.files?.length"><summary>查看文件清单（{{ job.files.length }}）</summary>
@@ -86,7 +89,7 @@
           <template v-if="!uploading">
             <p v-if="matched">已核对原文件，准备就绪。</p>
             <p v-else>请选择创建任务时的原文件或文件夹，平台将核对摘要。</p>
-            <LocalFiles :folder="!!job.folder" @select="select" />
+            <LocalFiles :folder="!!job.folder" :multiple="!!job.folder && job.kind !== 'workspace'" @select="select" />
             <p v-if="chosen && !matched" role="alert">所选内容与文件清单不符，请重新选择。</p>
             <button class="primary" :disabled="!matched || busy" @click="start">
               {{ job.state === 'waiting' ? '开始上传' : job.state === 'failed' ? '重试' : '继续上传' }}
@@ -130,7 +133,7 @@ import PublicationProgress from './PublicationProgress.vue'
 import SourceGrants from './SourceGrants.vue'
 import LocalFiles from './LocalFiles.vue'
 import SshUpload from './SshUpload.vue'
-import { request, sources, kinds, states, progressValue, spaceMessage, publicationRoute } from './transfer'
+import { request, sources, kinds, states, progressValue, spaceMessage, publicationRoute, takeSelection } from './transfer'
 import { match, upload } from './upload'
 import { sampleRate, transferTiming } from './transferRate'
 
@@ -236,6 +239,8 @@ function show(q) {
   selectedId = q.publication ? undefined : Number(q.id) || undefined
   if (selectedId !== issued.value?.id) issued.value = undefined
   else if (issued.value) job.value = issued.value.job
+  const incoming = takeSelection(selectedId, user.userInfo.ID)
+  if (incoming) cache.set(selectedId, incoming)
   chosen.value = cache.get(selectedId)
   if (!selectedId && q.kind) create(q)
   refresh()

@@ -39,7 +39,8 @@ func delivery(ctx context.Context, j *transfer.Job) (lib.Delivery, error) {
 	}
 	d = lib.Delivery{
 		TaskID: j.ID, OwnerID: j.OwnerID, Name: j.Name, Version: j.Version, Description: j.Description, Source: j.Source,
-		Destination: j.Destination, Visibility: j.Visibility, Size: j.Size, ApprovedBy: j.ApprovedBy, Admin: account.AuthorityId == system.MedAIAdminAuthority,
+		Destination: j.Destination, Visibility: j.Visibility, Size: j.Size + j.BaseSize, ApprovedBy: j.ApprovedBy, Admin: account.AuthorityId == system.MedAIAdminAuthority,
+		PublicRequest: j.MemberPublicRequest(&account),
 	}
 	if j.ResourceID != "" {
 		id, err := strconv.ParseUint(j.ResourceID, 10, strconv.IntSize)
@@ -65,8 +66,9 @@ func bindTraining(ctx context.Context, j *transfer.Job, d *lib.Delivery) error {
 }
 
 func manifest(j *transfer.Job) []lib.File {
-	files := make([]lib.File, 0, len(j.Files))
-	for _, f := range j.Files {
+	inputs := j.LibraryFiles()
+	files := make([]lib.File, 0, len(inputs))
+	for _, f := range inputs {
 		files = append(files, lib.File{Path: f.Path, Size: f.Size, SHA256: f.SHA256})
 	}
 	return files
@@ -163,7 +165,8 @@ func Commit(ctx context.Context, j *transfer.Job) (uint, error) {
 func Uploading(db *gorm.DB, modelID uint, taskKeys map[string]bool) (bool, error) {
 	id := fmt.Sprint(modelID)
 	return activeTransfers(db, func(j transfer.Job) bool {
-		return modelID != 0 && j.ResourceID == id || taskKeys[fmt.Sprintf("task-%d", j.ID)]
+		return modelID != 0 && j.ResourceID == id || taskKeys[fmt.Sprintf("task-%d", j.ID)] ||
+			j.BaseVersionID != 0 && taskKeys[fmt.Sprintf("version-%d", j.BaseVersionID)]
 	})
 }
 

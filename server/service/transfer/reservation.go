@@ -24,7 +24,7 @@ var (
 func specFor(r *Record) filemanager.TransferSpec {
 	j := &r.Job
 	library := j.Kind != "workspace"
-	return filemanager.TransferSpec{Key: r.Key, Destination: j.Destination, Files: j.Files,
+	return filemanager.TransferSpec{Key: r.Key, Destination: j.Destination, Files: j.LibraryFiles(),
 		Folder: j.Folder || library && !j.Extract, Extract: j.Extract, ExpandedSize: j.ExpandedSize, Library: library}
 }
 
@@ -55,7 +55,10 @@ func (j *Job) authorized(ctx context.Context) bool {
 	if u.AuthorityId == system.MedAIAdminAuthority {
 		return true
 	}
-	return j.Visibility != "public" && u.AuthorityId == system.MedAIMemberAuthority && u.ComputeRole == "member" && u.SessionVersion > 0
+	if j.Visibility == "public" {
+		return j.MemberPublicRequest(&u)
+	}
+	return u.AuthorityId == system.MedAIMemberAuthority && u.ComputeRole == "member" && u.SessionVersion > 0
 }
 
 func (j *Job) plan(ctx context.Context) error {
@@ -111,15 +114,12 @@ func available(ctx context.Context, kind string, owner uint, exclude uint) (int6
 	return min(quota, disk), dev, nil
 }
 
-func Space(ctx context.Context, owner uint, admin bool) (map[string]int64, map[string]string) {
+func Space(ctx context.Context, owner uint) (map[string]int64, map[string]string) {
 	reasons := map[string]string{}
 	result := map[string]int64{}
 	for _, kind := range []string{"workspace", "private", "public"} {
 		id := owner
 		if kind == "public" {
-			if !admin {
-				continue
-			}
 			id = 0
 		}
 		var err error
@@ -169,9 +169,13 @@ func (r *Record) checkCapacity(ctx context.Context) error {
 
 func (r *Record) reserve(ctx context.Context, actor uint) error {
 	j := &r.Job
+	if _, err := j.prepareBase(ctx); err != nil {
+		return err
+	}
 	if err := j.plan(ctx); err != nil {
 		return err
 	}
+	j.BaseFiles = nil // Do not rewrite the inherited manifest on every chunk.
 	if !j.clientUpload() {
 		if err := CheckSource(ctx, j); err != nil {
 			return err
@@ -181,7 +185,7 @@ func (r *Record) reserve(ctx context.Context, actor uint) error {
 	defer admission.Unlock()
 	// Temporary payload becomes the destination by rename. Extraction needs
 	// space for both the original archive and its bounded output.
-	j.Reserved = j.Size + j.ExpandedSize
+	j.Reserved = j.Size + j.ExpandedSize + j.BaseSize
 	r.Remaining = j.Reserved
 	if err := r.checkCapacity(ctx); err != nil {
 		return err

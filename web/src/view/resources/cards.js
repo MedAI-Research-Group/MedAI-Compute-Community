@@ -10,6 +10,11 @@ export function resourceCards(kind, data, visibility) {
     return {
       key: [kind, visibility || item.visibility, item.id].join(':'),
       name: item.name,
+      resourceId: String(item.id),
+      versionId: latest.id,
+      readyAt: Date.parse(latest.readyAt) || 0,
+      nextVersion: dataset ? 'v' + ((item.lastNumber || latest.number) + 1)
+        : /^v?\d+$/.test(latest.version) ? 'v' + (Number(latest.version.replace(/^v/, '')) + 1) : '',
       description: item.description,
       kind,
       label: dataset ? '数据集' : '模型权重',

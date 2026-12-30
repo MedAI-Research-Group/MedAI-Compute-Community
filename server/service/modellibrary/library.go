@@ -91,7 +91,7 @@ func (Review) TableName() string  { return "library_model_reviews" }
 type Delivery struct {
 	TaskID, OwnerID, ModelID, ApprovedBy                        uint
 	Name, Description, Version, Visibility, Source, Destination string
-	Verified, Admin                                             bool
+	Verified, Admin, PublicRequest                              bool
 	Size                                                        int64
 	Files                                                       []File
 	Training                                                    *checkpoint.Index
@@ -122,7 +122,7 @@ func validLabel(s string, max int) bool {
 }
 
 func (d Delivery) validate() error {
-	if d.OwnerID == 0 || d.Visibility != "private" && !(d.Visibility == "public" && d.Admin) {
+	if d.OwnerID == 0 || d.Visibility != "private" && !(d.Visibility == "public" && (d.Admin || d.PublicRequest && d.ModelID == 0 && d.Source == "local")) {
 		return ErrDenied
 	}
 	if !validLabel(d.Name, 160) || !validLabel(d.Version, 80) || utf8.RuneCountInString(d.Description) > 4000 {

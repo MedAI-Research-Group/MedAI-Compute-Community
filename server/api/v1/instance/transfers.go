@@ -50,6 +50,7 @@ func (*InstanceApi) Transfers(c *gin.Context) {
 
 // A reviewer may see application metadata, not the applicant's private tree.
 func transferView(j transfer.Job, actor uint, detail bool) transfer.Job {
+	j.BaseFiles, j.BaseDigest = nil, ""
 	if !detail {
 		j.Events = nil
 	}
@@ -81,6 +82,9 @@ func reviewDetail(j transfer.Job, actor uint) transferDetail {
 	}
 	h := sha256.New()
 	enc := json.NewEncoder(h)
+	if j.BaseVersionID != 0 {
+		_ = enc.Encode(j.BaseDigest)
+	}
 	for _, f := range j.Files {
 		f.Received = 0
 		_ = enc.Encode(f)
@@ -131,7 +135,7 @@ func transferList(c *gin.Context, actor uint, admin bool) (any, error) {
 	if global.GVA_DB.WithContext(ctx).Model(&model.WorkDirectory{}).Select("id", "name").Where("owner_id = ?", actor).Order("id").Find(&dirs).Error != nil {
 		return nil, errors.New("工作目录不可用")
 	}
-	space, reasons := transfer.Space(ctx, actor, admin)
+	space, reasons := transfer.Space(ctx, actor)
 	return gin.H{"jobs": jobs, "publications": publications, "sources": sources, "directories": dirs, "space": space, "spaceReasons": reasons, "chunkSize": transfer.ChunkSize, "ssh": jumpbox.Status()}, nil
 }
 

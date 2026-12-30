@@ -31,9 +31,11 @@ for (const role of ['member', 'legacy']) test.describe(role, () => {
     const categoryLink = cards.getByRole('link', { name: new RegExp('^' + action + '(数据集|模型)$') })
     await expect(categoryLink).toHaveCount(0)
     await cards.getByRole('button', { name: '数据集', exact: true }).click()
-    await expect(categoryLink).toHaveAttribute('href', '#/layout/datasets')
+    await expect(categoryLink).toHaveCount(0)
+    await expect(cards.getByRole('button', { name: '上传数据集' })).toHaveCount(role === 'member' ? 1 : 0)
     await cards.getByRole('button', { name: '模型', exact: true }).click()
-    await expect(categoryLink).toHaveAttribute('href', '#/layout/models')
+    await expect(categoryLink).toHaveCount(0)
+    await expect(cards.getByRole('button', { name: '追加文件' })).toHaveCount(role === 'member' ? 1 : 0)
     await cards.getByRole('button', { name: '刷新资源' }).click()
     await expect(cards.getByRole('article')).toHaveCount(1)
     await expect(cards.getByRole('link', { name: '分割网络' })).toBeVisible()
@@ -41,18 +43,53 @@ for (const role of ['member', 'legacy']) test.describe(role, () => {
   })
 })
 
-test('空资源库也可从分类进入对应的私有管理页', async ({ page }) => {
+test('资源范围常驻，空资源库可以直接发起公开或私有上传', async ({ page }) => {
   await signIn(page)
   await page.getByRole('link', { name: '资源库' }).click()
   const library = page.getByRole('region', { name: '资源库' })
   await expect(library.getByRole('status')).toHaveText('暂无就绪版本')
   await library.getByRole('button', { name: '数据集', exact: true }).click()
-  await library.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '可见范围' }) }).click()
-  await page.getByRole('option', { name: '私有', exact: true }).click()
-  await expect(library.getByRole('link', { name: '管理数据集' })).toHaveAttribute('href', '#/layout/datasets?visibility=private')
+  await library.getByRole('button', { name: '公开', exact: true }).click()
+  await library.getByRole('button', { name: '上传数据集' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: '公开', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await dialog.getByRole('button', { name: '私有', exact: true }).click()
+  await expect(dialog).toContainText('仅自己可见')
+  await dialog.getByRole('button', { name: '取消' }).click()
   await library.getByRole('button', { name: '模型', exact: true }).click()
-  await library.getByRole('link', { name: '管理模型' }).click()
-  await expect(page.getByRole('tab', { name: '私有模型' })).toHaveAttribute('aria-selected', 'true')
+  await expect(library.getByRole('button', { name: '上传模型' })).toBeVisible()
+})
+
+test.describe('成员追加文件', () => {
+  test.use({ role: 'member' })
+  test('只提交增量文件，完整新版不携带原版本', async ({ page }) => {
+    await page.route('**/api/instance/datasetLibrary?visibility=private', route => route.fulfill({
+      json: { code: 0, data: { datasets: [{ id: 8, name: '样本', lastNumber: 4, versions: [{ id: 91, number: 3, fileCount: 20, size: 1024 }] }] } }
+    }))
+    const submissions = []
+    await page.route('**/api/instance/transfers', async route => {
+      submissions.push(route.request().postDataJSON())
+      await route.fulfill({ json: { code: 7, msg: '测试保留表单' } })
+    })
+    await signIn(page)
+    await page.getByRole('link', { name: '资源库' }).click()
+    await page.getByRole('button', { name: '追加文件' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.locator('input[type=file]').first().setInputFiles({ name: 'new.csv', mimeType: 'text/csv', buffer: Buffer.from('abc') })
+    await expect(dialog).toContainText('新版共 21 个文件')
+    await dialog.locator('textarea').fill('研究')
+    for (const append of [true, false]) {
+      if (!append) await dialog.getByRole('button', { name: '上传完整新版' }).click()
+      await dialog.getByRole('checkbox').check()
+      await dialog.getByRole('button', { name: '提交申请' }).click()
+      await expect(dialog.getByRole('alert')).toContainText('测试保留表单')
+      await expect.poll(() => submissions.length).toBe(append ? 1 : 2)
+      const last = submissions.at(-1)
+      expect(last.baseVersionId).toBe(append ? 91 : undefined)
+      expect(last.version).toBe('v5')
+      expect(last.files.map(f => f.path)).toEqual(['new.csv'])
+    }
+  })
 })
 
 test('one unavailable library does not hide the other results', async ({ page }) => {

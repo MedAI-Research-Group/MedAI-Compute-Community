@@ -19,29 +19,31 @@ const retention = 7 * 24 * time.Hour
 type File = filemanager.TransferFile
 
 type Request struct {
-	ID           uint   `json:"id"`
-	Action       string `json:"action,omitempty"`
-	Kind         string `json:"kind"`
-	Visibility   string `json:"visibility"`
-	ResourceID   string `json:"resourceId,omitempty"`
-	Name         string `json:"name"`
-	Description  string `json:"description,omitempty"`
-	Version      string `json:"version"`
-	DirectoryID  uint   `json:"directoryId,omitempty"`
-	Destination  string `json:"destination,omitempty"`
-	Source       string `json:"source"`
-	SourceID     uint   `json:"sourceId,omitempty"`
-	SourcePath   string `json:"sourcePath,omitempty"`
-	Run          string `json:"run,omitempty"`
-	Digest       string `json:"digest,omitempty"`
-	IndexHash    string `json:"indexHash,omitempty"`
-	Files        []File `json:"files"`
-	Folder       bool   `json:"folder"`
-	Extract      bool   `json:"extract"`
-	ExpandedSize int64  `json:"expandedSize,omitempty"`
-	Reason       string `json:"reason"`
-	Confirmed    bool   `json:"confirmed"`
-	PriorID      uint   `json:"priorId,omitempty"`
+	ID            uint   `json:"id"`
+	Action        string `json:"action,omitempty"`
+	Kind          string `json:"kind"`
+	Visibility    string `json:"visibility"`
+	ResourceID    string `json:"resourceId,omitempty"`
+	BaseVersionID uint   `json:"baseVersionId,omitempty"`
+	PublicRequest bool   `json:"publicRequest,omitempty"`
+	Name          string `json:"name"`
+	Description   string `json:"description,omitempty"`
+	Version       string `json:"version"`
+	DirectoryID   uint   `json:"directoryId,omitempty"`
+	Destination   string `json:"destination,omitempty"`
+	Source        string `json:"source"`
+	SourceID      uint   `json:"sourceId,omitempty"`
+	SourcePath    string `json:"sourcePath,omitempty"`
+	Run           string `json:"run,omitempty"`
+	Digest        string `json:"digest,omitempty"`
+	IndexHash     string `json:"indexHash,omitempty"`
+	Files         []File `json:"files"`
+	Folder        bool   `json:"folder"`
+	Extract       bool   `json:"extract"`
+	ExpandedSize  int64  `json:"expandedSize,omitempty"`
+	Reason        string `json:"reason"`
+	Confirmed     bool   `json:"confirmed"`
+	PriorID       uint   `json:"priorId,omitempty"`
 	// Source registration only. These values are never copied into an application.
 	OwnerID uint   `json:"ownerId,omitempty"`
 	Label   string `json:"label,omitempty"`
@@ -58,6 +60,10 @@ type Event struct {
 
 type Job struct {
 	Request
+	BaseSize         int64             `json:"baseSize,omitempty"`
+	BaseCount        int               `json:"baseCount,omitempty"`
+	BaseDigest       string            `json:"baseDigest,omitempty"`
+	BaseFiles        []File            `json:"baseFiles,omitempty"`
 	Training         *checkpoint.Index `json:"training,omitempty"`
 	OwnerID          uint              `json:"ownerId"`
 	Owner            string            `json:"owner"`
@@ -118,6 +124,7 @@ func (j *Job) transition(actor uint, state, text string) {
 
 // List views must never fetch the stored manifest or event history.
 func summaryFor(j Job) (string, error) {
+	j.BaseFiles = nil
 	j.Files, j.Events, j.Training = nil, nil, nil
 	j.Description, j.SourcePath, j.Destination, j.Reason, j.Run, j.IndexHash, j.Digest = "", "", "", "", "", "", ""
 	raw, err := json.Marshal(j)

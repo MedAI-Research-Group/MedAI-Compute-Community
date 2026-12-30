@@ -145,7 +145,12 @@ func (r *Record) finish(ctx context.Context) error {
 		if !j.admitted() {
 			return r.end(ctx, 0, "expired", "保留期限已过，请重新申请")
 		}
-		if err = r.planAndVerify(ctx, s, spec); err != nil {
+		base, baseErr := j.prepareBase(ctx)
+		if baseErr != nil {
+			return r.failure(ctx, baseErr)
+		}
+		spec = specFor(r)
+		if err = r.planAndVerify(ctx, s, spec, base); err != nil {
 			return err
 		}
 		// A crash after rename can leave the database behind the filesystem.
@@ -208,12 +213,17 @@ func (r *Record) publish(ctx context.Context, s *filemanager.Scope, spec fileman
 	return nil
 }
 
-func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec filemanager.TransferSpec) error {
+func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec filemanager.TransferSpec, base string) error {
 	if err := r.Job.plan(ctx); err != nil {
 		return r.failure(ctx, err)
 	}
 	if err := r.checkCapacity(ctx); err != nil {
 		return r.failure(ctx, err)
+	}
+	if base != "" {
+		if err := s.StageLibraryBase(ctx, spec, base, len(r.Job.Files)); err != nil {
+			return r.failure(ctx, errors.New("无法复制原版本，请核对文件和可用空间后重试"))
+		}
 	}
 	if err := s.VerifyTransfer(ctx, spec); err != nil {
 		if errors.Is(err, filemanager.ErrTransferContent) {

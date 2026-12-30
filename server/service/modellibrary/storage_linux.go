@@ -230,6 +230,7 @@ func (op *removal) retire(tx *gorm.DB, owner uint, admin bool, modelID, versionI
 	for _, v := range versions {
 		if versionID == 0 || v.ID == versionID {
 			keys[v.TaskKey] = true
+			keys[fmt.Sprintf("version-%d", v.ID)] = true
 		}
 	}
 	var deletingModel uint

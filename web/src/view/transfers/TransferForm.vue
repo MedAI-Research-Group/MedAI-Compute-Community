@@ -7,11 +7,11 @@
       <section>
         <h3>01&emsp;选择来源</h3>
         <label>传输来源
-          <select v-model="draft.source" :disabled="!!draft.run" @change="changeSource">
+          <select v-model="draft.source" :disabled="!!draft.run || !!draft.baseVersionId" @change="changeSource">
             <option v-for="(name, key) in sources" :key="key" :value="key" :disabled="key === 'ssh' && fixedModel">{{ name }}</option>
           </select>
         </label>
-        <p v-if="!fixedModel && !draft.run && ['local', 'remote'].includes(draft.source)" class="hint">
+        <p v-if="!fixedModel && !draft.run && !draft.baseVersionId && ['local', 'remote'].includes(draft.source)" class="hint">
           数据在另一台 Linux 服务器上？
           <button type="button" @click="draft.source = 'ssh'; changeSource()">使用 SSH 直传</button>
           无需创建实例或配置远程来源。
@@ -22,7 +22,7 @@
           <p>先提交清单，管理员批准后自动上传。保留原文件和目录结构，压缩包不解压。</p>
           <p v-if="!overview.ssh?.running" role="alert">SSH 直传服务暂不可用，请稍后重试或联系管理员。</p>
         </div>
-        <LocalFiles v-else-if="draft.source === 'local'" @select="select" />
+        <LocalFiles v-else-if="draft.source === 'local'" :multiple="!workspace" @select="select" />
         <template v-else>
           <template v-if="draft.run">
             <p>历史训练模型，提交时将重新核对训练索引。</p>
@@ -87,8 +87,8 @@
           <label>相对落点<input v-model.trim="draft.destination" required placeholder="例如 results/best.pt"></label>
           <p class="hint">填写新文件名或新文件夹的完整相对路径，已有内容不会被覆盖。</p>
         </template>
-        <label v-else-if="user.isAdmin">存储范围
-          <select v-model="draft.visibility" :disabled="!!draft.resourceId || !!draft.run"><option value="private">私有</option><option value="public">公开</option></select>
+        <label v-else-if="user.isAdmin || canRequestPublic">存储范围
+          <select v-model="draft.visibility" @change="draft.confirmed = false" :disabled="!!draft.resourceId || !!draft.run"><option value="private">私有</option><option value="public">公开</option></select>
         </label>
         <label>{{ workspace ? '任务名称' : '资源名称' }}<input v-model.trim="draft.name" :readonly="!!draft.resourceId" required maxlength="100"></label>
         <template v-if="!workspace">
@@ -99,6 +99,8 @@
           </template>
           <label>简介<input v-model.trim="draft.description"></label>
           <p v-if="draft.visibility === 'private'" class="hint">仅本人可见。公开共享需在入库后另行申请。</p>
+          <p v-else class="hint">请确认具备公开共享授权。管理员批准并完成入库后，全体成员可见。</p>
+          <p v-if="draft.baseVersionId" class="hint">仅追加文件，保留原版 #{{ draft.baseVersionId }} 中的文件。</p>
         </template>
         <p class="estimate"><span v-if="ssh">提交清单后核算用量</span><span v-else>预计峰值 <b>{{ displayBytes(peak) }}</b></span>&emsp;可用 <b>{{ space >= 0 ? displayBytes(space) : '未核实' }}</b></p>
         <p v-if="space === -1 || space < peak" role="alert">{{ space === -1 ? spaceMessage(overview, pool) : '空间不足，请减少文件或清理存储' }}</p>
@@ -134,7 +136,8 @@ const user = useUserStore()
 const init = props.initial || {}
 const draft = reactive({
   kind: Object.hasOwn(kinds, init.kind) ? init.kind : 'dataset',
-  visibility: user.isAdmin && init.visibility === 'public' ? 'public' : 'private',
+  baseVersionId: Number(init.baseVersionId) || undefined,
+  visibility: (user.isAdmin || init.publicRequest === true) && init.visibility === 'public' ? 'public' : 'private',
   source: Object.hasOwn(sources, init.source) ? init.source : 'local',
   sourceId: Number(init.sourceId) || '', sourcePath: init.sourcePath || '',
   run: init.run || '', digest: init.digest || '', indexHash: init.indexHash || '',
@@ -146,6 +149,7 @@ const draft = reactive({
 const fixedModel = !!draft.resourceId && draft.kind === 'model'
 const ssh = computed(() => draft.source === 'ssh')
 const workspace = computed(() => draft.kind === 'workspace')
+const canRequestPublic = computed(() => draft.source === 'local' && !draft.resourceId && !draft.run && !workspace.value)
 const newDataset = computed(() => draft.kind === 'dataset' && !draft.resourceId)
 const invalidDatasetVersion = computed(() => {
   if (draft.kind !== 'dataset' || newDataset.value) return false
@@ -166,8 +170,8 @@ const folder = ref('')
 const entries = shallowRef()
 const join = name => [folder.value, name].filter(Boolean).join('/')
 const size = computed(() => selection.value?.files.reduce((n, f) => n + f.size, 0) || 0)
-const archive = computed(() => draft.kind === 'dataset' && !selection.value?.folder && /\.(zip|tar\.gz)$/i.test(selection.value?.files[0]?.path || ''))
-const peak = computed(() => size.value + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
+const archive = computed(() => draft.kind === 'dataset' && !draft.baseVersionId && (user.isAdmin || draft.visibility === 'private') && !selection.value?.folder && /\.(zip|tar\.gz)$/i.test(selection.value?.files[0]?.path || ''))
+const peak = computed(() => size.value + (draft.baseVersionId ? Number(init.baseSize) || 0 : 0) + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
 const pool = computed(() => workspace.value ? 'workspace' : draft.visibility)
 const space = computed(() => props.overview.space?.[pool.value] ?? -1)
 const canSubmit = computed(() => ready.value && !saving.value && !loading.value && !invalidDatasetVersion.value && space.value >= peak.value &&
@@ -181,6 +185,7 @@ function resetSource() {
   error.value = ''
 }
 function changeSource() {
+  if (!user.isAdmin) draft.visibility = 'private'
   if (ssh.value) draft.kind = 'dataset'
   draft.sourceId = ''
   resetSource()
@@ -232,6 +237,7 @@ async function submit() {
     const selected = ssh.value ? { files: [], folder: false } : selection.value
     const { files, folder } = selected
     const job = await request('submit', { ...draft, files, folder, sourceId: Number(draft.sourceId),
+      publicRequest: !user.isAdmin && canRequestPublic.value && draft.visibility === 'public',
       version: newDataset.value ? '1' : draft.version,
       reason: selfService.value ? '' : draft.reason, confirmed: !selfService.value && draft.confirmed,
       directoryId: workspace.value ? Number(draft.directoryId) : 0, visibility: workspace.value ? 'private' : draft.visibility,

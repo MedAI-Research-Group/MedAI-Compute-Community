@@ -87,7 +87,7 @@ func target(db *gorm.DB, j *transfer.Job) (model.Dataset, uint, error) {
 	case model.DatasetPrivate:
 	case model.DatasetPublic:
 		var user system.SysUser
-		if db.First(&user, j.OwnerID).Error != nil || !user.ComputeAccessEnabled() || user.AuthorityId != system.MedAIAdminAuthority {
+		if db.First(&user, j.OwnerID).Error != nil || !user.ComputeAccessEnabled() || (user.AuthorityId != system.MedAIAdminAuthority && !j.MemberPublicRequest(&user)) {
 			return d, 0, ErrAccess
 		}
 		d.OwnerID = 0
@@ -202,7 +202,7 @@ func Commit(ctx context.Context, j *transfer.Job) (uint, error) {
 	}
 	defer scope.Close()
 	manifest, err := scope.VerifyDatasetVersion(ctx, id)
-	if err != nil || !matchesDelivery(db, scope, j, manifest) {
+	if err != nil || !matchesDelivery(db, scope, &saved, manifest) {
 		return 0, errVerification
 	}
 	version := newVersion(id, n, manifest)
@@ -238,11 +238,12 @@ func matchesDelivery(db *gorm.DB, scope *filemanager.Scope, j *transfer.Job, fil
 		}
 		return scope.CheckExpandedTransfer(record.Key, actual) == nil
 	}
-	if len(j.Files) != len(files) {
+	inputs := j.LibraryFiles()
+	if len(inputs) != len(files) {
 		return false
 	}
 	expected := make(map[string]transfer.File, len(files))
-	for _, f := range j.Files {
+	for _, f := range inputs {
 		expected[f.Path] = f
 	}
 	var size int64
@@ -253,7 +254,7 @@ func matchesDelivery(db *gorm.DB, scope *filemanager.Scope, j *transfer.Job, fil
 		}
 		size += f.Size
 	}
-	return size == j.Size
+	return size == j.Size+j.BaseSize
 }
 
 func newVersion(id, n uint, manifest []model.DatasetFile) model.DatasetVersion {

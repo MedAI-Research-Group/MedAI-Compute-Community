@@ -2,6 +2,19 @@ import { createSHA256 } from 'hash-wasm'
 import service from '@/utils/request'
 
 export const endpoint = '/instance/transfers'
+// Pass local File objects to this account's task once, without storing them on disk.
+let handoff
+export function handOffSelection(job, selection) {
+  handoff = { id: job.id, owner: job.ownerId, selection }
+  const pending = handoff
+  setTimeout(() => { if (handoff === pending) handoff = undefined }, 30000)
+}
+
+export function takeSelection(id, owner) {
+  const pending = handoff
+  handoff = undefined
+  if (pending && pending.id === id && pending.owner === owner) return pending.selection
+}
 export async function request(action, fields = {}) {
   const result = action
     ? await service.post(endpoint, { ...fields, action }, { quiet: true, timeout: 600000 })
