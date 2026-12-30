@@ -116,6 +116,13 @@ test.describe('借用选择', () => {
 
 test.describe('手动申请', () => {
   test.use({ role: 'member' })
+  async function acceptLoan(dialog) {
+    const consent = dialog.getByRole('checkbox', { name: /同意借用/ })
+    await expect(consent).not.toBeChecked()
+    await dialog.getByText('同意借用贡献卡，收回时实例将立即关机', { exact: true }).click()
+    await expect(consent).toBeChecked()
+  }
+
   test('运行中独立修改 CPU、内存和卡号，借卡需确认，不能选择外部占用卡', async ({ page }) => {
     const row = { ID: 7, name: '训练机', userId: 1, containerId: 'running', containerStatus: 'running',
       spec: { cpuCores: 24, memoryGb: 48, gpuCount: 0 } }
@@ -153,7 +160,7 @@ test.describe('手动申请', () => {
     await expect(dialog).toContainText('9 核 · 19 GiB · GPU 2')
     const confirm = dialog.getByRole('button', { name: '已保存，确认切换' })
     await expect(confirm).toBeDisabled()
-    await dialog.getByRole('checkbox', { name: /同意借用/ }).check()
+    await acceptLoan(dialog)
     await confirm.click()
     await expect(dialog).toBeHidden()
     const plan = { cpuCores: 9, memoryGb: 19, switchRunning: true, gpus: 1,
@@ -258,7 +265,7 @@ test.describe('手动申请', () => {
     await dialog.getByRole('button', { name: /GPU 2/ }).click()
     await dialog.getByRole('button', { name: '检查资源' }).click()
     await expect(dialog).toContainText('公共卡 1 张 · 借用贡献卡 1 张')
-    await dialog.getByRole('checkbox', { name: /同意借用/ }).check()
+    await acceptLoan(dialog)
     await dialog.getByText('已保存，确认切换').click()
     await expect(dialog).toBeHidden()
     expect(actions).toMatchObject([{ action: 'preview', allowBorrow: true }, { action: 'confirm', allowBorrow: true }])
