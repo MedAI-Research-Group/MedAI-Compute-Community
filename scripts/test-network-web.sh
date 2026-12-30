@@ -66,8 +66,12 @@ def serve(port):
                 c.sendall(b"web")
 for port in map(int,sys.argv[1:]):
     threading.Thread(target=serve,args=(port,),daemon=True).start()
+if 53 not in map(int,sys.argv[1:]):
+    threading.Event().wait()
 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
-    s.bind(("0.0.0.0",53))
+    # A wildcard UDP listener replies from the simulated router's primary
+    # address, which does not match the resolver's conntrack tuple.
+    s.bind(("114.114.114.114",53))
     while True:
         _, client = s.recvfrom(128)
         s.sendto(b"web",client)
@@ -82,6 +86,7 @@ check_guard
 ip netns exec a python3 - <<'PY'
 import socket
 def check(address,port,allow,udp=False):
+    print("Checking", address, port, "UDP" if udp else "TCP", "allow" if allow else "deny", flush=True)
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
         s.settimeout(1)
         try:
