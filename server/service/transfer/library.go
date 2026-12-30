@@ -11,6 +11,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
+	instanceservice "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 )
 
@@ -34,6 +35,16 @@ func (j *Job) LibraryFiles() []File {
 		return j.Files
 	}
 	return slices.Concat(j.Files, j.BaseFiles)
+}
+
+func (j *Job) syncMountedFiles(ctx context.Context, scope *filemanager.Scope, version uint) error {
+	if j.BaseVersionID == 0 {
+		return nil
+	}
+	if j.Visibility != "private" || j.OwnerID == 0 || j.Source != "local" || j.Extract {
+		return errDenied
+	}
+	return instanceservice.SyncLibraryAppend(ctx, scope, j.OwnerID, j.Kind, j.Destination, j.BaseVersionID, version, j.Files)
 }
 
 // Resolve through the authenticated owner's catalog at submission, reservation

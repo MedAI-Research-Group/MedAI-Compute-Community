@@ -183,8 +183,13 @@ func (r *Record) finish(ctx context.Context) error {
 			return errConflict
 		}
 		version, err := a.commit(ctx, j)
+		pending := "已校验，资源库登记待重试"
+		if err == nil && version != 0 {
+			err = j.syncMountedFiles(ctx, s, version)
+			pending = "已入库，挂载同步待重试，请检查私有存储配额"
+		}
 		if err != nil || version == 0 {
-			j.Message = "已校验，资源库登记待重试"
+			j.Message = pending
 			r.Remaining = 0
 			if err = r.save(ctx); err != nil {
 				return err

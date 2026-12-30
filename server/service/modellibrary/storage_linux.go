@@ -62,6 +62,14 @@ func loadVersion(db *gorm.DB, id uint) (Model, Version, error) {
 // ResolveMounts runs inside instance admission's transaction. A version row
 // remains locked until the instance's binding is visible to deletion checks.
 func ResolveMounts(db *gorm.DB, owner uint, ids []uint) ([]instance.DatasetMount, error) {
+	return resolveMounts(db, owner, ids, false)
+}
+
+func PrepareMounts(db *gorm.DB, owner uint, ids []uint) ([]instance.DatasetMount, error) {
+	return resolveMounts(db, owner, ids, true)
+}
+
+func resolveMounts(db *gorm.DB, owner uint, ids []uint, prepare bool) ([]instance.DatasetMount, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -79,6 +87,21 @@ func ResolveMounts(db *gorm.DB, owner uint, ids []uint) ([]instance.DatasetMount
 		dir, err := versionPath(m, v)
 		if err != nil || verifyMount(db.Statement.Context, dir, v) != nil {
 			return nil, fmt.Errorf("模型版本 #%d 文件或读取权限已变化，请修复原版本", id)
+		}
+		if prepare && m.Visibility == "private" && strings.HasPrefix(v.Directory, "task-") {
+			scope, err := filemanager.OpenDatasets(instance.DatasetPrivate, owner, false)
+			if err != nil {
+				return nil, ErrStorage
+			}
+			files := make([]filemanager.TransferFile, len(v.Files))
+			for i, f := range v.Files {
+				files[i] = filemanager.TransferFile{Path: f.Path, Size: f.Size, SHA256: f.SHA256}
+			}
+			dir, err = scope.PrepareLiveMount(db.Statement.Context, ".models/"+v.Directory, id, files)
+			scope.Close()
+			if err != nil {
+				return nil, Message("无法准备模型自动同步目录，请检查私有存储配额")
+			}
 		}
 		mounts = append(mounts, instance.DatasetMount{Visibility: instance.DatasetVisibility(m.Visibility), Reference: fmt.Sprint(id), Source: dir, Target: v.target(m)})
 	}
@@ -140,8 +163,21 @@ func references(db *gorm.DB, viewer uint, all bool) (map[string][]Reference, err
 		if i.Name != nil {
 			ref.Name = *i.Name
 		}
+		seen := map[string]bool{}
 		for _, mount := range i.ModelMounts {
-			refs[mount.Reference] = append(refs[mount.Reference], ref)
+			seen[mount.Reference] = true
+			if i.UserId != nil && *i.UserId > 0 {
+				ids, err := filemanager.LiveVersions(uint(*i.UserId), mount, true)
+				if err != nil {
+					return nil, ErrStorage
+				}
+				for _, id := range ids {
+					seen[fmt.Sprint(id)] = true
+				}
+			}
+		}
+		for key := range seen {
+			refs[key] = append(refs[key], ref)
 		}
 	}
 	return refs, nil
@@ -311,6 +347,14 @@ func cleanupVersions(db *gorm.DB, rows []Version) bool {
 	for _, v := range rows {
 		root, err := Collection(v.CleanupPool, v.CleanupOwner)
 		store := filepath.Join(root, ".models")
+		if err == nil && v.CleanupPool == "private" {
+			var scope *filemanager.Scope
+			scope, err = filemanager.OpenDatasets(instance.DatasetPrivate, v.CleanupOwner, false)
+			if err == nil {
+				err = scope.RemoveLiveMount(".models", v.ID)
+				scope.Close()
+			}
+		}
 		if err != nil || !validDirectory(v.Directory) || v.Directory != v.TaskKey || verifyRoot(store) != nil || os.RemoveAll(filepath.Join(store, v.Directory)) != nil {
 			ok = false
 			continue

@@ -100,7 +100,7 @@
           <label>简介<input v-model.trim="draft.description"></label>
           <p v-if="draft.visibility === 'private'" class="hint">仅本人可见。公开共享需在入库后另行申请。</p>
           <p v-else class="hint">请确认具备公开共享授权。管理员批准并完成入库后，全体成员可见。</p>
-          <p v-if="draft.baseVersionId" class="hint">仅追加文件，保留原版 #{{ draft.baseVersionId }} 中的文件。</p>
+          <p v-if="draft.baseVersionId" class="hint">保留原版 #{{ draft.baseVersionId }} 的文件。交付后，新增文件会自动同步到挂载该版本的实例。</p>
         </template>
         <p class="estimate"><span v-if="ssh">提交清单后核算用量</span><span v-else>预计峰值 <b>{{ displayBytes(peak) }}</b></span>&emsp;可用 <b>{{ space >= 0 ? displayBytes(space) : '未核实' }}</b></p>
         <p v-if="space === -1 || space < peak" role="alert">{{ space === -1 ? spaceMessage(overview, pool) : '空间不足，请减少文件或清理存储' }}</p>

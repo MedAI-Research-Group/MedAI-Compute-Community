@@ -240,6 +240,7 @@ for name, digest in zip(sys.argv[1::2], sys.argv[2::2]):
         raise RuntimeError("writable resource: " + name)
 `, datasetDir+"/cases.bin", datasetHash, modelDir+"/nested/weights.ckpt", modelHash)
 	t.Run("append to mounted dataset and model", func(t *testing.T) {
+		started := dockerOutput(t, "inspect", "--format", "{{.State.StartedAt}}", created.ContainerName)
 		ctx, cancel := context.WithCancel(t.Context())
 		stopped := make(chan struct{})
 		go func() { defer close(stopped); transfer.Run(ctx) }()
@@ -284,7 +285,27 @@ for name, digest in zip(sys.argv[1::2], sys.argv[2::2]):
 			len(models[0].Versions) != 2 || len(models[0].Versions[0].Files) != 2 || len(models[0].Versions[1].Files) != 1 {
 			t.Fatal("append did not create independent versions")
 		}
-		dockerOutput(t, "exec", created.ContainerName, "sh", "-ec", "test ! -e "+datasetDir+"/extras/info.txt && test ! -e "+modelDir+"/extras/info.txt")
+		if len(after.Datasets[0].Versions[0].Mounts) != 1 || len(models[0].Versions[0].Instances) != 1 {
+			t.Fatal("appended versions lost active mount references")
+		}
+		for _, dir := range []string{datasetDir, modelDir} {
+			dockerOutput(t, "exec", created.ContainerName, "sh", "-ec", `test "$(cat "$1/extras/info.txt")" = "new annotation" && ! touch "$1/extras/forbidden"`, "sh", dir)
+		}
+		if started != dockerOutput(t, "inspect", "--format", "{{.State.StartedAt}}", created.ContainerName) {
+			t.Fatal("append restarted a running container")
+		}
+		scope, err := filemanager.OpenDatasets(model.DatasetPrivate, owner, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer scope.Close()
+		manifest, err := scope.VerifyDatasetVersion(ctx, d.Datasets[0].Versions[0].ID)
+		if err != nil || len(manifest) != 1 {
+			t.Fatal("original dataset changed", err)
+		}
+		if _, err = modellibrary.ResolveMounts(f.db, owner, ids); err != nil {
+			t.Fatal("original model changed", err)
+		}
 	})
 	t.Run("member public uploads require approval before delivery", func(t *testing.T) {
 		expectFileResponse(t, f.json("PUT", "/instance/storageQuota", admin, map[string]any{"kind": "public", "ownerId": 0, "limitGiB": 1}), 0, nil)

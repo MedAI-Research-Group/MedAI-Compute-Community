@@ -157,7 +157,9 @@ func ReviewFile(db *gorm.DB, id uint, name string) (io.ReadCloser, int64, error)
 		}
 		defer root.Close()
 		before, err := root.Lstat(name)
-		if err != nil || !before.Mode().IsRegular() || before.Size() != file.Size || hasMultipleLinks(before) {
+		links := filemanager.CheckLibraryLinks(dir)
+		defer links.Close()
+		if err != nil || !before.Mode().IsRegular() || before.Size() != file.Size || !links.Valid(name, before) {
 			return nil, 0, ErrContent
 		}
 		f, err := root.Open(name)

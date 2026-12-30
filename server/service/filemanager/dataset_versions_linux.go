@@ -162,6 +162,8 @@ func (s *Scope) VerifyDatasetVersion(ctx context.Context, id uint) ([]instance.D
 
 // Pin and classify before reopening for I/O, so even a FIFO cannot block a scan.
 func (s *Scope) scanVersion(ctx context.Context, dst *os.Root, grant bool) ([]instance.DatasetFile, error) {
+	links := CheckLibraryLinks(s.datasetPath)
+	defer links.Close()
 	var files []instance.DatasetFile
 	var visit func(string) error
 	visit = func(name string) error {
@@ -183,7 +185,7 @@ func (s *Scope) scanVersion(ctx context.Context, dst *os.Root, grant bool) ([]in
 			return err
 		}
 		st := info.Sys().(*syscall.Stat_t)
-		if int(st.Uid) != os.Geteuid() || (!info.IsDir() && (!info.Mode().IsRegular() || st.Nlink != 1)) {
+		if int(st.Uid) != os.Geteuid() || (!info.IsDir() && (!info.Mode().IsRegular() || !links.Valid(name, info))) {
 			return ErrRestricted
 		}
 		f, err := os.Open(fdPath(pinned))
@@ -307,6 +309,9 @@ func (s *Scope) RemoveDatasetVersion(id uint) error {
 		if err := store.removeVersionTree(publicationStage(id)); err != nil {
 			return err
 		}
+	}
+	if err := s.RemoveLiveMount(versionStore, id); err != nil {
+		return err
 	}
 	return store.removeVersionTree(versionName(id))
 }

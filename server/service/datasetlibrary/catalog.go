@@ -176,6 +176,17 @@ func (v Viewer) mounts(db *gorm.DB, visibility model.DatasetVisibility, aliases 
 				out[ref] = append(out[ref], m)
 				seen[ref] = true
 			}
+			ids, err := filemanager.LiveVersions(v.ID, b, false)
+			if err != nil {
+				return nil, errUnavailable
+			}
+			for _, id := range ids {
+				key := (model.DatasetVersion{ID: id, Visibility: model.DatasetPrivate}).Reference()
+				if !seen[key] {
+					out[key] = append(out[key], m)
+					seen[key] = true
+				}
+			}
 		}
 	}
 	return out, nil

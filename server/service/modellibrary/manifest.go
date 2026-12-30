@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 )
 
 type File struct {
@@ -132,6 +134,8 @@ func VerifyDirectory(ctx context.Context, dir string, declared []File) ([]File, 
 	verified := append([]File(nil), declared...)
 	positions := filePositions(declared)
 	snapshots := make(map[string]fs.FileInfo)
+	links := filemanager.CheckLibraryLinks(dir)
+	defer links.Close()
 	buf := make([]byte, 256*1024)
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -149,7 +153,7 @@ func VerifyDirectory(ctx context.Context, dir string, declared []File) ([]File, 
 			return nil
 		}
 		i, ok := positions[name]
-		if !ok || !info.Mode().IsRegular() || info.Size() != declared[i].Size || hasMultipleLinks(info) {
+		if !ok || !info.Mode().IsRegular() || info.Size() != declared[i].Size || !links.Valid(name, info) {
 			return fmt.Errorf("模型文件类型或大小与清单不符 %q", name)
 		}
 		return verifyFile(ctx, root, &verified[i], info, buf, positions)

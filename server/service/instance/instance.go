@@ -249,7 +249,7 @@ func provisionInstance(ctx context.Context, inst *instanceModel.Instance, passwo
 		}
 		// Hold version locks through the creation of the durable reference.
 		return db.Transaction(func(tx *gorm.DB) error {
-			mounts, err := modellibrary.ResolveMounts(tx, identity.OwnerID, inst.ModelVersionIDs)
+			mounts, err := modellibrary.PrepareMounts(tx, identity.OwnerID, inst.ModelVersionIDs)
 			if err != nil {
 				return err
 			}
@@ -442,7 +442,8 @@ func (instanceService *InstanceService) DeleteInstance(ctx context.Context, ID s
 	workDirectoryMu.Lock()
 	defer workDirectoryMu.Unlock()
 	directoryID := inst.WorkDirectoryID
-	return global.GVA_DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
+	cleanupDB := global.GVA_DB.WithContext(context.WithoutCancel(ctx))
+	err = cleanupDB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&inst).UpdateColumns(map[string]any{"work_directory_id": nil, "ssh_password_ciphertext": nil}).Error; err != nil {
 			return err
 		}
@@ -456,6 +457,12 @@ func (instanceService *InstanceService) DeleteInstance(ctx context.Context, ID s
 		}
 		return detachWorkDirectory(tx, directoryID)
 	})
+	if err == nil && (inst.HasPrivateDatasets() || inst.HasPrivateModels()) {
+		if cleanupErr := releaseUnusedViews(cleanupDB, inst); cleanupErr != nil {
+			global.GVA_LOG.Warn("回收闲置资源挂载目录失败", zap.Uint("instance", inst.ID))
+		}
+	}
+	return err
 }
 
 // DeleteInstanceByIds 批量删除实例管理记录并删除Docker容器

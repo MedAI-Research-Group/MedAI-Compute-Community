@@ -314,7 +314,9 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 	defer mutation.Unlock()
 
 	unversioned := make(map[string]bool)
+	storedSources := make(map[string]string)
 	for _, m := range stored {
+		storedSources[m.Reference] = m.Source
 		if m.Version == "" {
 			unversioned[m.Reference] = true
 		}
@@ -400,9 +402,31 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 			// Preserve a legacy directory whose literal name starts with a new prefix.
 			reference = "./" + name
 		}
+		source := filepath.Join(scope.datasetPath, filepath.FromSlash(name))
+		if visibility == instance.DatasetPrivate && version.ID != 0 && version.FileCount > 0 {
+			if stored == nil {
+				var manifest instance.DatasetVersion
+				if err := global.GVA_DB.Select("manifest").First(&manifest, version.ID).Error; err != nil || len(manifest.Manifest) != version.FileCount {
+					return fail("无法核实私有数据集清单")
+				}
+				files := make([]TransferFile, len(manifest.Manifest))
+				for i, f := range manifest.Manifest {
+					files[i] = TransferFile{Path: f.Path, Size: f.Size, SHA256: f.SHA256}
+				}
+				source, err = scope.PrepareLiveMount(context.Background(), name, version.ID, files)
+				if err != nil {
+					return fail("无法准备数据集自动同步目录，请检查私有存储配额")
+				}
+			} else if saved := storedSources[reference]; saved != source {
+				if CheckLiveSource(source, saved, version.ID) != nil {
+					return fail("数据集自动同步目录不可用")
+				}
+				source = saved
+			}
+		}
 		selected[key] = instance.DatasetMount{
 			Reference: reference, Visibility: visibility, Version: label,
-			Source: filepath.Join(scope.datasetPath, filepath.FromSlash(name)), Target: target,
+			Source: source, Target: target,
 		}
 	}
 	mounts := make([]instance.DatasetMount, 0, len(selected))

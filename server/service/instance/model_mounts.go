@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
 	"github.com/moby/moby/api/types/container"
 	"gorm.io/gorm"
@@ -28,6 +29,14 @@ func verifyModelBindings(db *gorm.DB, owner uint, saved []model.DatasetMount) er
 	current, err := modellibrary.ResolveMounts(db, owner, ids)
 	if err != nil {
 		return fmt.Errorf("%w：%w", errModelMount, err)
+	}
+	for i, m := range current {
+		if m.Visibility == model.DatasetPrivate && m.Source != saved[i].Source {
+			if filemanager.CheckLiveSource(m.Source, saved[i].Source, ids[i]) != nil {
+				return errModelMount
+			}
+			current[i].Source = saved[i].Source
+		}
 	}
 	if !slices.Equal(current, saved) {
 		return errModelMount

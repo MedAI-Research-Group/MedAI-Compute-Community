@@ -19,7 +19,7 @@
           <button type="button" :aria-pressed="append" @click="append = true; confirmed = false">追加文件</button>
           <button type="button" :aria-pressed="!append" @click="append = false; confirmed = false">上传完整新版</button>
         </div>
-        <p class="info" v-if="append">保留 {{ card.version }} 的 {{ card.files.toLocaleString() }} 个文件，只选新增文件。同路径文件需先改名，旧版本和已有挂载不变。</p>
+        <p class="info" v-if="append">保留 {{ card.version }} 的 {{ card.files.toLocaleString() }} 个文件，只选新增文件。审核通过并交付后，挂载此版本的实例会在原目录自动看到新增文件，无需重启。同路径文件请先改名。</p>
         <p class="info" v-else-if="card">新版只包含本次选择的文件，请上传完整内容。旧版本和已有挂载不变。</p>
         <p class="info" v-else-if="isPublic">直接申请上传到公开库。管理员批准并完成入库后，全体成员可见。</p>
         <p class="info" v-else>入库后仅自己可见，以后也可以申请公开。</p>
