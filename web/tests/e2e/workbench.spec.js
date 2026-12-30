@@ -54,9 +54,9 @@ test('管理员默认操作本人实例，切换到全部实例后保留运维�
   await expect(own).toContainText('L20 × 1')
   await page.keyboard.press('Escape')
   await own.getByRole('button', { name: '连接', exact: true }).first().click()
-  for (const name of ['打开 JupyterLab', '打开 TensorBoard', '网页终端', 'VS Code']) {
-    await expect(own.getByRole('button', { name, exact: true })).toBeVisible()
-  }
+  const menu = own.getByRole('group', { name: '连接', exact: true })
+  await expect(menu.getByRole('button')).toHaveText(['SSH连接', 'VS Code', '网页终端'])
+  await expect(menu).not.toContainText('HTTP 明文连接')
   await page.keyboard.press('Escape')
   await own.getByRole('button', { name: '更多操作', exact: true }).first().click()
   for (const name of ['训练', '定时关机']) {

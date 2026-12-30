@@ -592,12 +592,6 @@
                 <RemoteSSH :row="sshConnection.row" @files="workspaceInstance = sshConnection.row"
                   @terminal="openTerminalDialog(sshConnection.row)" />
               </div>
-              <el-descriptions :column="1" size="small" border class="mb-2">
-                <el-descriptions-item v-for="(value, label) in sshConnection.endpoint" :key="label" :label="label">
-                  <code class="break-all">{{ value }}</code>
-                  <el-button link type="primary" :aria-label="'复制' + label" @click="copySshValue(String(value), label)">复制</el-button>
-                </el-descriptions-item>
-              </el-descriptions>
               <el-input :model-value="sshConnection.command" aria-label="容器直连 SSH 命令" readonly>
                 <template #append><el-button @click="copySshValue(sshConnection.command, 'SSH 命令')">复制命令</el-button></template>
               </el-input>
@@ -614,12 +608,12 @@
               <el-input v-if="sshConnection.canRevealSshPassword" :model-value="revealedPassword || '••••••••••••'"
                 aria-label="容器 SSH 密码" readonly autocomplete="off" spellcheck="false">
                 <template #suffix>
-                  <el-button link type="primary" :loading="sshConnection.revealing" @click="readSshPassword(false)">
+                  <el-button link type="primary" :disabled="sshConnection.revealing || sshModeBusy" @click="readSshPassword('toggle')">
                     {{ revealedPassword ? '隐藏密码' : '显示密码' }}
                   </el-button>
                 </template>
                 <template #append>
-                  <el-button :disabled="sshConnection.revealing" @click="readSshPassword(true)">复制密码</el-button>
+                  <el-button :disabled="sshConnection.revealing || sshModeBusy" @click="readSshPassword('password')">复制密码</el-button>
                 </template>
               </el-input>
               <p v-else class="m-0 text-sm text-gray-500">
@@ -628,6 +622,10 @@
               <p v-if="sshConnection.hasSshPassword" class="mt-1 text-sm text-gray-500">
                 旧版自定义密码超过 72 个 UTF-8 字节时，升级后请重置一次容器密码。
               </p>
+              <el-button v-if="sshConnection.canRevealSshPassword" type="primary" class="mt-3 w-full"
+                :disabled="sshConnection.revealing || sshModeBusy" @click="readSshPassword('both')">
+                复制命令和密码
+              </el-button>
             </div>
             <SshAuthMode v-model="sshModeDraft" :saved-mode="sshConnection.mode" :disabled="sshModeBusy" class="border-t pt-4">
               <template v-if="sshModeDraft !== sshConnection.mode">
@@ -1888,7 +1886,6 @@ const showSshConnectionInfo = async (row) => {
     id: row.ID,
     row,
     mode: sshModeDraft.value,
-    endpoint: { 主机: target, 端口: port || 2026, 用户名: username },
     hasSshPassword: row.hasSshPassword,
     canRevealSshPassword: row.canRevealSshPassword,
     revealing: false,
@@ -1931,20 +1928,30 @@ async function saveSshMode() {
   }
 }
 
-const readSshPassword = async (copy) => {
-  if (revealedPassword.value) {
-    if (copy) return copySshValue(revealedPassword.value, '容器密码')
+const readSshPassword = async (action) => {
+  const connection = sshConnection.value
+  if (!connection?.canRevealSshPassword || connection.revealing || sshModeBusy.value ||
+      !sshConnectionOpen.value || connection.mode === 'key' || !canShowSshConnection(connection.row)) return
+  if (action === 'toggle' && revealedPassword.value) {
     revealedPassword.value = ''
     return
   }
-  const connection = sshConnection.value
-  if (!connection?.canRevealSshPassword || connection.revealing || !sshConnectionOpen.value) return
   connection.revealing = true
   try {
-    const res = await revealInstancePassword(connection.id)
-    if (res.code === 0 && sshConnectionOpen.value && sshConnection.value === connection && connection.mode !== 'key') {
-      if (copy) return copySshValue(res.data.sshPassword, '容器密码')
-      revealedPassword.value = res.data.sshPassword
+    let password = revealedPassword.value
+    if (!password) {
+      const res = await revealInstancePassword(connection.id)
+      if (res.code !== 0 || !sshConnectionOpen.value || sshConnection.value !== connection ||
+          connection.mode === 'key' || sshModeBusy.value || !canShowSshConnection(connection.row)) return
+      password = res.data?.sshPassword
+      if (!password) return ElMessage.error('未能获取容器密码')
+    }
+    if (action === 'both') {
+      await copySshValue(`SSH 命令：${connection.command}\n密码：${password}`, 'SSH 命令和密码')
+    } else if (action === 'password') {
+      await copySshValue(password, '容器密码')
+    } else {
+      revealedPassword.value = password
     }
   } finally {
     connection.revealing = false
