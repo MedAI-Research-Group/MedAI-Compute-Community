@@ -15,8 +15,10 @@ export function vscodeURI(row, info, mobile) {
   if (mobile || row.containerStatus !== 'running' || !row.hasWorkspace ||
     !validTarget(row, info) || info.ready !== true || !info.fingerprint) return ''
 
-  // Remote-SSH HostInfo.toAuthorityString encodes the UTF-8 JSON as hex.
-  const target = JSON.stringify({ hostName: info.host, user: info.username, port: info.port })
+  // Remote-SSH 0.128 drops the explicit port when parseWithConfig finds a
+  // HostName for the bare address. Keep the validated OpenSSH destination
+  // together so an existing server profile won't swallow -p (or scp -P).
+  const target = JSON.stringify({ hostName: info.username + '@' + info.host, port: info.port })
   const authority = Array.from(new TextEncoder().encode(target), byte => byte.toString(16).padStart(2, '0')).join('')
   return 'vscode://vscode-remote/ssh-remote+' + authority + '/data'
 }

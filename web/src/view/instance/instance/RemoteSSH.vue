@@ -23,6 +23,8 @@
       <details :open="mobile || !gatewayAddress(info)">
         <summary>{{ launch ? '打不开 VS Code？' : '手动连接信息' }}</summary>
         <p>电脑需安装桌面版 VS Code、Remote - SSH 和 OpenSSH。</p>
+        <p v-if="gatewayAddress(info)">实例网关 <code>{{ gatewayAddress(info) }}</code>。若提示密码错误，请先核对 Remote-SSH 输出中的连接端口。</p>
+        <p>若提示「未能下载 VS Code 服务器」，请检查微软更新站点的网络连接，或联系管理员预装匹配版本。</p>
         <p>{{ authHints[mode] }}</p>
         <p v-if="config">将下方内容加入 ~/.ssh/config<span v-if="mode !== 'password'">，按需修改私钥路径</span>。在 Remote-SSH 中选择该别名并打开 /data。</p>
         <textarea v-if="config" aria-label="SSH 配置" readonly rows="8" :value="config" @focus="$event.target.select()" />

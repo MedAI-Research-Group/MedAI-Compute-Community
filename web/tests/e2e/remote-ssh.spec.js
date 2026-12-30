@@ -8,7 +8,7 @@ const target = {
 }
 
 function expectedURI({ host, username, port }) {
-  const authority = Buffer.from(JSON.stringify({ hostName: host, user: username, port })).toString('hex')
+  const authority = Buffer.from(JSON.stringify({ hostName: username + '@' + host, port })).toString('hex')
   return `vscode://vscode-remote/ssh-remote+${authority}/data`
 }
 const launches = page => page.evaluate(() => window.vscodeLaunches)
