@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/devcomponents"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
@@ -76,6 +77,13 @@ func StartJumpboxServer() error {
 
 	_, port := Address()
 
+	if err := devcomponents.Default.Start(os.Getenv("MEDAI_VSCODE_CACHE_DIR")); err != nil {
+		global.GVA_LOG.Warn("开发环境组件缓存不可用，继续使用客户端安装")
+	} else if id := os.Getenv("MEDAI_VSCODE_WARM_COMMIT"); id != "" {
+		if err := devcomponents.Default.Warm(id); err != nil {
+			global.GVA_LOG.Warn("开发环境组件预缓存未启动")
+		}
+	}
 	// 生成或加载主机密钥
 	signer, err := getHostKey()
 	if err != nil {

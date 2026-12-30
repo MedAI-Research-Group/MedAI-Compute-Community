@@ -55,6 +55,10 @@ func auditAction(route, method string) string {
 		return "model.review"
 	case route == "/models/reviews/file":
 		return "model.verify"
+	case route == "/hostSystem/devComponents" && method == "POST":
+		return "editor.cache"
+	case route == "/hostSystem/devComponents" && method == "DELETE":
+		return "editor.prune"
 	case route == "/hostSystem/networkPolicy" && method == "POST":
 		return "network.allow"
 	case route == "/hostSystem/networkPolicy" && method == "DELETE":
@@ -327,6 +331,8 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 	case e.Action == "snapshot.delete":
 		e.OwnerID = e.ActorID
 		e.Target = "snapshot/" + fingerprint(c.Query("snapshotId"))
+	case route == "/hostSystem/devComponents":
+		e.Target = "editor/" + fingerprint(c.GetString("componentCommit"))
 	case route == "/hostSystem/networkPolicy":
 		e.Target = "network/policy"
 		if target := c.GetString("networkTarget"); target != "" {

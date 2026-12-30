@@ -206,6 +206,9 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 	}
 	for _, action := range [][3]string{
 		{http.MethodGet, "/audit", "算力操作审计"},
+		{http.MethodGet, "/devComponents", "开发环境组件"},
+		{http.MethodPost, "/devComponents", "缓存开发环境组件"},
+		{http.MethodDelete, "/devComponents", "删除开发环境组件缓存"},
 		{http.MethodGet, "/networkPolicy", "查看网络策略与审计"},
 		{http.MethodPost, "/networkPolicy", "添加科研服务例外"},
 		{http.MethodDelete, "/networkPolicy", "撤回科研服务例外"},

@@ -258,6 +258,7 @@ func TestMedAIPulseSSO(t *testing.T) {
 			"PUT /instance/updateInstance",
 			"DELETE /instance/deleteInstance", "DELETE /instance/deleteInstanceByIds",
 			"POST /instance/startInstance", "POST /instance/stopInstance", "POST /instance/restartInstance",
+			"GET /hostSystem/devComponents", "POST /hostSystem/devComponents", "DELETE /hostSystem/devComponents",
 			"POST /instance/startContainer", "POST /instance/stopContainer", "POST /instance/restartContainer",
 			"POST /portForward/createPortForward", "PUT /portForward/updatePortForward",
 			"DELETE /portForward/deletePortForward", "GET /portForward/getPortForwardList",

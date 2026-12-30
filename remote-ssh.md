@@ -6,6 +6,24 @@
 - 本机准备桌面版 VS Code、Remote - SSH 扩展和 OpenSSH 客户端。选择支持对应 VS Code Server 的 Linux 镜像，提供 sh、bash、Python 3、tar、gzip、curl 或 wget 及常用 Linux 命令。镜像须能以分配的非 root UID/GID 执行程序，允许执行工作目录中的 VS Code Server。先在实例终端执行 `id; echo "$HOME"; python3 --version`，确认 UID 非零、HOME 为 `/data`。
 - 确认工作目录及系统盘额度充足，网络隔离已就绪。Server、扩展和用户缓存默认随 HOME 写入工作目录，计入本人存储。请管理员按现有策略允许实例下载对应版本的 Server。离线环境可由管理员预置匹配版本。下述步骤不依赖本地 SCP 上传。
 
+## 课题组内部组件缓存
+
+管理员在「系统 → 监控 → 开发环境组件」查看当前节点的 VS Code Server 缓存。支持官方 Stable、Linux x64、glibc 和默认安装目录。常用版本可以用桌面 VS Code「帮助 → 关于」中的 40 位提交 ID 预缓存。每个提交对应 CLI 和 Server 两个压缩包。人数按此缓存版本观察到的不同账号统计，清理时重置。
+
+从平台打开的个人项目完成 SSH 认证后，网关只检查安装脚本开头最多 4 KiB 中的版本和安装模式标记，按原样转发输入，不记录脚本、令牌或密码。普通 SSH 和 SFTP 不经过组件安装。未匹配的客户端、缓存不可用、配额不足或镜像缺少依赖时，继续原生 Remote - SSH 流程。隔离实例无法自行联网时，请先检查管理员页面和工作目录剩余额度。
+
+安装包由管理服务从微软的固定 HTTPS 下载站获取，拒绝跳转，限制大小，核对 Server 提交、稳定版标记和可执行文件。下载后记录的 SHA-256 用于发现本地文件损坏。安装前重新核对个人身份与实例运行状态，使用实例内的非 root 用户解压到 `/data/.vscode-server`，按版本分目录保留，已有程序不会被替换。个人目录占用仍计入个人配额，建议每个版本预留 1 GiB，插件另计。缓存最多保留 6 个版本，闲置 60 天自动清理，清理不涉及个人工作目录。
+
+此功能默认关闭，供使用官方 VS Code 客户端的内部环境按需启用。请核对[微软远程开发使用范围](https://code.visualstudio.com/docs/remote/faq#_license-and-privacy)。发布包不含微软程序，平台不提供安装包下载接口。专用缓存目录应位于工作目录、Web 根目录和发布备份目录以外，仅允许管理服务账号读写。以默认部署为例，创建权限为 0700 的目录 `/data/medai-tianqi/vscode-cache`，属主为 `medai-tianqi`，在管理服务的 systemd 覆盖配置中加入以下内容。
+
+```ini
+[Service]
+Environment=MEDAI_VSCODE_CACHE_DIR=/data/medai-tianqi/vscode-cache
+ReadWritePaths=/data/medai-tianqi/vscode-cache
+```
+
+可选的 `MEDAI_VSCODE_WARM_COMMIT` 让服务启动时异步预缓存一个指定提交。应用配置需执行 `systemctl daemon-reload` 并在维护窗口重启管理服务。停用时移除这两项环境设置及对应目录授权再重启。镜像需具备 sh、bash、tar、gzip、mktemp、getconf、GNU coreutils 和 Python 3。新建实例复用镜像提供的依赖，无需在容器创建时下载组件或修改网络规则。
+
 ## 配置与连接
 
 在本人实例上选择 **连接 → VS Code**，也可从「SSH连接」面板点击 **VS Code**。平台会核对当前运行身份、`/data` 工作目录、认证条件和网络隔离。就绪后，网页直接把网关地址、端口和本次运行的 SSH 用户名交给 Remote - SSH，无需编辑 `~/.ssh/config`。

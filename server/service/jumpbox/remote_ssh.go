@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/internal/engine"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/devcomponents"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
@@ -20,6 +21,15 @@ func runBootstrap(ctx context.Context, ch ssh.Channel, p *ssh.Permissions, shell
 	defer func() {
 		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
 	}()
+	var input io.Reader = ch
+	if p.Extensions["project"] != "" && devcomponents.Default.Enabled() {
+		replay, id, mode := installerInput(ch, time.Second)
+		defer replay.Close()
+		input = replay
+		if id != "" {
+			prepareEditor(ctx, ch, p, id, mode)
+		}
+	}
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cli, inst, user, err := authorizeExecution(check, p, true)
@@ -47,7 +57,7 @@ func runBootstrap(ctx context.Context, ch ssh.Channel, p *ssh.Permissions, shell
 	stop := context.AfterFunc(ctx, stream.Close)
 	defer stop()
 	go func() {
-		_, _ = io.Copy(stream.Conn, ch)
+		_, _ = io.Copy(stream.Conn, input)
 		_ = stream.CloseWrite()
 	}()
 	_, err = stdcopy.StdCopy(ch, ch.Stderr(), stream.Reader)

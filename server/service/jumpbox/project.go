@@ -8,21 +8,23 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/devcomponents"
 	instances "github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"github.com/moby/moby/api/types/container"
 	"golang.org/x/crypto/ssh"
 )
 
 type RemoteSSHConfig struct {
-	SSHAuthMode string `json:"sshAuthMode"`
-	OwnerID     uint   `json:"ownerId"`
-	InstanceID  uint   `json:"instanceId"`
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Fingerprint string `json:"fingerprint"`
-	Username    string `json:"username,omitempty"`
-	Ready       bool   `json:"ready"`
-	Reason      string `json:"reason,omitempty"`
+	ComponentCache bool   `json:"componentCache"`
+	SSHAuthMode    string `json:"sshAuthMode"`
+	OwnerID        uint   `json:"ownerId"`
+	InstanceID     uint   `json:"instanceId"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	Fingerprint    string `json:"fingerprint"`
+	Username       string `json:"username,omitempty"`
+	Ready          bool   `json:"ready"`
+	Reason         string `json:"reason,omitempty"`
 }
 
 // This public routing label confers no access. Recompute it on the signed
@@ -52,7 +54,7 @@ func RemoteSSHProject(ctx context.Context, claims *request.CustomClaims, id uint
 		return out, ssh.ErrNoAuth
 	}
 	gateway := Status()
-	out = RemoteSSHConfig{SSHAuthMode: instance.EffectiveSSHAuthMode(inst.SshAuthMode), OwnerID: claims.BaseClaims.ID, InstanceID: id, Host: gateway.Host,
+	out = RemoteSSHConfig{ComponentCache: devcomponents.Default.Enabled(), SSHAuthMode: instance.EffectiveSSHAuthMode(inst.SshAuthMode), OwnerID: claims.BaseClaims.ID, InstanceID: id, Host: gateway.Host,
 		Port: gateway.Port, Fingerprint: gateway.Fingerprint}
 	if !gateway.Enabled || !gateway.Running || gateway.Fingerprint == "" {
 		out.Reason = "SSH 网关不可用，请联系管理员。"

@@ -71,6 +71,7 @@ const actions = {
   'file.delete': '删除文件', 'file.content': '保存文件', 'file.create': '创建文件',
   'file.mkdir': '创建目录', 'file.rename': '移动文件', 'file.upload': '上传文件', 'file.download': '读取原始文件',
   'network.allow': '添加网络例外', 'network.revoke': '撤销网络例外',
+  'editor.cache': '缓存开发环境组件', 'editor.prune': '清理开发环境组件缓存', 'editor.install': '安装开发环境组件',
   'directory.bind': '绑定工作目录', 'directory.assign': '分配工作目录', 'directory.copy': '复制工作目录', 'directory.delete': '删除工作目录',
   'idle.policy': '变更闲置策略', 'idle.notify': '闲置提醒', 'idle.confirm': '确认继续使用',
   'queue.change': '变更 GPU 排队或预约', 'grant.change': '变更多卡申请或授权', 'spec.switch': '切换实例规格',

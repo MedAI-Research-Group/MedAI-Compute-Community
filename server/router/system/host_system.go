@@ -11,6 +11,7 @@ func (s *SysRouter) InitHostSystemRouter(router *gin.RouterGroup) {
 	host.GET("audit", systemApi.ComputeAudit)
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		host.Handle(method, "networkPolicy", systemApi.NetworkPolicy)
+		host.Handle(method, "devComponents", systemApi.DevComponents)
 	}
 	host.GET("memberContainers", systemApi.MemberContainers)
 	files.Register(host.Group("files"), host.Group("files", middleware.OperationRecord()), systemApi.OpenHostFiles)

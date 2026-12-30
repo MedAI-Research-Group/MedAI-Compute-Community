@@ -5,6 +5,7 @@
         <h1>宿主机监控</h1>
         <p v-if="history && history.points.length">每 {{ history.intervalSeconds }} 秒采样 · 最近更新 {{ localDateTime(history.points.at(-1).timestamp) }}</p>
       </div>
+      <DevComponents />
       <NetworkPolicy />
       <el-radio-group v-model="period" aria-label="监控时间范围">
         <el-radio-button value="15m">15 分钟</el-radio-button>
@@ -43,6 +44,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers'
 import { monitorHost } from '@/api/hostSystem'
 import NetworkPolicy from './NetworkPolicy.vue'
+import DevComponents from './DevComponents.vue'
 import { useAppearanceStore } from '@/pinia/modules/appearance'
 import { chartColors } from '@/utils/chartColors'
 import { displayBytes, localDateTime, percentage } from '@/utils/hostFormat'
