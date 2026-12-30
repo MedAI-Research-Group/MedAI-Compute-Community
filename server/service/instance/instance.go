@@ -690,7 +690,7 @@ func (instanceService *InstanceService) GetInstanceDataSource(ctx context.Contex
 	gpuNodes := make([]map[string]any, 0)
 	if err := global.GVA_DB.WithContext(ctx).Model(&computenode.ComputeNode{}).
 		Where("is_on_shelf = ? AND docker_address = ? AND gpu_count > 0", true, localDockerAddress).
-		Select("DISTINCT gpu_name AS model, memory_capacity AS memoryCapacity, gpu_count AS count").
+		Select("id, gpu_name AS model, memory_capacity AS memoryCapacity, gpu_count AS count").
 		Scan(&gpuNodes).Error; err != nil {
 		return nil, err
 	}

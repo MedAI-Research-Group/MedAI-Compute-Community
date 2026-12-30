@@ -267,6 +267,9 @@
       <FileManager v-if="workspaceInstance" ref="workspaceManager" :key="workspaceInstance.ID" :instance-id="workspaceInstance.ID" :writable="userStore.isAdmin || (userStore.isSelfServiceMember && workspaceInstance.userId === userStore.userInfo.ID)" />
     </el-dialog>
 
+    <LaunchInstance v-if="launchRow" :row="launchRow" :queue="Boolean(canQueueLaunch)"
+      :model="launchRow.spec.gpuModel || gpuNodes.find(n => n.id === launchRow.nodeId)?.model"
+      @close="launchRow = null" @queue="count => gpuQueue.open(null, launchRow, count)" @refresh="refreshAfterTransition" />
     <GPUPower ref="power" @refresh="refreshAfterTransition" />
     <EnvironmentSnapshots v-if="userStore.canCreateInstances" ref="snapshots" @restore="restoreSnapshot" />
     <!-- 新建实例 -->
@@ -326,8 +329,8 @@
               <p v-if="diskPolicy.accountReason" class="form-tip">{{ diskPolicy.accountReason }}</p>
               <p v-if="diskPolicy.reason" class="form-tip">{{ diskPolicy.reason }}</p>
               <el-radio-group v-model="specMode" class="spec-mode" @change="onSpecModeChange">
-                <el-radio-button value="preset">预设规格</el-radio-button>
                 <el-radio-button value="custom">自定义规格</el-radio-button>
+                <el-radio-button value="preset">预设规格</el-radio-button>
               </el-radio-group>
               <div v-if="specMode === 'preset'" class="spec-cards">
                 <div
@@ -358,17 +361,11 @@
                   </div>
                 </div>
               </div>
-              <el-form v-else label-position="top" class="custom-spec-fields">
-                <el-form-item label="CPU 核数" required>
-                  <el-input-number v-model="customSpec.cpuCores" :min="1" :precision="0" />
-                </el-form-item>
-                <el-form-item label="内存 (GB)" required>
-                  <el-input-number v-model="customSpec.memoryGb" :min="1" :precision="0" />
-                </el-form-item>
-                <el-form-item v-if="gpuNodes.length" label="GPU 数量">
-                  <el-input-number v-model="customSpec.gpuCount" :min="0" :precision="0" />
-                </el-form-item>
-                <template v-if="gpuNodes.length && customSpec.gpuCount > 0">
+              <ResourcePicker v-if="specMode === 'custom'" v-model:cpu="customSpec.cpuCores"
+                v-model:memory="customSpec.memoryGb" v-model:cards="createCards"
+                :node-id="pickerNodeId" :model="gpuNodes.find(n => n.id === pickerNodeId)?.model" :disabled="btnLoading" />
+              <el-form v-if="specMode === 'custom'" label-position="top" class="custom-spec-fields">
+                <template v-if="createCards.length">
                   <el-form-item label="GPU 型号">
                     <el-select v-model="customSpec.gpuModel" placeholder="任意型号" clearable>
                       <el-option v-for="model in gpuModels" :key="model" :label="model" :value="model" />
@@ -401,7 +398,7 @@
         <p v-if="selectedNode && sharing?.managed && !sharing.contributor && requestedAmounts.gpu && !nodesLoading">
           公共卡 {{ selectedNode.publicGPUs }} 张 · 借用贡献卡 {{ selectedNode.borrowedGPUs }} 张
         </p>
-        <GPUChooser v-model="createForm.gpuChoices" v-model:allow-borrow="createForm.allowBorrow"
+        <GPUChooser v-if="specMode === 'preset'" v-model="createForm.gpuChoices" v-model:allow-borrow="createForm.allowBorrow"
           :node-id="createForm.nodeId" :count="requestedAmounts.gpu" :disabled="btnLoading || nodesLoading" />
         <section v-if="nodeQuery && personalQuota" class="step-section" aria-label="个人计算配额">
           <strong>本次申请与个人计算配额</strong>
@@ -574,7 +571,7 @@
               :loading="btnLoading"
               :disabled="!canSubmit"
             >
-              创建实例
+              {{ specMode === 'custom' && createForm.allowBorrow ? '同意借用并创建实例' : '创建实例' }}
             </el-button>
           </div>
         </div>
@@ -889,6 +886,8 @@ import ActionMenu from './ActionMenu.vue'
 import GPUQueue from './GPUQueue.vue'
 import GPUGrant from './GPUGrant.vue'
 import GPUChooser from './GPUChooser.vue'
+import ResourcePicker from './ResourcePicker.vue'
+import LaunchInstance from './LaunchInstance.vue'
 import GPUPower from './GPUPower.vue'
 import MyGPUs from './MyGPUs.vue'
 import { getSharing } from '@/api/instance/gpuSharing'
@@ -1181,6 +1180,7 @@ function restoreSnapshot(item) {
   restoreSource.value = item
   createForm.value.imageId = item.imageId
   createForm.value.snapshotId = item.id
+  setDefaultDisk()
 }
 
 const deletionWarning = '删除前可在「保存环境」导出依赖清单或保存环境快照，重要文件请另做独立备份。删除后将释放算力和端口。容器可写层中的环境变更和未保存到工作目录的文件将永久丢失。工作目录（/data）及其文件和挂载的数据集会保留。'
@@ -1347,9 +1347,10 @@ const emptyCreateForm = () => ({
   modelVersionIds: []
 })
 const createForm = ref(emptyCreateForm())
-const specMode = ref('preset')
+const specMode = ref('custom')
+const createCards = ref([])
 const emptyCustomSpec = () => ({
-  name: '', cpuCores: 1, memoryGb: 1, gpuCount: 0, gpuModel: '',
+  name: '', cpuCores: 4, memoryGb: 8, gpuModel: '',
   memoryCapacity: 0, supportMemorySplit: false, systemDiskGb: 0, dataDiskGb: 0
 })
 const customSpec = ref(emptyCustomSpec())
@@ -1438,7 +1439,8 @@ const openCreateDialog = () => {
   creationError.value = ''
   restoreSource.value = null
   createForm.value = emptyCreateForm()
-  specMode.value = 'preset'
+  specMode.value = 'custom'
+  createCards.value = []
   customSpec.value = emptyCustomSpec()
   availableNodes.value = []
   createDialogVisible.value = true
@@ -1472,7 +1474,14 @@ const filteredSpecs = computed(() => {
 })
 
 // 镜像变更处理
+function setDefaultDisk() {
+  if (!systemDiskQuota.value || !diskPolicy.value.configured || customSpec.value.systemDiskGb) return
+  const disk = filteredSpecs.value.find(s => s.system_disk_gb && !diskUnavailable(s))
+  customSpec.value.systemDiskGb = disk?.system_disk_gb || Math.min(20, diskPolicy.value.remainingGiB || 0)
+}
 const onImageChange = () => {
+  setDefaultDisk()
+  resetCreateCards()
   createForm.value.specId = undefined
   createForm.value.nodeId = undefined
   if (!selectedImage.value?.supportMemorySplit) customSpec.value.supportMemorySplit = false
@@ -1486,7 +1495,25 @@ const selectSpec = (spec) => {
   createForm.value.specId = spec.value
 }
 
+// The GPU list must stay reachable even when the current size has no matching host.
+const pickerNodeId = computed(() => {
+  const verified = selectedImage.value?.verification?.nodeId
+  if (verified) return gpuNodes.value.find(node => node.id === verified)?.id
+  return gpuNodes.value.length === 1 ? gpuNodes.value[0].id : gpuNodes.value.find(node => node.id === createForm.value.nodeId)?.id
+})
+function resetCreateCards() {
+  createCards.value = []
+  createForm.value.gpuChoices = undefined
+  createForm.value.allowBorrow = false
+}
+watch(createCards, cards => {
+  if (specMode.value !== 'custom') return
+  createForm.value.gpuChoices = cards.length ? cards.map(({ index, key }) => ({ index, key })) : undefined
+  createForm.value.allowBorrow = cards.some(card => card.kind === 'borrow')
+}, { flush: 'sync' })
+
 function onSpecModeChange(mode) {
+  resetCreateCards()
   if (mode !== 'custom' || !selectedSpec.value) return
   const preset = selectedSpec.value
   const gpuCount = gpuNodes.value.length ? (preset.gpu_count || 0) : 0
@@ -1494,7 +1521,6 @@ function onSpecModeChange(mode) {
     name: '',
     cpuCores: preset.cpu_cores || 1,
     memoryGb: preset.memory_gb || 1,
-    gpuCount,
     gpuModel: gpuCount ? (preset.gpu_model || '') : '',
     memoryCapacity: gpuCount ? Math.ceil((preset.memory_capacity || 0) / gpuCount) : 0,
     supportMemorySplit: Boolean(gpuCount && preset.supportMemorySplit && selectedImage.value?.supportMemorySplit),
@@ -1511,7 +1537,7 @@ const nodeQuery = computed(() => {
   }
   const { cpuCores, memoryGb, systemDiskGb, dataDiskGb } = customSpec.value
   if (!Number.isInteger(cpuCores) || !Number.isInteger(memoryGb) || cpuCores < 1 || memoryGb < 1) return null
-  const gpuCount = gpuNodes.value.length ? (customSpec.value.gpuCount || 0) : 0
+  const gpuCount = createCards.value.length
   const memoryCapacity = gpuCount ? (customSpec.value.memoryCapacity || 0) : 0
   const supportMemorySplit = Boolean(gpuCount && customSpec.value.supportMemorySplit && selectedImage.value.supportMemorySplit)
   if (supportMemorySplit && !memoryCapacity) return null
@@ -1598,6 +1624,7 @@ const getRowClassName = ({ row }) => {
 // 是否可以提交
 const canSubmit = computed(() => {
   return userStore.canCreateInstances && !btnLoading.value && !nodesLoading.value && nodeQuery.value &&
+         (specMode.value !== 'custom' || !createCards.value.length || createForm.value.nodeId === pickerNodeId.value) &&
          (!createForm.value.gpuChoices || createForm.value.gpuChoices.length === requestedAmounts.value.gpu) &&
          (!createForm.value.modelVersionIds.length || modelPicker.value?.valid) &&
          (!createForm.value.mountedDatasets.length || datasetPicker.value?.valid) &&
@@ -1704,7 +1731,17 @@ const refreshAfterTransition = (row) => {
 
 const power = ref()
 const gpuQueue = ref()
-const handleStartContainer = row => requestPower(row, '启动')
+const launchRow = ref(null)
+const canQueueLaunch = computed(() => gpuQueue.value && !gpuQueue.value.busy &&
+  ownInstances.value.some(item => item.ID === launchRow.value?.ID))
+function handleStartContainer(row) {
+  if (row.spec?.cpuCores && row.spec.memoryGb && ['exited', 'stopped', 'created'].includes(row.containerStatus) &&
+      (userStore.isAdmin || userStore.isSelfServiceMember)) {
+    launchRow.value = row
+    return
+  }
+  return requestPower(row, '启动')
+}
 const handleRestartContainer = row => requestPower(row, '重启')
 async function requestPower(row, action) {
   const request = action === '启动' ? startContainer : restartContainer
@@ -2259,6 +2296,7 @@ onUnmounted(() => {
 
 .spec-mode { margin-bottom: 14px; }
 .custom-spec-fields {
+  margin-top: 16px;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 0 16px;

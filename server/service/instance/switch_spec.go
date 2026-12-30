@@ -16,6 +16,8 @@ import (
 )
 
 type SwitchRequest struct {
+	CPUCores    *int64            `json:"cpuCores,omitempty"`
+	MemoryGb    *int64            `json:"memoryGb,omitempty"`
 	GPUChoices  []model.GPUChoice `json:"gpuChoices,omitempty"`
 	KeepSpec    bool              `json:"keepSpec,omitempty"`
 	Force       bool              `json:"force"`
@@ -42,6 +44,7 @@ type SwitchPreview struct {
 }
 
 type switchHold struct {
+	CPU, Memory            int64
 	Choices                []model.GPUChoice
 	KeepSpec               bool
 	demand                 *demandReview
@@ -162,6 +165,17 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 	if req.GPUs == nil || *req.GPUs < 0 || !req.KeepSpec && *req.GPUs > 2 || req.InstanceID == 0 || actor == 0 {
 		return out, errSwitchChanged
 	}
+	// Custom sizing is a stopped-instance launch. Bind both dimensions and
+	// the exact devices to the preview, independently of the live-switch flow.
+	cpu, memory := value(req.CPUCores), value(req.MemoryGb)
+	if req.CPUCores != nil || req.MemoryGb != nil {
+		if req.KeepSpec || req.Force || int64(len(req.GPUChoices)) != *req.GPUs {
+			return out, errSwitchChanged
+		}
+		if err := validateComputeSize(cpu, memory); err != nil {
+			return out, err
+		}
+	}
 	if req.Force && (authority != system.MedAIAdminAuthority || req.Action != "confirm") {
 		return out, errors.New("仅管理员可在检查资源后确认强制切换")
 	}
@@ -173,7 +187,7 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 		if req.Action == "cancel" {
 			return out, nil
 		}
-		if req.Action != "confirm" || h.KeepSpec != req.KeepSpec || !slices.Equal(req.GPUChoices, h.Choices) {
+		if req.Action != "confirm" || h.CPU != cpu || h.Memory != memory || h.KeepSpec != req.KeepSpec || !slices.Equal(req.GPUChoices, h.Choices) {
 			return out, errSwitchChanged
 		}
 		if req.Force != (len(h.Blockers) > 0) {
@@ -188,13 +202,13 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 		delete(switchPreviews, req.InstanceID)
 	}
 	if req.Action == "preview" {
-		h = switchHold{Choices: slices.Clone(req.GPUChoices), KeepSpec: req.KeepSpec}
+		h = switchHold{CPU: cpu, Memory: memory, Choices: slices.Clone(req.GPUChoices), KeepSpec: req.KeepSpec}
 	}
 	ctx = WithGPUChoices(ctx, h.Choices)
 	if err := checkSwitchUser(ctx, actor, authority); err != nil {
 		return out, err
 	}
-	return prepareSwitch(WithGPUBorrowing(ctx, req.AllowBorrow), req.InstanceID, *req.GPUs, true, actor, authority, req.Action == "preview", h)
+	return prepareSwitch(WithGPUBorrowing(ctx, req.AllowBorrow), req.InstanceID, *req.GPUs, cpu == 0, actor, authority, req.Action == "preview", h)
 }
 
 // SwitchSpecLocked is used by admission jobs which already hold provisionMu
@@ -244,6 +258,10 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 		spec, err = storedInstanceSpec(db, inst)
 	} else {
 		spec, err = switchPreset(*inst.ProvisionedSpec, node, gpus)
+		if h.CPU > 0 {
+			spec.CpuCores, spec.MemoryGb = h.CPU, h.Memory
+			spec.Name = fmt.Sprintf("%d 核 · %d GiB · %d 张 GPU", h.CPU, h.Memory, gpus)
+		}
 	}
 	if err != nil {
 		return out, err
@@ -336,6 +354,7 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 			activityMu.Unlock()
 		}
 		switchPreviews[id] = switchHold{
+			CPU: h.CPU, Memory: h.Memory,
 			Choices: h.Choices, KeepSpec: h.KeepSpec, Blockers: processes.blockers, BorrowedGPUs: out.BorrowedGPUs,
 			Owner: owner, Actor: actor, Node: int64(node.ID), Expires: out.Expires,
 			Extra:   amounts{CPU: max(0, delta.CPU), MemoryGiB: max(0, delta.MemoryGiB), GPU: max(0, delta.GPU), Running: delta.Running},

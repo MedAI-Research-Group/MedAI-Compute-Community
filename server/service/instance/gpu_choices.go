@@ -57,9 +57,11 @@ func choicesOverlap(a, b []model.GPUChoice) bool {
 
 type GPUOption struct {
 	model.GPUChoice
-	Kind    string `json:"kind"`
-	State   string `json:"state"`
-	Current bool   `json:"current,omitempty"`
+	Kind     string `json:"kind"`
+	State    string `json:"state"`
+	Current  bool   `json:"current,omitempty"`
+	Previous bool   `json:"previous,omitempty"`
+	External bool   `json:"external,omitempty"`
 }
 
 // Use the target instance's pool even when an administrator opens the picker.
@@ -112,6 +114,8 @@ func GPUOptions(ctx context.Context, actor uint, admin bool, instanceID, nodeID 
 			option.State = "reserved"
 		}
 		option.Current = c.container != "" && c.container == value(inst.ContainerId)
+		option.Previous = slices.Contains(inst.GPUDeviceIDs, c.UUID)
+		option.External = c.State == "external"
 		options = append(options, option)
 	}
 	return options, nil

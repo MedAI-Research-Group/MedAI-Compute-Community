@@ -94,3 +94,40 @@ func TestSwitchSpecRequiresOwnerAndLiveConfirmation(t *testing.T) {
 		expectFileResponse(t, f.json("POST", "/instance/switchSpec", tc.actor, body), 7, nil)
 	}
 }
+
+func TestStoppedLaunchBindsComputeSize(t *testing.T) {
+	f := newContentionFixture(t, 1)
+	m := f.members[0]
+	const route = "/instance/switchSpec"
+	body := map[string]any{"instanceId": m.id, "action": "preview", "gpus": 0, "cpuCores": 6}
+	var preview struct {
+		Token   string
+		Target  model.ResourceSpec
+		Running bool
+	}
+	post := func(code int) {
+		t.Helper()
+		expectFileResponse(t, f.json("POST", route, m.token, body), code, &preview)
+	}
+	post(7) // Missing memory.
+	body["memoryGb"] = 0
+	post(7)
+	body["memoryGb"] = 25
+	post(7) // Over quota.
+	body["memoryGb"] = 11
+	body["gpus"] = 1
+	post(7) // A custom launch requires exact devices.
+	body["gpus"] = 0
+	post(0) // No GPU available.
+	if preview.Token == "" || preview.Running || preview.Target.CpuCores != 6 || preview.Target.MemoryGb != 11 ||
+		preview.Target.GpuCount != 0 || preview.Target.SystemDiskGb != 20 {
+		t.Fatalf("unexpected custom preview: %+v", preview)
+	}
+	body["action"], body["token"], body["cpuCores"] = "confirm", preview.Token, 7
+	post(7)
+	body["action"], body["cpuCores"] = "preview", 6
+	if err := f.db.Model(&model.Instance{}).Where("id = ?", m.id).Updates(map[string]any{"container_id": "switch-shell", "container_status": "running"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	post(7)
+}

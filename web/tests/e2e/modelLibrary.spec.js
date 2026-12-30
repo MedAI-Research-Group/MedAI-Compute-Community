@@ -143,6 +143,7 @@ for (const width of [1440, 390]) {
       await expect(dialog).not.toContainText(latest.mountPath)
       await dialog.getByRole('combobox').first().click()
       await page.getByRole('option', { name: 'PyTorch 2.5' }).click()
+      await dialog.getByText('预设规格', { exact: true }).click()
       await dialog.getByText('基础 CPU', { exact: true }).click()
       await dialog.getByPlaceholder(/请输入实例名称/).fill('model-test')
       await expect(dialog.getByText('已自动选择')).toBeVisible()

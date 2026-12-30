@@ -21,15 +21,22 @@ type instanceSpec struct {
 	mode    string
 }
 
+func validateComputeSize(cpu, memory int64) error {
+	if cpu < 1 || cpu > math.MaxInt64/1_000_000_000 {
+		return fmt.Errorf("CPU 核数必须为有效的正整数")
+	}
+	if memory < 1 || memory > math.MaxInt64/(1<<30) {
+		return fmt.Errorf("内存 GB 必须为有效的正整数")
+	}
+	return nil
+}
+
 func resolveInstanceSpec(db *gorm.DB, inst model.Instance) (instanceSpec, error) {
 	switch inst.SpecMode {
 	case model.SpecCustom:
 		custom := inst.CustomSpec
-		if custom.CustomCpuCores < 1 || custom.CustomCpuCores > math.MaxInt64/1_000_000_000 {
-			return instanceSpec{}, fmt.Errorf("CPU 核数必须为有效的正整数")
-		}
-		if custom.CustomMemoryGb < 1 || custom.CustomMemoryGb > math.MaxInt64/(1<<30) {
-			return instanceSpec{}, fmt.Errorf("内存 GB 必须为有效的正整数")
+		if err := validateComputeSize(custom.CustomCpuCores, custom.CustomMemoryGb); err != nil {
+			return instanceSpec{}, err
 		}
 		if custom.CustomGpuCount < 0 || custom.CustomGpuCount > math.MaxInt32 ||
 			custom.CustomMemoryCapacity < 0 || custom.CustomSystemDiskGb < 0 || custom.CustomDataDiskGb < 0 {

@@ -286,6 +286,7 @@ test.describe('恢复', () => {
     await page.getByText('我的快照').click()
     await page.getByText('恢复为新实例').click()
     const form = page.getByRole('dialog', { name: '新建实例' })
+    await form.getByText('预设规格', { exact: true }).click()
     await form.getByText('一张显卡', { exact: true }).click()
     await form.getByLabel(/同意借用/).check()
     await expect(form.getByText('已自动选择')).toBeVisible()
@@ -294,5 +295,99 @@ test.describe('恢复', () => {
     const request = page.waitForRequest('**/api/instance/createInstance')
     await form.getByRole('button', { name: '创建实例' }).click()
     expect((await request).postDataJSON()).toMatchObject({ nodeId: 9, snapshotId: 'saved', allowBorrow: true, borrowToken: 'create-plan' })
+  })
+})
+
+test.describe('启动和新建共用资源选择', () => {
+  test.use({ role: 'member' })
+  const options = [
+    { index: 1, key: 'external', kind: 'public', state: 'occupied', external: true },
+    { index: 4, key: 'four', kind: 'borrow', state: 'available', previous: true }
+  ]
+  for (const reuse of [true, false]) test(reuse ? '沿用上次配置并明确确认借卡' : '改 CPU 和内存后无卡启动', async ({ page }) => {
+    const row = { ID: 7, name: 'taixin', userId: 1, containerId: 'stopped', containerStatus: 'exited',
+      spec: { cpuCores: 12, memoryGb: 24, gpuCount: 1, gpuModel: 'L20' } }
+    const actions = []
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/api/instance/getInstanceList*', route => ok(route, { list: [row], total: 1 }))
+    await page.route('**/api/instance/gpuOptions?instanceId=7', route => ok(route, options))
+    await page.route('**/api/instance/switchProgress?ID=7', route => ok(route, null))
+    await page.route('**/api/instance/switchSpec*', route => {
+      actions.push(route.request().postDataJSON())
+      return ok(route, { token: 'checked', running: false, borrowedGPUs: 0,
+        target: { cpuCores: 7, memoryGb: 15, gpuCount: 0 } })
+    })
+    await page.route('**/api/instance/startContainer*', route => {
+      actions.push(Object.fromEntries(new URL(route.request().url()).searchParams))
+      return ok(route, { borrowedGPUs: 1, borrowToken: 'checked' })
+    })
+    await signIn(page)
+    await page.goto('/#/layout/instance')
+    await page.getByRole('row', { name: /taixin/ }).getByRole('button', { name: '启动', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '启动 taixin' })
+    await expect(dialog.getByRole('button', { name: /GPU 1.*外部占用/ })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: /无卡.*仅使用/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await dialog.getByRole('button', { name: '沿用上次配置' }).click()
+    await expect(dialog.getByLabel('CPU 核数', { exact: true })).toHaveValue('12')
+    await expect(dialog).toContainText('整台实例会立即关机')
+    if (reuse) {
+      await dialog.getByRole('button', { name: '同意借用并启动' }).click()
+      const gpuChoices = JSON.stringify([{ index: 4, key: 'four' }])
+      await expect.poll(() => actions).toEqual([
+        { ID: '7', gpuChoices, allowBorrow: 'true', preview: 'true' },
+        { ID: '7', gpuChoices, allowBorrow: 'true', borrowToken: 'checked' }
+      ])
+    } else {
+      await dialog.getByRole('button', { name: /无卡.*仅使用/ }).click()
+      await expect(dialog).not.toContainText('整台实例会立即关机')
+      await dialog.getByLabel('CPU 核数', { exact: true }).fill('7')
+      await dialog.getByLabel('内存 GiB', { exact: true }).fill('15')
+      await dialog.getByRole('button', { name: '无卡启动' }).click()
+      const plan = { instanceId: 7, cpuCores: 7, memoryGb: 15, gpus: 0, allowBorrow: false }
+      await expect.poll(() => actions).toEqual([
+        { ...plan, action: 'preview' }, { ...plan, action: 'confirm', token: 'checked' }
+      ])
+    }
+    await expect(dialog).toBeHidden()
+  })
+
+  for (const gpu of [true, false]) test(gpu ? '新建实例指定贡献卡' : '新建实例取消选卡后无卡创建', async ({ page }) => {
+    await page.route('**/api/instance/getInstanceDataSource*', route => ok(route, {
+      imageId: [{ value: 1, label: 'PyTorch' }], gpuNodes: [{ id: 9, model: 'L20' }], specId: [],
+      systemDiskQuota: [{ configured: true, supported: true, limitGiB: 40, remainingGiB: 40 }]
+    }))
+    await page.route('**/api/workDirectories/list*', route => ok(route, { directories: [] }))
+    await page.route('**/api/instance/computeQuota*', route => ok(route, {
+      accounts: [{ used: {}, reserved: {}, limit: { gpu: 2 }, available: { gpu: 1 } }]
+    }))
+    await page.route('**/api/instance/gpuOptions?nodeId=9', route => ok(route, options))
+    await page.route('**/api/instance/getAvailableNodes*', route => {
+      const borrow = new URL(route.request().url()).searchParams.get('allowBorrow') === 'true'
+      return ok(route, [{ id: 9, name: '训练节点', availableGpu: 1, publicGPUs: 0,
+        borrowedGPUs: borrow ? 1 : 0, borrowToken: borrow ? 'create-plan' : undefined }])
+    })
+    await page.route('**/api/instance/createInstance', route => route.fulfill({ json: { code: 7, msg: '测试拒绝' } }))
+    await signIn(page)
+    await page.getByRole('link', { name: /新建实例/ }).first().click()
+    const form = page.getByRole('dialog', { name: '新建实例' })
+    await form.getByRole('combobox').first().click()
+    await page.getByRole('option', { name: 'PyTorch' }).click()
+    await form.getByRole('button', { name: '12 核 / 24 GiB' }).click()
+    await form.getByLabel('内存 GiB', { exact: true }).fill('19')
+    await form.getByRole('button', { name: /GPU 4/ }).click()
+    await expect(form).toContainText('整台实例会立即关机')
+    if (!gpu) await form.getByRole('button', { name: /无卡.*仅使用/ }).click()
+    await form.getByPlaceholder(/请输入实例名称/).fill('create-test')
+    const request = page.waitForRequest('**/api/instance/createInstance')
+    await form.getByRole('button', { name: gpu ? '同意借用并创建实例' : '创建实例', exact: true }).click()
+    const data = (await request).postDataJSON()
+    expect(data).toMatchObject({ nodeId: 9, specMode: 'custom', customCpuCores: 12, customMemoryGb: 19,
+      customGpuCount: gpu ? 1 : 0, allowBorrow: gpu })
+    if (gpu) expect(data).toMatchObject({ gpuChoices: [{ index: 4, key: 'four' }], borrowToken: 'create-plan' })
+    else {
+      expect(data).not.toHaveProperty('gpuChoices')
+      expect(data).not.toHaveProperty('borrowToken')
+    }
   })
 })
