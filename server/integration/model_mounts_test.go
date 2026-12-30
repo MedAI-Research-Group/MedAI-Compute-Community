@@ -68,10 +68,13 @@ func (f fileFixture) checkModelActivation(t *testing.T, owner uint, token string
 	details(token, []uint{812341, 812342})
 	details(f.admin, []uint{812342})
 	check := func() {
+		dockerOutput(t, "exec", name, "sh", "-ec", "test -L /data/datasets && test -L /data/models")
 		dockerOutput(t, "exec", name, "sh", "-c", "printf output > /data/checkpoint.pt")
 		for path, want := range map[string]string{private.Target + "/weight.pt": "private-v1", public.Target + "/weight.pt": "public-v1", "/datasets/private/owner-study/sample.txt": "cardiology dataset fixture", "/datasets/public/shared-study/sample.txt": "cardiology dataset fixture"} {
-			if got := dockerOutput(t, "exec", name, "cat", path); got != want {
-				t.Fatalf("%s = %q", path, got)
+			for _, location := range []string{path, "/data" + path} {
+				if got := dockerOutput(t, "exec", name, "cat", location); got != want {
+					t.Fatalf("%s = %q", location, got)
+				}
 			}
 			out, err := exec.Command("docker", "exec", name, "sh", "-c", `echo bad > "$1"`, "sh", path).CombinedOutput()
 			if err == nil || !strings.Contains(string(out), "Read-only file system") {
@@ -84,6 +87,7 @@ func (f fileFixture) checkModelActivation(t *testing.T, owner uint, token string
 		return expectFileResponse(t, f.call("POST", fmt.Sprintf("/instance/%sInstance?ID=%d", action, id), token, "", nil, nil), code, nil)
 	}
 	seedMountedWeight(t, f.db, owner, 12341, 812343, "private-v2")
+	dockerOutput(t, "exec", name, "sh", "-ec", "unlink /data/datasets && unlink /data/models")
 	power("restart", 0)
 	check()
 	power("stop", 0)

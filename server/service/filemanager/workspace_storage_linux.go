@@ -137,6 +137,9 @@ func (s *Scope) CopyContents(destination *Scope) error {
 			if err != nil {
 				return err
 			}
+			if s.runtimeID != 0 && managedMountLink(name, target, info) {
+				return nil // The destination instance gets its own mount selection.
+			}
 			return destination.root.Symlink(target, name)
 		}
 		source, _, err := s.pin(name, info)

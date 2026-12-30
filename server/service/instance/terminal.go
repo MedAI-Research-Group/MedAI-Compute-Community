@@ -14,6 +14,7 @@ import (
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system/request"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -36,26 +37,35 @@ type TerminalMessage struct {
 
 // PersonalRuntimeUser matches the registered workspace and its actual owner to the Docker user and bind mount.
 func PersonalRuntimeUser(ctx context.Context, inst *model.Instance, details container.InspectResponse) (string, error) {
+	scope, err := personalRuntimeWorkspace(ctx, inst, details)
+	if err != nil {
+		return "", err
+	}
+	scope.Close()
+	return details.Config.User, nil
+}
+
+func personalRuntimeWorkspace(ctx context.Context, inst *model.Instance, details container.InspectResponse) (*filemanager.Scope, error) {
 	var dir model.WorkDirectory
 	owner := uint(value(inst.UserId))
 	if value(inst.WorkDirectoryID) == 0 || global.GVA_DB.WithContext(ctx).First(&dir, *inst.WorkDirectoryID).Error != nil ||
 		dir.NodeID != uint(value(inst.NodeId)) || dir.RuntimeID == nil || details.Config == nil {
-		return "", errRuntimeIdentity
+		return nil, errRuntimeIdentity
 	}
 	scope, err := openAuthorizedWorkDirectory(dir, owner, false)
 	if err != nil {
-		return "", errRuntimeIdentity
+		return nil, errRuntimeIdentity
 	}
-	defer scope.Close()
 	user := fmt.Sprintf("%d:%d", *dir.RuntimeID, *dir.RuntimeID)
 	if details.Config.User == user {
 		for _, m := range details.Mounts {
 			if m.Type == "bind" && m.Destination == "/data" && m.Source == dir.Path && m.RW {
-				return user, nil
+				return scope, nil
 			}
 		}
 	}
-	return "", errRuntimeIdentity
+	scope.Close()
+	return nil, errRuntimeIdentity
 }
 
 func terminalAuthorized(ctx context.Context, token string, target *model.Instance) bool {

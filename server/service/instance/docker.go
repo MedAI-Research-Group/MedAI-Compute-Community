@@ -26,6 +26,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/imageregistry"
 	instanceModel "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/networkpolicy"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -391,16 +392,21 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 			err = errors.New("恢复环境失败，请检查系统盘额度和快照")
 		}
 	}
+	var links filemanager.MountLinks
 	if err == nil && len(resources) > 0 {
 		info, inspectErr := cli.Inspect(ctx, resp.ID)
 		if inspectErr != nil || info.ID != resp.ID || info.HostConfig == nil || !slices.Equal(info.HostConfig.GroupAdd, hostConfig.GroupAdd) {
 			err = errMemberMounts
 		} else {
 			err = verifyContainerMounts(info.Mounts, dataPath, resources)
+			links = resourceLinks(info.Mounts)
 		}
 	}
 	if err == nil && dns != "" {
 		_, err = CheckNetworkIsolation(ctx, cli, resp.ID)
+	}
+	if err == nil && config.retainedPath != "" {
+		prepareMountLinks(dataPath, config.runtimeID, links, (*filemanager.Scope).PruneIdleMountLinks)
 	}
 	if err == nil {
 		_, err = cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{})
@@ -417,6 +423,8 @@ func (d *DockerService) CreateContainer(ctx context.Context, node *computenode.C
 			if inspectErr != nil || info.ID != resp.ID ||
 				info.State == nil || !info.State.Running || info.State.Status != "running" {
 				err = errors.New("未确认容器持续运行，请核对镜像启动命令和节点状态")
+			} else if len(resources) > 0 {
+				prepareMountLinks(dataPath, config.runtimeID, links, (*filemanager.Scope).EnsureMountLinks)
 			}
 		}
 	}
@@ -539,11 +547,11 @@ func (d *DockerService) RestartContainer(ctx context.Context, node *computenode.
 
 // GetContainerStatus 获取容器状态
 func (d *DockerService) GetContainerStatus(ctx context.Context, node *computenode.ComputeNode, containerID string) (string, error) {
-	status, _, err := d.inspectAllocation(ctx, node, containerID)
+	status, _, err := d.inspectAllocation(ctx, node, containerID, nil)
 	return status, err
 }
 
-func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode.ComputeNode, containerID string) (string, []string, error) {
+func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode.ComputeNode, containerID string, inst *instanceModel.Instance) (string, []string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cli, err := d.CreateDockerClient(node)
@@ -581,6 +589,9 @@ func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode
 	}
 	if inspect.State.Running && computeReleased(string(inspect.State.Status)) {
 		return "", nil, fmt.Errorf("容器状态不一致")
+	}
+	if inst != nil && inspect.State.Running && inspect.ID == containerID && value(node.DockerAddress) == localDockerAddress {
+		reconcileMountLinks(ctx, inst, inspect)
 	}
 	return string(inspect.State.Status), devices, nil
 }
@@ -642,7 +653,7 @@ func (d *DockerService) SyncContainerStatus(ctx context.Context, instanceID uint
 		return err
 	}
 
-	_, _, err := reconcileState(ctx, &inst, &node)
+	_, _, err := reconcileContainer(ctx, &inst, &node, true)
 	return err
 }
 

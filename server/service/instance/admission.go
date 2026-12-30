@@ -218,7 +218,7 @@ func finishContainerState(ctx context.Context, inst *model.Instance, node *compu
 	}
 	verify, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	after, devices, verifyErr := reconcileState(verify, inst, node)
+	after, devices, verifyErr := reconcileContainer(verify, inst, node, want == "running")
 	if err != nil || verifyErr != nil {
 		return errors.Join(err, verifyErr)
 	}
@@ -232,11 +232,20 @@ func finishContainerState(ctx context.Context, inst *model.Instance, node *compu
 }
 
 func reconcileState(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode) (string, []string, error) {
+	// Capacity and scheduling checks should not touch user files.
+	return reconcileContainer(ctx, inst, node, false)
+}
+
+func reconcileContainer(ctx context.Context, inst *model.Instance, node *computenode.ComputeNode, syncLinks bool) (string, []string, error) {
 	// Only recovery can transition a pending instance and its binding together.
 	if value(inst.ContainerStatus) == "creating" {
 		return "creating", inst.GPUDeviceIDs, errProvisionUnknown
 	}
-	status, devices, err := dockerService.inspectAllocation(ctx, node, value(inst.ContainerId))
+	var workspace *model.Instance
+	if syncLinks {
+		workspace = inst
+	}
+	status, devices, err := dockerService.inspectAllocation(ctx, node, value(inst.ContainerId), workspace)
 	if err != nil || status == "" {
 		status = "unknown"
 		err = fmt.Errorf("暂时无法核实容器状态，保留资源，请稍后重试")

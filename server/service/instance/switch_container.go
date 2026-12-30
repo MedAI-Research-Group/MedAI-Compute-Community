@@ -253,7 +253,7 @@ func replaceContainer(ctx context.Context, inst *model.Instance, node *computeno
 	if err = waitSwitchHealthy(ctx, cli, old, candidate, spec); err != nil {
 		return err
 	}
-	state, devices, err := dockerService.inspectAllocation(ctx, node, candidate)
+	state, devices, err := dockerService.inspectAllocation(ctx, node, candidate, nil)
 	if err != nil || state != "running" || !slices.Equal(devices, ids) {
 		return errSwitchHealth
 	}
