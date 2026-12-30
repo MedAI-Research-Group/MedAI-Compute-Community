@@ -42,16 +42,18 @@ type Policy struct {
 }
 type Status struct {
 	Policy
-	Ready  bool   `json:"ready"`
-	Reason string `json:"reason"`
-	DNS    string `json:"dns"`
-	Mirror string `json:"mirror"`
+	PublicWeb bool   `json:"publicWeb,omitempty"`
+	Ready     bool   `json:"ready"`
+	Reason    string `json:"reason"`
+	DNS       string `json:"dns"`
+	Mirror    string `json:"mirror"`
 }
 type Guard struct {
 	mu                     sync.Mutex
 	file, nft, dns, mirror string
 	policy                 Policy
 	snapshot               []byte
+	publicWeb              bool
 }
 
 func validIP(s string) bool {
@@ -63,10 +65,15 @@ func (t Target) valid() bool {
 }
 
 func Open(dir, nft, dns, mirror string) (*Guard, error) {
+	return OpenWithWeb(dir, nft, dns, mirror, false)
+}
+
+// OpenWithWeb enables only the dedicated, separately filtered IPv4 uplink.
+func OpenWithWeb(dir, nft, dns, mirror string, publicWeb bool) (*Guard, error) {
 	if !validIP(dns) || !validIP(mirror) {
 		return nil, errors.New("invalid DNS or dependency mirror")
 	}
-	g := &Guard{file: filepath.Join(dir, "policy.json"), nft: nft, dns: dns, mirror: mirror}
+	g := &Guard{file: filepath.Join(dir, "policy.json"), nft: nft, dns: dns, mirror: mirror, publicWeb: publicWeb}
 	data, err := os.ReadFile(g.file)
 	if err == nil {
 		if err = json.Unmarshal(data, &g.policy); err != nil {
@@ -120,8 +127,20 @@ add rule inet medai17 outbound ct status dnat drop
 add rule inet medai17 outbound oifname "%[1]s" drop
 add rule inet medai17 outbound ip daddr %[2]s udp dport 53 accept
 add rule inet medai17 outbound ip daddr %[2]s tcp dport 53 accept
-add rule inet medai17 outbound ip daddr %[3]s tcp dport 443 accept
-`, Bridge, g.dns, g.mirror)
+`, Bridge, g.dns)
+	if g.publicWeb {
+		// Never give the engine itself, other bridges or incoming connections
+		// access to the link. The host independently filters destinations.
+		b.WriteString(`add chain inet medai17 engine_output { type filter hook output priority -100; policy accept; }
+add rule inet medai17 engine_output oifname "m17-out" drop
+add rule inet medai17 host iifname "m17-out" drop
+add rule inet medai17 transit iifname "m17-out" drop
+add rule inet medai17 transit oifname "m17-out" iifname != "br-medai17" drop
+add rule inet medai17 outbound oifname "m17-out" ip saddr 172.30.17.0/24 tcp dport { 80, 443 } accept
+`)
+	} else {
+		fmt.Fprintf(&b, "add rule inet medai17 outbound ip daddr %s tcp dport 443 accept\n", g.mirror)
+	}
 	for _, t := range exceptions {
 		if !t.valid() {
 			return errors.New("invalid service")
@@ -207,7 +226,7 @@ func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data, err := g.inspect()
-	status := Status{Policy: g.policy, DNS: g.dns, Mirror: g.mirror, Ready: err == nil && bytes.Equal(data, g.snapshot)}
+	status := Status{Policy: g.policy, DNS: g.dns, Mirror: g.mirror, PublicWeb: g.publicWeb, Ready: err == nil && bytes.Equal(data, g.snapshot)}
 	if !status.Ready {
 		status.Reason = "网络规则缺失或与已应用策略不符"
 	}

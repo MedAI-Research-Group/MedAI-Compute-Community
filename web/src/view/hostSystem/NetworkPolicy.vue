@@ -5,7 +5,9 @@
       <el-alert v-if="!policy?.ready" type="warning" :closable="false"
         :title="policy?.reason || '尚未确认网络隔离状态'" />
       <template v-else>
-        <div>DNS {{ policy.dns }} · 依赖镜像 {{ policy.mirror }}</div>
+        <div v-if="policy.publicWeb">公网访问策略 · HTTP / HTTPS · DNS {{ policy.dns }}</div>
+        <div v-else>DNS {{ policy.dns }} · 依赖镜像 {{ policy.mirror }}</div>
+        <p v-if="policy.publicWeb">出口仍拦截宿主机、内网和其他实例。策略就绪不代表外部站点可达。</p>
         <p>例外适用于此节点上的全部隔离实例。只添加经批准的单个科研服务，撤回将中断相关连接。</p>
         <form @submit.prevent="add">
           <el-input v-model.trim="ip" aria-label="服务 IPv4" placeholder="服务 IPv4" :disabled="busy" />

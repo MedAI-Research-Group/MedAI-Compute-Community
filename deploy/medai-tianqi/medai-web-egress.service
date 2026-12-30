@@ -1,0 +1,21 @@
+[Unit]
+Description=Filtered web access for the private MedAI instance bridge
+BindsTo=medai-engine.service medai-network.service docker.service
+PartOf=medai-engine.service medai-network.service docker.service
+After=network-online.target medai-engine.service medai-network.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/medai-web-egress start
+ExecStop=/usr/local/libexec/medai-web-egress stop
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=medai-network.service docker.service

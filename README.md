@@ -224,6 +224,15 @@ sudo MEDAI_DATASET_ADMIN=dataset-operator bash deploy-medai-tianqi.sh "medai-tia
 
 回退时先关闭自助入口，排空隔离实例，备份策略与审计记录，停用服务与套接字。仅清理本服务独占的网桥和规则表。恢复上一个管理员配置，禁止清空宿主机规则或将运行中的训练实例直接切换到旧网络。
 
+#### 专用引擎的可选公网出口
+
+课题组节点使用独立网络命名空间，`medai-network.service` 与 `medai-engine.service` 共用网络。默认策略不变。启用 `-public-web` 后，实例可通过专用链路访问公网 IPv4 的 HTTP 和 HTTPS（TCP 80、443）。实例原有的 DNS 地址 `192.0.2.53` 由宿主机转发至 `114.114.114.114`（TCP/UDP 53）。宿主机、其他实例、私网、链路本地和本校网段 `202.201.0.0/16` 仍受限制。科研服务例外也受宿主机出口过滤。仅向外发起连接，不发布容器端口。下载软件时注意数据外发风险，禁止上传未获授权的研究数据。
+
+1. 仅用于上述专用节点。确认引擎无默认路由，宿主机有单一上行接口，双方已启用 IPv4 转发，宿主机已有 Docker 的 `DOCKER-USER` 链。核对本站 DNS、内网范围和 `169.254.217.0/30` 地址段，其他站点部署前应调整出口规则和测试。
+2. 选用通过 `scripts/test-network-web.sh` 的发布包，核对校验和并备份旧版守护程序。将包内 `networkguard` 和同一提交的 `deploy/medai-tianqi/medai-web-egress` 分别安装到 `/usr/local/libexec/medai-networkguard` 和 `/usr/local/libexec/medai-web-egress`，均由 root 持有，权限 0755。将同目录的 `public-web.conf` 安装到 `/etc/systemd/system/medai-network.service.d/`，将 `medai-web-egress.service` 安装到 `/etc/systemd/system/`。
+3. 执行 `systemctl daemon-reload`、`systemctl restart medai-network.service`、`systemctl enable --now medai-web-egress.service` 和 `systemctl start medai-tianqi.service`。无需重启 Docker。核对网络策略、实例 DNS 和 HTTPS、平台健康检查。策略就绪仅表示规则加载成功，外部站点仍取决于上游网络。
+4. 单独回退出口时，先执行 `systemctl disable --now medai-web-egress.service`，移除上述 `public-web.conf`，恢复备份的守护程序，重载 systemd，重启网络策略并启动平台服务。出口服务只清理自己的虚拟链路、两条 Docker 转发规则和 `inet medai_web` 表。保留原隔离网桥与实例。
+
 ### 整机文件管理
 
 整机文件管理通过 SSH 隧道连接 Cockpit Files。Linux 管理员可以启用「管理访问」，浏览 `/`、编辑文本文件、重命名和删除文件。Ubuntu 24.04 首次安装时，先配置回环监听，再安装并启用 Cockpit。

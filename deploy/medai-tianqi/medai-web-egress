@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Run on the host, never in the Docker engine's private network namespace.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+state=/run/medai-web-egress
+host=m17-host
+peer=m17-out
+table=medai_web
+mark=0x4d1701
+ipt() { iptables -w 5 "$@"; }
+
+# The two narrow Docker rules accept only packets already approved by our
+# earlier forward hook. No default policies or existing chains are flushed.
+remove_link() {
+  [[ -e "$state/owned" ]] || return 0
+  if ip link show "$host" >/dev/null 2>&1; then
+    ip -j -d link show "$host" | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)[0].get("ifalias") != "medai-web-egress")' || return 1
+    ip link del "$host"
+  fi
+  for flag in -i -o; do
+    if ipt -C DOCKER-USER "$flag" "$host" -m mark --mark "$mark" -j ACCEPT 2>/dev/null; then
+      ipt -D DOCKER-USER "$flag" "$host" -m mark --mark "$mark" -j ACCEPT
+    fi
+  done
+  if nft list table inet "$table" >/dev/null 2>&1; then nft delete table inet "$table"; fi
+  rm -f "$state/owned"
+}
+
+if [[ ${1:-} == stop ]]; then remove_link; exit; fi
+[[ ${1:-} == start && $EUID == 0 ]]
+pid=${2:-$(systemctl show medai-engine.service -p MainPID --value)}
+[[ $pid =~ ^[1-9][0-9]*$ && ! /proc/self/ns/net -ef /proc/$pid/ns/net ]]
+engine() { nsenter -t "$pid" -n -- "$@"; }
+[[ $(cat /proc/sys/net/ipv4/ip_forward) == 1 ]]
+[[ $(engine cat /proc/sys/net/ipv4/ip_forward) == 1 ]]
+[[ -z $(engine ip -4 route show default) ]]
+engine ip link show br-medai17 >/dev/null
+engine nft list chain inet medai17 outbound | grep -F 'oifname "m17-out"' >/dev/null
+ipt -S DOCKER-USER >/dev/null
+uplink=$(ip -4 route show default | awk '$1=="default" {for (i=2;i<NF;i++) if ($i=="dev") print $(i+1)}')
+[[ $uplink =~ ^[a-zA-Z0-9_.-]+$ ]]
+[[ ! -e "$state/owned" ]]
+if ip link show "$host" >/dev/null 2>&1 || ip link show "$peer" >/dev/null 2>&1 ||
+   engine ip link show "$peer" >/dev/null 2>&1 || nft list table inet "$table" >/dev/null 2>&1; then
+  echo "MedAI egress interface or table already in use" >&2
+  exit 1
+fi
+[[ -z $(ip -4 route show match 169.254.217.0/30 | grep -v '^default ' || true) ]]
+install -d -m 0700 "$state"
+touch "$state/owned"
+trap 'remove_link' ERR
+# 192.0.2.53 is the logical resolver already pinned in the instance specs.
+# Keep private, special-use, campus and directly connected networks off limits.
+nft -f - <<RULES
+table inet $table {
+  chain from_instances {
+    ip saddr != 169.254.217.2 drop
+    meta nfproto != ipv4 drop
+    oifname != "$uplink" drop
+    ct state invalid drop
+    ip daddr 114.114.114.114 ct original ip daddr 192.0.2.53 meta l4proto { udp, tcp } th dport 53 meta mark set $mark accept
+    ct status dnat drop
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.31.196.0/24, 192.52.193.0/24, 192.88.99.0/24, 192.168.0.0/16, 192.175.48.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 202.201.0.0/16, 224.0.0.0/3 } drop
+    meta l4proto tcp meta mark set $mark accept
+    drop
+  }
+  chain guard_input {
+    type filter hook input priority -150; policy accept;
+    iifname "$host" drop
+  }
+  chain guard_forward {
+    type filter hook forward priority -50; policy accept;
+    iifname "$host" jump from_instances
+    oifname "$host" iifname "$uplink" ct state established,related meta mark set $mark accept
+    oifname "$host" drop
+  }
+  chain resolver {
+    type nat hook prerouting priority -110; policy accept;
+    iifname "$host" ip daddr 192.0.2.53 meta l4proto { tcp, udp } th dport 53 dnat ip to 114.114.114.114
+  }
+  chain masquerade_web {
+    type nat hook postrouting priority 90; policy accept;
+    iifname "$host" oifname "$uplink" ip saddr 169.254.217.2 masquerade
+  }
+}
+RULES
+for flag in -i -o; do
+  ipt -I DOCKER-USER 1 "$flag" "$host" -m mark --mark "$mark" -j ACCEPT
+done
+ip link add "$host" type veth peer name "$peer"
+ip link set "$host" alias medai-web-egress
+ip link set "$peer" netns "$pid"
+ip addr add 169.254.217.1/30 dev "$host"
+engine ip addr add 169.254.217.2/30 dev "$peer"
+ip link set "$host" up
+engine ip link set "$peer" up
+engine ip route add default via 169.254.217.1 dev "$peer"
+trap - ERR
