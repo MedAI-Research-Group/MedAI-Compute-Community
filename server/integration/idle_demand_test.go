@@ -193,23 +193,69 @@ func TestIdleDemandExempt(t *testing.T) {
 	f.change(t, f.members[1], in, 7)
 }
 
+func contributeDemandCard(t *testing.T, f contentionFixture, owner uint) {
+	t.Helper()
+	for i, c := range f.proof.Cards {
+		row := model.GPUOwnership{NodeID: f.node, UUID: c.UUID, Version: 1}
+		if i == 0 {
+			row.OwnerID = owner
+		}
+		if err := f.db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestIdleDemandBorrowedCard(t *testing.T) {
+	f, in := demandFixture(t)
+	contributeDemandCard(t, f, f.members[2].owner)
+	if err := service.RefreshDashboardGPUs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if card := service.DashboardGPUs().Devices[f.proof.Cards[0].UUID]; !card.Requestable || !card.Contributed {
+		t.Fatal("borrowed GPU missing from dashboard", card)
+	}
+	in.AllowBorrow = true
+	m := f.members[1]
+	f.change(t, m, in, 0)
+	queued := f.request(t, m, "queued")
+	// A host reservation arriving after admission must invalidate the review.
+	if err := f.db.AutoMigrate(&model.HostGPUHold{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MEDAI_HOST_GPU_SOCKET", "test.sock")
+	hold := model.HostGPUHold{NodeID: f.node, UUID: f.proof.Cards[0].UUID, Account: "ddf", Phase: "pending", Reason: "等待归还"}
+	if err := f.db.Create(&hold).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.tick(t)
+	var decision model.GPURequest
+	if err := f.db.First(&decision, queued.ID).Error; err != nil || decision.IdleDecision != "candidate_changed" || decision.IdleClaim != nil {
+		t.Fatal("host hold did not protect borrowed GPU", decision.IdleDecision, err)
+	}
+	f.free(t, 2)
+	f.tick(t)
+	f.request(t, m, "held")
+	checkDemandNotices(t, f.fileFixture, f.members[0].token, "idle", "归还", 0)
+}
+
 func TestIdleDemandRechecksCandidate(t *testing.T) {
-	for _, scenario := range []string{"contributed", "reallocated", "active", "booking"} {
+	for _, scenario := range []string{"contributor-self", "no-consent", "different-group", "reallocated", "active", "booking"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, in := demandFixture(t)
 			source, m := f.members[0], f.members[1]
 			switch scenario {
-			case "contributed":
-				for i, c := range f.proof.Cards {
-					row := model.GPUOwnership{NodeID: f.node, UUID: c.UUID, Version: 1}
-					if i == 0 {
-						row.OwnerID = source.owner
-					}
-					if err := f.db.Create(&row).Error; err != nil {
-						t.Fatal(err)
-					}
-				}
+			case "contributor-self":
+				contributeDemandCard(t, f, source.owner)
 				in.AllowBorrow = true
+			case "no-consent":
+				contributeDemandCard(t, f, f.members[2].owner)
+			case "different-group":
+				contributeDemandCard(t, f, f.members[2].owner)
+				in.AllowBorrow = true
+				if err := f.db.Model(&model.GPUAllocation{}).Where("instance_id = ?", source.id).Update("workspace_id", "2").Error; err != nil {
+					t.Fatal(err)
+				}
 			case "reallocated":
 				var inst model.Instance
 				if err := f.db.First(&inst, source.id).Error; err != nil {

@@ -94,6 +94,16 @@ func RefreshDashboardGPUs(ctx context.Context) error {
 	return refreshDashboardLocked(ctx)
 }
 
+func (pool *nodeResources) idleSnapshot(node uint, at time.Time) *gpustatus.Snapshot {
+	s := &gpustatus.Snapshot{At: at, NodeID: node, Devices: make(map[string]gpustatus.Device), PrivatePools: make(map[uint]bool)}
+	for _, row := range pool.owners {
+		if row.OwnerID != 0 {
+			s.PrivatePools[row.OwnerID] = true
+		}
+	}
+	return s
+}
+
 func refreshDashboardLocked(ctx context.Context) error {
 	if os.Getenv("MEDAI_GPU_INVENTORY_FILE") == "" {
 		dashboardGPUs.Store(nil)
@@ -116,24 +126,20 @@ func refreshDashboardLocked(ctx context.Context) error {
 			dashboardGPUs.Store(nil)
 			return nil
 		}
-		snapshot = &gpustatus.Snapshot{At: at, NodeID: n.ID, Devices: make(map[string]gpustatus.Device), PrivatePools: make(map[uint]bool)}
 		db := global.GVA_DB.WithContext(ctx)
 		owners, holds, sharingErr := gpuSharingRows(db, n.ID, at)
 		policy, policyErr := idlePolicy(db)
 		pool := nodeResources{owners: owners, holds: holds}
-		for _, row := range owners {
-			if row.OwnerID != 0 {
-				snapshot.PrivatePools[row.OwnerID] = true
-			}
-		}
+		snapshot = pool.idleSnapshot(n.ID, at)
 		for _, c := range n.Cards {
 			state := c.State
 			if state == "external" && c.Probe == "checking" && c.container == "" && !c.Isolated {
 				// The collector can see the verifier's own CUDA allocation.
 				state = "checking"
 			}
-			requestable := sharingErr == nil && policyErr == nil && n.Reason == "" && pool.eligible(c.UUID, 0, false) &&
-				!slices.Contains(policy.ExemptIDs, c.instanceID) && idlePublicCard(c)
+			// The dashboard can offer borrowing. Admission checks actual consent.
+			requestable := sharingErr == nil && policyErr == nil && n.Reason == "" &&
+				!slices.Contains(policy.ExemptIDs, c.instanceID) && pool.idleRequestable(c, true)
 			hint := map[string]string{"expired": "显卡验证已过期，等待复验", "unverified": "等待设备验证", "isolated": "设备已隔离", "unhealthy": "设备健康检查异常"}[state]
 			snapshot.Devices[c.UUID] = gpustatus.Device{
 				ControlKey: gpuChoiceID(c.UUID), RequestsPaused: c.RequestsPaused,

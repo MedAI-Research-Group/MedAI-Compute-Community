@@ -58,7 +58,7 @@
       </article>
     </div>
     <p v-if="cards.some(card => !card.requestsPaused && ['idle', 'quiet'].includes(card.mode))">
-      开放申请的公共卡连续 30 分钟无计算和显存占用后可申请。优先分配空闲卡，缺卡时才复核闲置实例。
+      公共卡和借用中的贡献卡连续 30 分钟无计算和显存占用后可申请。贡献卡仅限同组成员申请，外部占用不可申请。优先分配空闲卡，缺卡时才复核闲置实例。
     </p>
   </div>
 </template>
@@ -147,13 +147,17 @@ function describe(gpu) {
     if (state === 'idle') {
       const eligible = card.idleCandidate && card.nodeId
       if (eligible) card.action = '申请使用'
-      card.hint = card.idleHint || (eligible ? '缺卡时复核归还' : '不符合闲置公共卡申请条件')
+      card.hint = card.idleHint || (eligible
+        ? (card.contributed ? '贡献卡，需同意借用' : '缺卡时复核归还')
+        : (card.contributed ? '暂不符合贡献卡借用条件' : '不符合闲置公共卡申请条件'))
     } else if (card.idleWait != null) {
       const left = card.idleWait - age.value
       card.hint = left > 0 ? '距可申请约 ' + remaining(left) : '等待确认连续闲置'
     } else {
-      card.hint = card.contributed ? '贡献卡按借用和收回规则分配' : '等待确认申请条件'
+      card.hint = '等待确认申请条件'
     }
+  } else if (state === 'external') {
+    card.hint = '外部占用期间不可申请'
   } else if (occupied.has(state)) {
     card.hint = gpu.utilizationPercent > 0 ? '正在计算，暂不可申请'
       : gpu.memoryUsedMiB > 0 ? '仍有显存占用，暂不可申请' : '等待确认连续闲置'

@@ -25,18 +25,19 @@ type idleCandidate struct {
 	claimAllocationID uint
 }
 
-func (cap *nodeResources) idleCardFor(device string, instanceID uint) *GPUCard {
+func (cap *nodeResources) idleCardFor(device string, instanceID uint, allowBorrow bool) *GPUCard {
 	c := cap.card(device)
-	if c == nil || c.instanceID != instanceID || !idlePublicCard(*c) || !cap.eligible(device, 0, false) {
+	if c == nil || c.instanceID != instanceID || !cap.idleRequestable(*c, allowBorrow) {
 		return nil
 	}
 	return c
 }
 
-func idlePublicCard(c GPUCard) bool {
+func (cap *nodeResources) idleRequestable(c GPUCard, allowBorrow bool) bool {
 	// An expired, previously successful check permits a request only. The
 	// normal inventory still excludes the card from every actual allocation.
-	return !c.RequestsPaused && c.HostReason == "" && c.State == "allocated" && c.instanceID != 0 && c.Health == "正常" && !c.Isolated &&
+	return cap.eligible(c.UUID, 0, allowBorrow) && !c.RequestsPaused && c.HostReason == "" && c.hostPhase == "" &&
+		c.State == "allocated" && c.instanceID != 0 && c.Health == "正常" && !c.Isolated &&
 		c.Probe == "" && c.Utilization == 0 && c.UsedMiB == 0 &&
 		(c.Engine || c.Verification == "expired" && c.matchesVerifiedAttempt() && GPUChecksEnabled())
 }
@@ -61,7 +62,7 @@ func resolveIdleCandidate(ctx context.Context, db *gorm.DB, r model.GPURequest, 
 	if db.Where("node_id = ? AND released_at IS NULL", r.NodeID).Order("id").Find(&rows).Error != nil {
 		return miss, false
 	}
-	snap := gpustatus.Snapshot{At: time.Now().UTC(), NodeID: r.NodeID, Devices: map[string]gpustatus.Device{}}
+	snap := cap.idleSnapshot(r.NodeID, time.Now().UTC())
 	if snap.MeasureIdle(db) != nil {
 		return miss, false
 	}
@@ -71,11 +72,20 @@ func resolveIdleCandidate(ctx context.Context, db *gorm.DB, r model.GPURequest, 
 			gpustatus.CandidateToken(a, run) != r.IdleCandidate || slices.Contains(p.ExemptIDs, a.InstanceID) {
 			continue
 		}
-		c := cap.idleCardFor(a.Device, a.InstanceID)
+		c := cap.idleCardFor(a.Device, a.InstanceID, r.AllowBorrow)
 		if c == nil {
 			return miss, false
 		}
-		snap.Devices[a.Device] = gpustatus.Device{State: c.State, InstanceID: a.InstanceID, Requestable: true}
+		// A public card must not bypass the borrowing or workspace checks for
+		// a contributed card attached to the same instance.
+		for _, other := range rows {
+			if other.InstanceID == a.InstanceID && cap.idleCardFor(other.Device, a.InstanceID, r.AllowBorrow) != nil {
+				snap.Devices[other.Device] = gpustatus.Device{
+					State: "allocated", InstanceID: a.InstanceID, Requestable: true,
+					Contributed: cap.owners[other.Device].OwnerID != 0,
+				}
+			}
+		}
 		viewer := &request.CustomClaims{BaseClaims: request.BaseClaims{ID: user.ID, UUID: user.UUID, SessionVersion: user.SessionVersion, AuthorityId: user.AuthorityId, ComputeRole: user.ComputeRole}}
 		view, err := snap.View(db, viewer, time.Now().UTC(), utils.PulseGPUWorkspace)
 		if err != nil || view[a.Device].IdleCandidate != r.IdleCandidate {
@@ -96,7 +106,7 @@ func resolveIdleCandidate(ctx context.Context, db *gorm.DB, r model.GPURequest, 
 			}
 
 			if other.OwnerID != a.OwnerID || other.Pending || !slices.Contains(inst.GPUDeviceIDs, other.Device) || snap.IdleRun(other.ID) != run ||
-				cap.idleCardFor(other.Device, inst.ID) == nil {
+				view[other.Device].IdleCandidate != gpustatus.CandidateToken(other, run) {
 				target.claimAllocationID = 0
 				break
 			}
@@ -184,7 +194,7 @@ func demandStillNeeded(ctx context.Context, db *gorm.DB, r model.GPURequest, spe
 	cap.cpu += old.CpuCores - cpu.CpuCores
 	cap.memory += old.MemoryGb - cpu.MemoryGb
 	for _, id := range current.source.GPUDeviceIDs {
-		c := cap.idleCardFor(id, current.source.ID)
+		c := cap.idleCardFor(id, current.source.ID, r.AllowBorrow)
 		if c == nil {
 			return false
 		}

@@ -106,7 +106,7 @@ func TestIdleDemandDocker(t *testing.T) {
 	if err != nil || filepath.Dir(sandbox) != "/tmp" || !strings.HasPrefix(sandbox, "/tmp/medai-docker.") || tag == "" || os.Getenv("MEDAI_TEST_ISOLATED_NETWORK") != "1" || os.Getenv("DOCKER_HOST") != "unix:///var/run/docker.sock" || strings.TrimSpace(dockerOutput(t, "info", "--format", "{{.DockerRootDir}}")) != filepath.Join(sandbox, "data") {
 		t.Fatal("requires isolated disposable Docker runner")
 	}
-	for _, name := range []string{"switch", "protected", "expired", "rejected", "admin", "host"} {
+	for _, name := range []string{"switch", "protected", "expired", "borrowed", "rejected", "admin", "host"} {
 		t.Run(name, func(t *testing.T) { checkIdleDemandDocker(t, tag, name) })
 	}
 }
@@ -188,13 +188,19 @@ func checkIdleDemandDocker(t *testing.T, tag, scenario string) {
 			t.Fatal(err)
 		}
 	}
+	if scenario == "borrowed" {
+		contributor, _ := login(3)
+		if err := f.db.Create(&model.GPUOwnership{NodeID: node.ID, UUID: demandDevice, OwnerID: contributor, Version: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	candidate := seedDemandIdle(t, f, &node, source)
 	if scenario == "host" {
 		checkHostDocker(t, f, source)
 		return
 	}
 	var verifier *net.UnixListener
-	if scenario == "expired" || scenario == "rejected" || scenario == "admin" {
+	if scenario == "expired" || scenario == "borrowed" || scenario == "rejected" || scenario == "admin" {
 		verifier = expireDemandProof(t)
 	}
 	pythonPID := func() string {
@@ -214,6 +220,9 @@ func checkIdleDemandDocker(t *testing.T, tag, scenario string) {
 	}
 	const queue = "/instance/gpuQueue"
 	join := map[string]any{"action": "join", "requestId": "idle-demand", "instanceId": target.ID, "gpus": 1, "idleCandidate": candidate}
+	if scenario == "borrowed" {
+		join["allowBorrow"] = true
+	}
 	expectFileResponse(t, f.json("POST", queue, requester, join), 0, nil)
 	var report struct{ Requests []model.GPURequest }
 	expectFileResponse(t, f.call("GET", queue, requester, "", nil, nil), 0, &report)
@@ -319,7 +328,7 @@ func expireDemandProof(t *testing.T) *net.UnixListener {
 	}
 	card := service.DashboardGPUs().Devices[demandDevice]
 	if !card.Requestable || !card.NeedsVerification {
-		t.Fatal("expired public card is missing from dashboard applications")
+		t.Fatal("expired card is missing from dashboard applications")
 	}
 	return l
 }
@@ -456,7 +465,7 @@ func seedDemandIdle(t *testing.T, f fileFixture, node *computenode.ComputeNode, 
 		t.Fatal(err)
 	}
 	if allocation.WorkspaceID != "1" || allocation.Device != demandDevice {
-		t.Fatal("missing member workspace or public card")
+		t.Fatal("missing member workspace or GPU")
 	}
 	if err := service.RefreshDashboardGPUs(t.Context()); err != nil {
 		t.Fatal(err)

@@ -94,6 +94,37 @@ test.describe('成员', () => {
     expect(posts.at(-1)).not.toHaveProperty('idleCandidate')
   })
 
+  test('借用中的闲置贡献卡需要同意借用，外部占用没有申请入口', async ({ page }) => {
+    const gpus = [2, 3].map(index => ({ index, name: 'L20', utilizationPercent: 0, memoryUsedMiB: 0, memoryTotalMiB: 46068 }))
+    const gpuStatus = {
+      2: { state: 'idle', contributed: true, owner: '同组成员', nodeId: 9, idleCandidate: 'loan-2' },
+      3: { state: 'external', contributed: true }
+    }
+    const list = [{ ID: 7, name: '训练', nodeId: 9, userId: 1, containerStatus: 'stopped' }]
+    const posts = []
+    await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpus, gpuStatus } } }))
+    await page.route('**/api/instance/getInstanceList*', route => route.fulfill({ json: { code: 0, data: { list } } }))
+    await page.route('**/api/instance/gpuSharing', route => route.fulfill({ json: { code: 0, data: { managed: true, contributor: false } } }))
+    await page.route('**/api/instance/gpuQueue*', route => {
+      if (route.request().method() === 'POST') posts.push(route.request().postDataJSON())
+      return route.fulfill({ json: { code: 0, data: { requests: posts.length ? [queued] : [] } } })
+    })
+    await signIn(page)
+    const external = page.getByRole('article', { name: 'GPU 3' })
+    await expect(external).toContainText('外部占用期间不可申请')
+    await expect(external.getByRole('button', { name: '申请使用' })).toHaveCount(0)
+    await page.getByRole('article', { name: 'GPU 2' }).getByRole('button', { name: '申请使用' }).click()
+    const drawer = page.getByRole('dialog', { name: 'GPU 排队与预约' })
+    await drawer.getByLabel('目标实例').selectOption('7')
+    const join = drawer.getByRole('button', { name: '加入队列' })
+    await expect(join).toBeDisabled()
+    await expect(drawer.getByLabel('指定显卡')).toBeDisabled()
+    await drawer.getByLabel(/同意借用最多/).check()
+    await join.click()
+    await expect(drawer).toContainText('训练 · 1 卡 · 排队中')
+    expect(posts).toEqual([expect.objectContaining({ action: 'join', instanceId: 7, allowBorrow: true, idleCandidate: 'loan-2' })])
+  })
+
   test('训练保留由平台领取，不能单独修改开机许可', async ({ page }) => {
     const { drawer } = await openQueue(page, [{ ...queued, trainingRunId: 15, autoStart: true, allowSwitch: true }])
     await expect(drawer).toContainText('训练 #15')

@@ -79,7 +79,7 @@ func verifyReturnedGPUs(node uint, devices []string) {
 		if !GPUChecksEnabled() {
 			return
 		}
-		op := GPUOperation{NodeID: node, UUID: id, Action: "verify", Reason: "闲置公共卡归还后自动复验", returned: true}
+		op := GPUOperation{NodeID: node, UUID: id, Action: "verify", Reason: "闲置显卡归还后自动复验", returned: true}
 		if err := automaticProbe(ctx, op); err != nil {
 			if !errors.Is(err, errProbeDeferred) {
 				global.GVA_LOG.Warn("闲置显卡归还后复验未通过", zap.Error(err))

@@ -157,6 +157,62 @@ func TestDashboardGPU(t *testing.T) {
 		t.Fatal("contributor must not apply for a public card")
 	}
 	snap.PrivatePools = nil
+	t.Run("idle contribution", func(t *testing.T) {
+		original := snap.Devices[a.Device]
+		defer func() {
+			snap.Devices[a.Device] = original
+			snap.PrivatePools = nil
+		}()
+		loan := Device{State: "allocated", InstanceID: a.InstanceID, Contributed: true, Requestable: true}
+		snap.Devices[a.Device] = loan
+		now = now.Add(-30 * time.Second)
+		snap.At = now
+		check(snap.MeasureIdle(db))
+		if got := view(peer)[a.Device]; got.IdleCandidate != "" || got.IdleWait == nil || *got.IdleWait != 30 {
+			t.Fatal("borrowed GPU must wait for the full idle window", got)
+		}
+		now = now.Add(30 * time.Second)
+		snap.At = now
+		check(snap.MeasureIdle(db))
+		if got := view(peer)[a.Device]; !got.Contributed || got.IdleCandidate != candidate.IdleCandidate || got.NodeID != snap.NodeID {
+			t.Fatal("same-group member cannot request a borrowed GPU after 30 minutes", got)
+		}
+		for _, u := range []system.SysUser{owner, other, admin} {
+			if got := view(u)[a.Device]; got.IdleCandidate != "" || got.NodeID != 0 || got.IdleWait != nil {
+				t.Fatal("self, another group or unverified admin can request a loan", got)
+			}
+		}
+		groupAdmin := member("组内管理员", "1")
+		groupAdmin.AuthorityId = system.MedAIAdminAuthority
+		groupAdmin.ComputeRole = "admin"
+		check(db.Save(&groupAdmin).Error)
+		if view(groupAdmin)[a.Device].IdleCandidate == "" {
+			t.Fatal("verified group administrator cannot request a loan")
+		}
+		delete(groups, *groupAdmin.ExternalSub)
+		if view(groupAdmin)[a.Device].IdleCandidate != "" {
+			t.Fatal("lost workspace membership still authorizes a loan")
+		}
+		for _, id := range []uint{owner.ID, peer.ID} {
+			snap.PrivatePools = map[uint]bool{id: true}
+			if view(peer)[a.Device].IdleCandidate != "" {
+				t.Fatal("contributor's own allocation or private pool was bypassed")
+			}
+		}
+		snap.PrivatePools = nil
+		for _, state := range []string{"external", "reserved", "unknown"} {
+			loan.State = state
+			snap.Devices[a.Device] = loan
+			if got := view(peer)[a.Device]; got.IdleCandidate != "" || got.IdleWait != nil {
+				t.Fatal("non-platform allocation exposed for idle return", got)
+			}
+		}
+		loan.State, loan.HostReason = "allocated", "等待优先使用"
+		snap.Devices[a.Device] = loan
+		if got := view(peer)[a.Device]; got.IdleCandidate != "" || got.State == "idle" {
+			t.Fatal("host hold bypassed", got)
+		}
+	})
 	for _, test := range []struct {
 		field string
 		value any

@@ -217,6 +217,8 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 	}
 	active := make(map[string]model.GPUAllocation)
 	ids := []uint{viewer.BaseClaims.ID}
+	// Fleet visibility alone never authorizes returning a borrowed GPU.
+	checkGroup := make(map[uint]bool)
 	for _, a := range rows {
 		if _, duplicate := active[a.Device]; duplicate {
 			active[a.Device] = model.GPUAllocation{}
@@ -224,6 +226,9 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 		}
 		active[a.Device] = a
 		ids = append(ids, a.OwnerID)
+		if card := s.Devices[a.Device]; card.Contributed && card.Requestable {
+			checkGroup[viewer.BaseClaims.ID], checkGroup[a.OwnerID] = true, true
+		}
 	}
 	accounts := map[uint]account{}
 	if len(rows) > 0 {
@@ -240,7 +245,7 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 		ctx, cancel := context.WithTimeout(db.Statement.Context, time.Second)
 		defer cancel()
 		for _, u := range users {
-			if !admin {
+			if (!admin || checkGroup[u.ID]) && u.ExternalSub != "" && u.SessionVersion != 0 {
 				u.WorkspaceID = workspace(ctx, u.ExternalSub, u.SessionVersion)
 			}
 			accounts[u.ID] = u
@@ -264,16 +269,18 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 			if found && a.ID != 0 && card.InstanceID != 0 && a.InstanceID == card.InstanceID && !a.Pending && !a.StartedAt.After(s.At) && !a.StartedAt.IsZero() {
 				status.State = "occupied"
 				owner := accounts[a.OwnerID]
-				if admin || (group != "" && (a.WorkspaceID == "" || group == a.WorkspaceID) && group == owner.WorkspaceID && owner.ExternalSub == a.OwnerSubject) {
+				sameGroup := group != "" && (a.WorkspaceID == "" || group == a.WorkspaceID) && group == owner.WorkspaceID && owner.ExternalSub == a.OwnerSubject
+				if admin || sameGroup {
 					status.Owner = strings.TrimSpace(owner.NickName)
 					seconds := int64(now.Sub(a.StartedAt) / time.Second)
 					status.Seconds = &seconds
 				}
 				visiblePeer := status.Seconds != nil && accounts[viewer.BaseClaims.ID].ID != 0 && owner.ID != 0 && owner.ExternalSub == a.OwnerSubject
+				canBorrow := !card.Contributed || (sameGroup && !s.PrivatePools[a.OwnerID])
 				if q, ok := s.quiet[a.ID]; ok && status.Seconds != nil && card.HostReason == "" {
 					seconds := int64(now.Sub(q.start) / time.Second)
 					status.IdleSeconds, status.IdleLowerBound = &seconds, q.lowerBound
-					if card.Requestable && visiblePeer && viewer.BaseClaims.ID != a.OwnerID && !s.PrivatePools[viewer.BaseClaims.ID] && s.IdleRun(a.ID) == "" {
+					if card.Requestable && canBorrow && visiblePeer && viewer.BaseClaims.ID != a.OwnerID && !s.PrivatePools[viewer.BaseClaims.ID] && s.IdleRun(a.ID) == "" {
 						wait := max(int64(0), int64(idleWindow/time.Second)-seconds)
 						status.IdleWait = &wait
 					}
@@ -287,8 +294,10 @@ func (s *Snapshot) View(db *gorm.DB, viewer *request.CustomClaims, now time.Time
 						status.IdleHint = "你已占用这张卡，可在实例管理中归还"
 					case s.PrivatePools[viewer.BaseClaims.ID]:
 						status.IdleHint = "贡献者账号使用自己的显卡池"
-					case card.Contributed:
-						status.IdleHint = "贡献卡按借用和收回规则分配"
+					case card.Contributed && s.PrivatePools[a.OwnerID]:
+						status.IdleHint = "贡献者自用中，暂不可申请"
+					case !canBorrow:
+						status.IdleHint = "仅限与借用人同组的成员申请"
 					case card.Requestable:
 						status.IdleCandidate = CandidateToken(a, run)
 						status.NodeID = s.NodeID

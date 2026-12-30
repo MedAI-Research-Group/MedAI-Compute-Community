@@ -72,7 +72,8 @@
           </label>
           <GPUChooser :key="editing?.id ?? 'new'" v-model="draft.gpuChoices" v-model:allow-borrow="draft.allowBorrow"
             :instance-id="draft.instanceId || undefined" :count="draft.gpus" :disabled="locked"
-            waiting :booking="booking" :required-index="candidate?.index" />
+            waiting :booking="booking" :required-index="candidate?.index" :required-borrow="candidate?.contributed" />
+          <p v-if="candidate?.contributed && !draft.allowBorrow">申请这张闲置贡献卡，请先勾选同意借用。</p>
           <p v-if="editing && editing.gpus !== draft.gpus">修改卡数将重新排队。</p>
           <label v-if="!candidate" class="check"><input v-model="booking" type="checkbox" :disabled="!!editing" />预约时段</label>
           <template v-if="booking">
@@ -140,8 +141,9 @@ const reasons = ref({})
 const consents = ref({})
 const editing = ref(null)
 const draft = ref({})
-const incomplete = computed(() => draft.value.gpuChoices && draft.value.gpuChoices.length !== draft.value.gpus)
 const candidate = ref(null)
+const incomplete = computed(() => (candidate.value?.contributed && !draft.value.allowBorrow) ||
+  (draft.value.gpuChoices && draft.value.gpuChoices.length !== draft.value.gpus))
 let lastApplication
 const targetsError = ref(false)
 const targets = computed(() => candidate.value ? props.rows.filter(row => row.nodeId === candidate.value.nodeId) : props.rows)

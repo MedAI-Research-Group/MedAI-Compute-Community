@@ -4,7 +4,7 @@
       :pool="manual && cards.length ? pool : (borrowCount ? { managed: true } : undefined)" />
     <div v-if="instanceId || nodeId" class="heading">
       <label v-if="!manualOnly">
-        <input type="checkbox" :checked="manual" :disabled="disabled" @change="choices = $event.target.checked ? [] : undefined" />
+        <input type="checkbox" :checked="manual" :disabled="disabled || (requiredBorrow && !allowBorrow)" @change="choices = $event.target.checked ? [] : undefined" />
         指定显卡
       </label>
       <strong v-else>指定显卡</strong>
@@ -42,7 +42,7 @@ import BorrowConsent from './BorrowConsent.vue'
 const props = defineProps({
   count: Number, instanceId: Number, nodeId: Number, borrowCount: Number,
   disabled: Boolean, waiting: Boolean, booking: Boolean, manualOnly: Boolean,
-  requiredIndex: Number
+  requiredIndex: Number, requiredBorrow: Boolean
 })
 const choices = defineModel()
 const allowBorrow = defineModel('allowBorrow', { type: Boolean, default: false })
@@ -140,6 +140,10 @@ watch(() => [props.instanceId, props.nodeId, props.count, props.booking, props.r
   }
 })
 watch(allowBorrow, allowed => {
+  if (!allowed && props.requiredBorrow) {
+    choices.value = undefined
+    return
+  }
   if (!allowed && manual.value) choices.value = choices.value.filter(item => cards.value.some(card => card.key === item.key && card.kind !== 'borrow'))
 })
 onBeforeUnmount(() => pending?.abort())
