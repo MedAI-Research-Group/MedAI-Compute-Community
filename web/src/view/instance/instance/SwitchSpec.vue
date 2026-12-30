@@ -12,7 +12,7 @@
   <el-dialog
     v-model="visible"
     :title="keepSpec ? '更换显卡并重启' : '切换规格并开机'"
-    width="min(460px, 94vw)"
+    width="min(568px, 94vw)"
     append-to-body
     destroy-on-close
     :close-on-click-modal="false"
@@ -21,24 +21,24 @@
     @close="release"
   >
     <SwitchProgress v-if="confirming" :instance-id="instanceId" :token="preview.token"
-      :name="row.name" :target="keepSpec ? '更换显卡' : specs[gpus]" />
-    <template v-else>
-      <p class="summary">{{ row.name }} · {{ running ? '当前运行' : '上次配置' }} · {{ row.spec?.cpuCores }} 核 / {{ row.spec?.memoryGb }} GiB / {{ row.spec?.gpuCount || 0 }} 张 GPU</p>
-      <p v-if="running && row.actualGpuDeviceIds?.length" class="summary">已分配设备 · {{ row.actualGpuDeviceIds.join('、') }}</p>
+      :name="row.name" :target="target" />
+    <div v-show="!confirming">
+      <p class="summary">{{ row.name }} · {{ switchRunning ? '当前运行' : '上次配置' }} · {{ row.spec?.cpuCores }} 核 / {{ row.spec?.memoryGb }} GiB / {{ row.spec?.gpuCount || 0 }} 张 GPU</p>
+      <GPUChooser v-if="keepSpec" v-model="gpuChoices" v-model:allow-borrow="allowBorrow" :instance-id="instanceId"
+        manual-only :count="gpus" :disabled="busy || !!preview" />
+      <ResourcePicker v-else-if="visible" v-show="!preview" v-model:cpu="cpu" v-model:memory="memory"
+        v-model:cards="cards" :instance-id="instanceId" :model="row.spec?.gpuModel" :disabled="busy || !!preview"
+        :active-count="switchRunning ? row.spec?.gpuCount : 0" :previous="switchRunning ? undefined : row.spec" />
+      <p v-if="gpus === 2 && !preview">双卡训练需要相应额度或有效审批。</p>
       <p v-if="activity" role="status">{{ activity }}</p>
-      <el-radio-group v-if="!keepSpec" v-model="gpus" :disabled="busy || !!preview" class="options" aria-label="目标规格">
-        <el-radio v-for="(item, index) in specs" :key="index" :value="index" border>
-          {{ item }}
-        </el-radio>
-      </el-radio-group>
-      <p v-if="!keepSpec && !gpus" class="summary">选择单卡或双卡训练后，可按编号指定显卡。</p>
-      <p v-if="gpus === 2">双卡训练需要相应额度或有效审批。</p>
-      <GPUChooser v-model="gpuChoices" v-model:allow-borrow="allowBorrow" :instance-id="instanceId"
-        :manual-only="keepSpec" :count="gpus" :disabled="busy || !!preview" />
       <template v-if="preview">
+        <p v-if="!keepSpec"><strong>目标配置 · {{ target }}</strong></p>
         <p v-if="preview.publicGPUs || preview.borrowedGPUs">
           公共卡 {{ preview.publicGPUs }} 张 · 借用贡献卡 {{ preview.borrowedGPUs }} 张
         </p>
+        <el-checkbox v-if="!keepSpec && preview.borrowedGPUs" v-model="loanAccepted" :disabled="busy">
+          同意借用贡献卡，收回时实例将立即关机
+        </el-checkbox>
         <p>本次额度变化 · CPU {{ signed(preview.delta.cpu) }} 核 · 内存 {{ signed(preview.delta.memoryGiB) }} GiB · GPU {{ signed(preview.delta.gpu) }} 张</p>
         <p v-if="!busy">{{ remaining ? '目标资源保留 ' + remaining + ' 秒' : '预留已过期，请重新检查资源' }}</p>
         <p v-if="preview.running">网页终端 {{ preview.terminals ?? '未知' }} · 交互式 SSH 会话 {{ preview.sshSessions ?? '未知' }}。编辑器和转发连接也会断开。</p>
@@ -61,8 +61,9 @@
         <el-alert type="error" :closable="false" title="强制切换将终止运行中的任务，未保存的进度无法恢复。请先联系使用者并保存检查点。" />
         <el-checkbox v-model="acknowledged" :disabled="busy">我已核对进程，确认可以中断任务</el-checkbox>
       </template>
-    </template>
+    </div>
     <template v-if="!confirming" #footer>
+      <el-button v-if="preview && !keepSpec" link :disabled="busy" @click="clearPreview">修改配置</el-button>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
       <el-button :type="preview?.forceRequired ? 'danger' : 'primary'" :loading="busy"
         :disabled="incomplete || (!!preview?.forceRequired && (!user.isAdmin || !acknowledged))" @click="submit">
@@ -78,6 +79,7 @@ import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/pinia'
 import SwitchProgress from './SwitchProgress.vue'
 import GPUChooser from './GPUChooser.vue'
+import ResourcePicker from './ResourcePicker.vue'
 import service from '@/utils/request'
 
 const props = defineProps({ row: { type: Object, required: true }, keepSpec: Boolean, card: Boolean })
@@ -85,13 +87,24 @@ const emit = defineEmits(['refresh'])
 const user = useUserStore()
 const canSwitch = computed(() => user.isAdmin || (user.canManageInstances && props.row.userId === user.userInfo.ID))
 const running = computed(() => props.row.containerStatus === 'running')
-const specs = ['无卡开发 · 4 核 / 8 GiB', '单卡训练 · 12 核 / 24 GiB', '双卡训练 · 24 核 / 48 GiB']
 const visible = ref(false)
-const gpus = ref(0)
+const switchRunning = ref(false)
+const cpu = ref(4)
+const memory = ref(8)
+const cards = ref([])
+const gpus = computed(() => props.keepSpec ? props.row.spec.gpuCount : (cards.value?.length || 0))
+const target = computed(() => props.keepSpec ? '更换显卡' :
+  cpu.value + ' 核 · ' + memory.value + ' GiB · ' + (cards.value?.map(c => 'GPU ' + c.index).join('、') || '无卡'))
 const gpuChoices = ref()
-const incomplete = computed(() => gpuChoices.value && gpuChoices.value.length !== gpus.value)
 const allowBorrow = ref(false)
 const preview = ref(null)
+const loanAccepted = ref(false)
+const unchanged = computed(() => switchRunning.value && cpu.value === props.row.spec?.cpuCores &&
+  memory.value === props.row.spec?.memoryGb && cards.value && cards.value.length === props.row.spec?.gpuCount &&
+  cards.value.every(c => c.current))
+const incomplete = computed(() => props.keepSpec ? gpuChoices.value?.length !== gpus.value :
+  !cards.value || ![cpu.value, memory.value].every(n => Number.isSafeInteger(n) && n > 0) ||
+  (preview.value ? preview.value.borrowedGPUs > 0 && !loanAccepted.value : unchanged.value))
 const blocked = ref(null)
 const report = computed(() => preview.value || blocked.value)
 const acknowledged = ref(false)
@@ -127,21 +140,28 @@ function open() {
   allowBorrow.value = false
   instanceId = props.row.ID
   if (running.value && user.canUsePersonalTools && props.row.userId === user.userInfo.ID) showTraining(instanceId)
-  gpus.value = props.keepSpec ? props.row.spec.gpuCount : (props.row.spec?.gpuCount ? 0 : 1)
+  switchRunning.value = running.value
+  cpu.value = props.row.spec?.cpuCores || 4
+  memory.value = props.row.spec?.memoryGb || 8
+  cards.value = switchRunning.value && props.row.spec?.gpuCount ? null : []
   gpuChoices.value = props.keepSpec ? [] : undefined
   failure.value = ''
   visible.value = true
 }
 
 function request(action, token) {
+  const selection = props.keepSpec
+    ? { keepSpec: true, gpuChoices: gpuChoices.value, allowBorrow: allowBorrow.value }
+    : { cpuCores: cpu.value, memoryGb: memory.value, switchRunning: switchRunning.value,
+        gpuChoices: gpus.value ? cards.value.map(({ index, key }) => ({ index, key })) : undefined,
+        allowBorrow: cards.value.some(c => c.kind === 'borrow') }
   return service({
     url: '/instance/switchSpec',
     method: 'post',
     params: { ID: instanceId },
     timeout: action === 'confirm' ? 600000 : 30000,
     quiet: action !== 'cancel',
-    data: { instanceId, gpus: gpus.value, allowBorrow: allowBorrow.value, action, token,
-      gpuChoices: gpuChoices.value, keepSpec: props.keepSpec || undefined,
+    data: { instanceId, gpus: gpus.value, action, token, ...selection,
       ...(action === 'confirm' && preview.value?.forceRequired && user.isAdmin && acknowledged.value ? { force: true } : {}) }
   })
 }
@@ -149,11 +169,16 @@ function request(action, token) {
 function release() {
   check?.abort()
   activity.value = ''
+  clearPreview()
+}
+
+function clearPreview() {
   clearInterval(timer)
   if (preview.value) request('cancel', preview.value.token).catch(() => {})
   preview.value = null
   blocked.value = null
   acknowledged.value = false
+  loanAccepted.value = false
 }
 
 async function submit() {
@@ -179,6 +204,7 @@ async function submit() {
       return
     }
     preview.value = result.data
+    loanAccepted.value = false
     const expires = Date.parse(result.data.expires)
     const tick = () => {
       remaining.value = Math.max(0, Math.ceil((expires - Date.now()) / 1000))
@@ -208,7 +234,6 @@ onBeforeUnmount(release)
 .processes { margin: 12px 0; }
 .processes ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; padding: 0; list-style: none; max-height: 120px; overflow: auto; }
 .processes li { padding: 4px 8px; background: var(--el-fill-color-light); border-radius: 4px; overflow-wrap: anywhere; }
-.options { display: grid; gap: 8px; width: 100%; }
-.options :deep(.el-radio) { margin: 0; height: 38px; }
+.summary, [role=status] { color: var(--medai-muted); font-size: 13px; }
 p { line-height: 1.6; }
 </style>

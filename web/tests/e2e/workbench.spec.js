@@ -7,8 +7,17 @@ const sample = {
   spec: { cpuCores: 12, memoryGb: 24, gpuCount: 1, gpuModel: 'L20' },
   cpuUsagePercent: 25, memoryUsagePercent: 0, gpuMemoryUsageRate: 48, UpdatedAt: '2026-01-01T08:00:00Z'
 }
+async function checkCpuOnly(dialog) {
+  await dialog.getByRole('button', { name: '4 核 / 8 GiB' }).click()
+  await dialog.getByRole('button', { name: /无卡.*仅使用/ }).click()
+  await dialog.getByRole('button', { name: '检查资源' }).click()
+}
+
 async function enter(page, row = sample, { otherRows = [], limitGiB = 10 } = {}) {
   const list = [row, ...otherRows]
+  await page.route('**/api/instance/gpuOptions?instanceId=7', route => ok(route, [
+    { index: 1, key: 'one', kind: 'public', state: 'available', current: true }
+  ]))
   await page.route(progressUrl, route => ok(route, { stage: 'preflight', entries: 0, totalEntries: 0, scannedBytes: 0 }))
   await page.route('**/api/instance/getInstanceList*', route => ok(route, { list, total: list.length, page: 1, pageSize: 10 }))
   await page.route('**/api/instance/computeQuota*', route => ok(route, { accounts: [{
@@ -78,6 +87,32 @@ test('管理员默认操作本人实例，切换到全部实例后保留运维�
   expect(scopes).toEqual([[true, '1'], [false, '1'], [true, '1']])
 })
 
+test('只改内存时保留原卡，修改配置会释放预留', async ({ page }) => {
+  const actions = []
+  await page.route('**/api/instance/training?ID=7', route => ok(route, []))
+  await page.route('**/api/instance/switchSpec?ID=7', route => {
+    actions.push(route.request().postDataJSON())
+    return ok(route, { token: 'memory-hold', expires: new Date(Date.now() + 60000), running: true,
+      publicGPUs: 1, borrowedGPUs: 0, delta: { cpu: 0, memoryGiB: 6, gpu: 0 } })
+  })
+  const card = await enter(page)
+  await card.getByRole('button', { name: '切换规格' }).click()
+  const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
+  const current = dialog.getByRole('button', { name: /GPU 1.*当前使用/ })
+  await expect(current).toHaveAttribute('aria-pressed', 'true')
+  const check = dialog.getByRole('button', { name: '检查资源' })
+  await expect(check).toBeDisabled()
+  await dialog.getByLabel('内存 GiB', { exact: true }).fill('30')
+  await check.click()
+  await expect(dialog).toContainText('12 核 · 30 GiB · GPU 1')
+  await dialog.getByRole('button', { name: '修改配置' }).click()
+  await expect(current).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.getByLabel('内存 GiB', { exact: true })).toHaveValue('30')
+  const plan = { instanceId: 7, switchRunning: true, cpuCores: 12, memoryGb: 30,
+    gpus: 1, gpuChoices: [{ index: 1, key: 'one' }], allowBorrow: false }
+  await expect.poll(() => actions).toEqual([{ action: 'preview', ...plan }, { action: 'cancel', token: 'memory-hold', ...plan }])
+})
+
 test('administrator must acknowledge the exact busy preview before interrupting processes', async ({ page }) => {
   await page.route('**/api/instance/training?ID=7', route => ok(route, []))
   const requests = []
@@ -91,7 +126,7 @@ test('administrator must acknowledge the exact busy preview before interrupting 
   const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
   for (const cancel of [true, false]) {
     await card.getByRole('button', { name: '切换规格' }).click()
-    await dialog.getByRole('button', { name: '检查资源' }).click()
+    await checkCpuOnly(dialog)
     await expect(dialog).toContainText('python3 × 2')
     await expect(dialog).toContainText('5 个空闲终端')
     const force = dialog.getByRole('button', { name: '强制切换并开机' })
@@ -140,7 +175,7 @@ for (const rollback of [false, true]) test(
     await card.getByRole('button', { name: '切换规格' }).click()
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
     const progress = dialog.getByRole('region', { name: '迁移进度' })
-    await dialog.getByRole('button', { name: '检查资源' }).click()
+    await checkCpuOnly(dialog)
     try {
       await dialog.getByRole('button', { name: '已保存，确认切换' }).click()
       await expect(progress).toContainText(rollback ? '回滚' : '系统盘预检')
@@ -186,7 +221,7 @@ test.describe('training protection', () => {
     const card = await enter(page)
     await card.getByRole('button', { name: '切换规格' }).click()
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
-    await dialog.getByRole('button', { name: '检查资源' }).click()
+    await checkCpuOnly(dialog)
     await expect(dialog).toContainText('python3 × 1')
     await expect(dialog.getByRole('button', { name: /强制|确认切换/ })).toHaveCount(0)
   })
@@ -200,7 +235,7 @@ test.describe('training protection', () => {
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
     await expect(dialog).toContainText('训练 #81')
     await expect(dialog).not.toContainText('训练 #73')
-    await dialog.getByRole('button', { name: '检查资源' }).click()
+    await checkCpuOnly(dialog)
     await expect(dialog).toContainText('发现运行任务')
     await expect(dialog.getByRole('button', { name: /确认切换/ })).toHaveCount(0)
   })
@@ -304,7 +339,7 @@ for (const width of [1440, 390]) test.describe('workbench ' + width, () => {
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
     for (const action of ['取消', '已保存，确认切换']) {
       await card.getByRole('button', { name: '切换规格' }).click()
-      await dialog.getByRole('button', { name: '检查资源' }).click()
+      await checkCpuOnly(dialog)
       await expect(dialog).toContainText('网页终端 2')
       await expect(dialog).toContainText('SSH 会话 1')
       await expect(dialog).toContainText('工作目录')

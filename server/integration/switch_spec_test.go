@@ -95,7 +95,7 @@ func TestSwitchSpecRequiresOwnerAndLiveConfirmation(t *testing.T) {
 	}
 }
 
-func TestStoppedLaunchBindsComputeSize(t *testing.T) {
+func TestCustomSwitchBindsComputeSizeAndPowerState(t *testing.T) {
 	f := newContentionFixture(t, 1)
 	m := f.members[0]
 	const route = "/instance/switchSpec"
@@ -126,8 +126,23 @@ func TestStoppedLaunchBindsComputeSize(t *testing.T) {
 	body["action"], body["token"], body["cpuCores"] = "confirm", preview.Token, 7
 	post(7)
 	body["action"], body["cpuCores"] = "preview", 6
+	body["switchRunning"] = true
+	post(7) // A live switch cannot start an already stopped instance.
+	delete(body, "switchRunning")
 	if err := f.db.Model(&model.Instance{}).Where("id = ?", m.id).Updates(map[string]any{"container_id": "switch-shell", "container_status": "running"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	post(7)
+	body["switchRunning"] = true
+	post(0)
+	if !preview.Running || preview.Token == "" || preview.Target.CpuCores != 6 || preview.Target.MemoryGb != 11 {
+		t.Fatalf("unexpected live preview: %+v", preview)
+	}
+	body["action"], body["token"], body["memoryGb"] = "confirm", preview.Token, 12
+	post(7)
+	body["action"], body["memoryGb"] = "preview", 11
+	if err := f.db.Model(&model.Instance{}).Where("id = ?", m.id).Update("container_id", "switch-shell-busy").Error; err != nil {
+		t.Fatal(err)
+	}
+	post(7) // Custom sizing cannot bypass process protection.
 }

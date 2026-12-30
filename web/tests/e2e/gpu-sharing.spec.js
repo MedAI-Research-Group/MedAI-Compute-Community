@@ -116,13 +116,14 @@ test.describe('借用选择', () => {
 
 test.describe('手动申请', () => {
   test.use({ role: 'member' })
-  test('换配时不能选占用卡，撤回借用会清空选择，确认沿用预览的卡号', async ({ page }) => {
-    const row = { ID: 7, name: '训练机', userId: 1, containerId: 'running', containerStatus: 'running', spec: { gpuCount: 0 } }
+  test('运行中独立修改 CPU、内存和卡号，借卡需确认，不能选择外部占用卡', async ({ page }) => {
+    const row = { ID: 7, name: '训练机', userId: 1, containerId: 'running', containerStatus: 'running',
+      spec: { cpuCores: 24, memoryGb: 48, gpuCount: 0 } }
     await page.route('**/api/instance/gpuSharing', route => ok(route, { managed: true }))
     await page.route('**/api/instance/getInstanceList*', route => ok(route, { list: [row], total: 1 }))
     await page.route('**/api/instance/training?ID=7', route => ok(route, []))
     await page.route('**/api/instance/gpuOptions?instanceId=7', route => ok(route, [
-      { index: 0, key: 'zero', kind: 'public', state: 'occupied' },
+      { index: 0, key: 'zero', kind: 'public', state: 'occupied', external: true },
       { index: 2, key: 'two', kind: 'borrow', state: 'available' }
     ]))
     const actions = []
@@ -130,30 +131,34 @@ test.describe('手动申请', () => {
     await page.route('**/api/instance/switchSpec*', route => {
       actions.push(route.request().postDataJSON())
       return ok(route, { token: 'pin', expires: new Date(Date.now() + 60000), running: true,
-        publicGPUs: 0, borrowedGPUs: 1, delta: { cpu: 8, memoryGiB: 16, gpu: 1 } })
+        publicGPUs: 0, borrowedGPUs: 1, delta: { cpu: -15, memoryGiB: -29, gpu: 1 } })
     })
     await signIn(page)
     await page.goto('/#/layout/instance')
     await page.getByRole('row', { name: /训练机/ }).getByRole('button', { name: '切换规格' }).click()
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
-    await dialog.getByLabel('指定显卡').check()
-    const target = dialog.getByLabel('选择 2 号卡')
-    const consent = dialog.getByLabel(/同意借用/)
+    const target = dialog.getByRole('button', { name: /GPU 2/ })
     const preview = dialog.getByRole('button', { name: '检查资源' })
-    await expect(dialog.getByLabel('选择 0 号卡')).toBeDisabled()
-    await expect(target).toBeDisabled()
-    await consent.check()
-    await target.check()
-    await consent.uncheck()
-    await expect(target).not.toBeChecked()
+    await expect(dialog.getByRole('button', { name: /GPU 0.*外部占用/ })).toBeDisabled()
+    await expect(dialog.getByLabel('CPU 核数', { exact: true })).toHaveValue('24')
+    await expect(dialog.getByLabel('内存 GiB', { exact: true })).toHaveValue('48')
     await expect(preview).toBeDisabled()
-    await consent.check()
-    await target.check()
+    await dialog.getByLabel('CPU 核数', { exact: true }).fill('9')
+    await dialog.getByLabel('内存 GiB', { exact: true }).fill('19')
+    await target.click()
+    await dialog.getByRole('button', { name: /无卡.*仅使用/ }).click()
+    await expect(target).toHaveAttribute('aria-pressed', 'false')
+    await target.click()
     await preview.click()
-    await dialog.getByText('已保存，确认切换').click()
+    await expect(dialog).toContainText('9 核 · 19 GiB · GPU 2')
+    const confirm = dialog.getByRole('button', { name: '已保存，确认切换' })
+    await expect(confirm).toBeDisabled()
+    await dialog.getByRole('checkbox', { name: /同意借用/ }).check()
+    await confirm.click()
     await expect(dialog).toBeHidden()
-    const gpuChoices = [{ index: 2, key: 'two' }]
-    expect(actions).toMatchObject([{ action: 'preview', gpuChoices }, { action: 'confirm', token: 'pin', gpuChoices }])
+    const plan = { cpuCores: 9, memoryGb: 19, switchRunning: true, gpus: 1,
+      allowBorrow: true, gpuChoices: [{ index: 2, key: 'two' }] }
+    expect(actions).toMatchObject([{ action: 'preview', ...plan }, { action: 'confirm', token: 'pin', ...plan }])
   })
 
   for (const mode of ['公共卡', '借用', '等待公共卡', '缺卡']) test('启动实例 · ' + mode, async ({ page }) => {
@@ -215,6 +220,10 @@ test.describe('手动申请', () => {
   })
 
   test('双卡换配先核对公共卡和借用数，重启和启动时重新确认', async ({ page }) => {
+    await page.route('**/api/instance/gpuOptions?instanceId=7', route => ok(route, [
+      { index: 0, key: 'zero', kind: 'public', state: 'available' },
+      { index: 2, key: 'two', kind: 'borrow', state: 'available' }
+    ]))
     await page.route('**/api/instance/gpuSharing', route => ok(route, { managed: true }))
     await page.route('**/api/instance/training?ID=7', route => ok(route, []))
     const row = { ID: 7, name: '训练机', userId: 1, containerId: 'running', containerStatus: 'running', spec: { gpuCount: 0 } }
@@ -243,10 +252,13 @@ test.describe('手动申请', () => {
     const card = page.getByRole('row', { name: /训练机/ })
     await card.getByRole('button', { name: '切换规格' }).click()
     const dialog = page.getByRole('dialog', { name: '切换规格并开机' })
-    await dialog.getByText(/双卡训练 ·/).click()
-    await dialog.getByLabel(/同意借用/).check()
+    await dialog.getByRole('button', { name: '24 核 / 48 GiB' }).click()
+    await expect(dialog.getByRole('button', { name: /GPU 2/ })).toBeDisabled()
+    await dialog.getByRole('button', { name: /GPU 0/ }).click()
+    await dialog.getByRole('button', { name: /GPU 2/ }).click()
     await dialog.getByRole('button', { name: '检查资源' }).click()
     await expect(dialog).toContainText('公共卡 1 张 · 借用贡献卡 1 张')
+    await dialog.getByRole('checkbox', { name: /同意借用/ }).check()
     await dialog.getByText('已保存，确认切换').click()
     await expect(dialog).toBeHidden()
     expect(actions).toMatchObject([{ action: 'preview', allowBorrow: true }, { action: 'confirm', allowBorrow: true }])

@@ -16,16 +16,17 @@ import (
 )
 
 type SwitchRequest struct {
-	CPUCores    *int64            `json:"cpuCores,omitempty"`
-	MemoryGb    *int64            `json:"memoryGb,omitempty"`
-	GPUChoices  []model.GPUChoice `json:"gpuChoices,omitempty"`
-	KeepSpec    bool              `json:"keepSpec,omitempty"`
-	Force       bool              `json:"force"`
-	AllowBorrow bool              `json:"allowBorrow"`
-	InstanceID  uint              `json:"instanceId" binding:"required"`
-	GPUs        *int64            `json:"gpus" binding:"required,min=0"`
-	Action      string            `json:"action" binding:"required,oneof=preview confirm cancel"`
-	Token       string            `json:"token"`
+	CPUCores      *int64            `json:"cpuCores,omitempty"`
+	MemoryGb      *int64            `json:"memoryGb,omitempty"`
+	SwitchRunning bool              `json:"switchRunning,omitempty"`
+	GPUChoices    []model.GPUChoice `json:"gpuChoices,omitempty"`
+	KeepSpec      bool              `json:"keepSpec,omitempty"`
+	Force         bool              `json:"force"`
+	AllowBorrow   bool              `json:"allowBorrow"`
+	InstanceID    uint              `json:"instanceId" binding:"required"`
+	GPUs          *int64            `json:"gpus" binding:"required,min=0"`
+	Action        string            `json:"action" binding:"required,oneof=preview confirm cancel"`
+	Token         string            `json:"token"`
 }
 
 type SwitchPreview struct {
@@ -165,11 +166,11 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 	if req.GPUs == nil || *req.GPUs < 0 || !req.KeepSpec && *req.GPUs > 2 || req.InstanceID == 0 || actor == 0 {
 		return out, errSwitchChanged
 	}
-	// Custom sizing is a stopped-instance launch. Bind both dimensions and
-	// the exact devices to the preview, independently of the live-switch flow.
+	// A launch must never become a live switch if the instance starts meanwhile.
+	// Only a live switch can ask for the existing process interruption flow.
 	cpu, memory := value(req.CPUCores), value(req.MemoryGb)
-	if req.CPUCores != nil || req.MemoryGb != nil {
-		if req.KeepSpec || req.Force || int64(len(req.GPUChoices)) != *req.GPUs {
+	if req.CPUCores != nil || req.MemoryGb != nil || req.SwitchRunning {
+		if req.KeepSpec || (req.Force && !req.SwitchRunning) || int64(len(req.GPUChoices)) != *req.GPUs {
 			return out, errSwitchChanged
 		}
 		if err := validateComputeSize(cpu, memory); err != nil {
@@ -208,7 +209,7 @@ func SwitchSpec(ctx context.Context, actor, authority uint, req SwitchRequest) (
 	if err := checkSwitchUser(ctx, actor, authority); err != nil {
 		return out, err
 	}
-	return prepareSwitch(WithGPUBorrowing(ctx, req.AllowBorrow), req.InstanceID, *req.GPUs, cpu == 0, actor, authority, req.Action == "preview", h)
+	return prepareSwitch(WithGPUBorrowing(ctx, req.AllowBorrow), req.InstanceID, *req.GPUs, cpu == 0 || req.SwitchRunning, actor, authority, req.Action == "preview", h)
 }
 
 // SwitchSpecLocked is used by admission jobs which already hold provisionMu
@@ -272,6 +273,10 @@ func prepareSwitch(ctx context.Context, id uint, gpus int64, allowRunning bool, 
 	}
 	running := state == "running"
 	if h.demand != nil && !running {
+		return out, errSwitchChanged
+	}
+	// Custom requests specify the exact state the user saw in the dialog.
+	if h.CPU > 0 && running != allowRunning {
 		return out, errSwitchChanged
 	}
 	if running && !allowRunning || !running && state != "exited" && state != "stopped" && state != "created" || !slices.Equal(devices, inst.GPUDeviceIDs) {

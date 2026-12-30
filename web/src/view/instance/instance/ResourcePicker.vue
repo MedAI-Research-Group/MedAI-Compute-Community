@@ -35,7 +35,7 @@
       </button>
     </div>
     <div class="grid" role="group" aria-label="选择显卡">
-      <button type="button" class="option" :aria-pressed="!cards.length" @click="cards = []">
+      <button type="button" class="option" :aria-pressed="selection?.length === 0" @click="cards = []">
         <span class="row"><b>无卡</b><i><Check /></i></span>
         <small>仅使用 CPU 和内存</small>
       </button>
@@ -52,6 +52,7 @@
         <div><strong>贡献者收回显卡时，整台实例会立即关机</strong>进度可能丢失，请定期保存检查点到 <code>/data</code>。</div>
       </template>
       <template v-else-if="loading">正在查询显卡…</template>
+      <template v-else-if="!selection">无法沿用当前显卡，请选择无卡或重新选卡。</template>
       <template v-else-if="cards.length">已选 {{ cards.map(c => 'GPU ' + c.index).join('、') }}，再次点击可取消。</template>
       <template v-else>无卡模式适合写代码、处理数据，不占用显卡。</template>
     </div>
@@ -63,10 +64,12 @@ import { computed, ref, watch } from 'vue'
 import { Check, Cpu, Monitor, Refresh, Warning } from '@element-plus/icons-vue'
 import service from '@/utils/request'
 
-const props = defineProps({ previous: Object, instanceId: Number, nodeId: Number, model: String, disabled: Boolean })
+const props = defineProps({ previous: Object, instanceId: Number, nodeId: Number, model: String, disabled: Boolean, activeCount: Number })
 const cpu = defineModel('cpu', { required: true })
 const memory = defineModel('memory', { required: true })
-const cards = defineModel('cards', { required: true })
+// A missing selection while checking a running instance is not consent to release its GPUs.
+const selection = defineModel('cards', { required: true })
+const cards = computed({ get: () => selection.value ?? [], set: value => { selection.value = value } })
 const fields = computed(() => [
   { name: 'CPU 核数', title: 'CPU', icon: Cpu, unit: '核', value: cpu.value, set: n => { cpu.value = n } },
   { name: '内存 GiB', title: '内存', icon: Monitor, unit: 'GiB', value: memory.value, set: n => { memory.value = n } }
@@ -99,14 +102,16 @@ function restore() {
   cards.value = props.previous.gpuCount ? [...previousCards.value] : []
 }
 const selected = card => cards.value.some(c => c.key === card.key)
+const publicFirst = card => card.kind === 'borrow' && publicCards.value.some(c => !selected(c))
 function status(card) {
   if (card.external) return '外部占用'
   if (card.state !== 'available') return states[card.state] || '暂不可用'
-  if (card.kind === 'borrow' && publicCards.value.some(c => !selected(c))) return '公共卡优先'
+  if (publicFirst(card)) return '公共卡优先'
+  if (card.current) return '当前使用'
   return '可用'
 }
 function blocked(card) {
-  return !selected(card) && (cards.value.length >= 2 || status(card) !== '可用')
+  return !selected(card) && (cards.value.length >= 2 || card.external || card.state !== 'available' || publicFirst(card))
 }
 function toggle(card) {
   if (selected(card)) {
@@ -119,7 +124,7 @@ function toggle(card) {
 watch([() => props.instanceId, () => props.nodeId, reload], async ([instanceId, nodeId], _, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  cards.value = []
+  selection.value = props.activeCount ? null : []
   options.value = []
   error.value = ''
   loading.value = Boolean(instanceId || nodeId)
@@ -130,6 +135,13 @@ watch([() => props.instanceId, () => props.nodeId, reload], async ([instanceId, 
     if (controller.signal.aborted) return
     if (res?.code !== 0 || !Array.isArray(res.data)) throw new Error(res?.msg)
     options.value = res.data.sort((a, b) => a.index - b.index)
+    if (props.activeCount && selection.value === null) {
+      const current = options.value.filter(c => c.current && c.state === 'available' && !c.external)
+      if (current.length === props.activeCount && current.length <= 2 &&
+          (!current.some(c => c.kind === 'borrow') || publicCards.value.every(c => c.current))) {
+        cards.value = current
+      }
+    }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause.message || '无法查询显卡'
   } finally {
