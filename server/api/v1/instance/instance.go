@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -567,6 +568,19 @@ func powerChoices(c *gin.Context) ([]instanceModel.GPUChoice, bool) {
 	return choices, true
 }
 
+func previewPower(c *gin.Context, ctx context.Context, id, action string, actor uint) {
+	plan, err := instanceService.PreviewPower(ctx, id, action, actor)
+	if errors.Is(err, instanceServicePkg.ErrGPUShortage) {
+		response.FailWithDetailed(gin.H{"gpuShortage": true}, err.Error(), c)
+		return
+	}
+	if err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithData(plan, c)
+}
+
 // StartContainer 启动容器
 // @Tags Instance
 // @Summary 启动容器
@@ -593,12 +607,7 @@ func (instanceApi *InstanceApi) StartContainer(c *gin.Context) {
 	}
 	ctx = instanceServicePkg.WithGPUChoices(ctx, choices)
 	if c.Query("preview") == "true" {
-		plan, err := instanceService.PreviewPower(ctx, ID, "start", actor)
-		if err != nil {
-			response.FailWithMessage(err.Error(), c)
-			return
-		}
-		response.OkWithData(plan, c)
+		previewPower(c, ctx, ID, "start", actor)
 		return
 	}
 	err := instanceService.StartContainer(instanceServicePkg.WithBorrowConfirmation(ctx, c.Query("allowBorrow") == "true", actor, c.Query("borrowToken")), ID, utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority)
@@ -665,12 +674,7 @@ func (instanceApi *InstanceApi) RestartContainer(c *gin.Context) {
 	}
 	ctx = instanceServicePkg.WithGPUChoices(ctx, choices)
 	if c.Query("preview") == "true" {
-		plan, err := instanceService.PreviewPower(ctx, ID, "restart", actor)
-		if err != nil {
-			response.FailWithMessage(err.Error(), c)
-			return
-		}
-		response.OkWithData(plan, c)
+		previewPower(c, ctx, ID, "restart", actor)
 		return
 	}
 	err := instanceService.RestartContainer(instanceServicePkg.WithBorrowConfirmation(ctx, c.Query("allowBorrow") == "true", actor, c.Query("borrowToken")), ID, utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority)

@@ -26,7 +26,7 @@
         <ExperimentArchive v-if="userStore.canUsePersonalTools" :key="userStore.userInfo.ID" />
         <el-button v-if="userStore.canCreateInstances" @click="snapshots.list()">我的快照</el-button>
         <template v-if="userStore.canCreateInstances || userStore.canManageInstances">
-          <GPUQueue :rows="ownInstances" @refresh="getTableData" />
+          <GPUQueue ref="gpuQueue" :rows="ownInstances" @refresh="getTableData" />
           <GPUGrant ref="grant" />
           <GPUUsage />
           <MyGPUs v-if="sharing?.contributor" :report="sharing" @refresh="refreshSharing" />
@@ -1714,13 +1714,20 @@ const refreshAfterTransition = (row) => {
 }
 
 const power = ref()
+const gpuQueue = ref()
 const handleStartContainer = row => requestPower(row, '启动')
 const handleRestartContainer = row => requestPower(row, '重启')
 async function requestPower(row, action) {
   const request = action === '启动' ? startContainer : restartContainer
   try {
-    const params = row.spec?.gpuCount ? await power.value.open(row, action) : {}
+    const canQueue = gpuQueue.value && !gpuQueue.value.busy && ownInstances.value.some(item => item.ID === row.ID) &&
+      ['exited', 'stopped', 'created'].includes(row.containerStatus) && [1, 2].includes(row.spec?.gpuCount)
+    const params = row.spec?.gpuCount ? await power.value.open(row, action, canQueue) : {}
     if (!params) return
+    if (params.queue) {
+      gpuQueue.value.open(null, row)
+      return
+    }
     const res = await request({ ID: row.ID, ...params })
     if (res.code === 0) {
       ElMessage.success(action + '成功')

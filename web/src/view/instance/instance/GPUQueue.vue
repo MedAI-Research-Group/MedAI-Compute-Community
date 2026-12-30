@@ -192,12 +192,16 @@ function reset() {
   error.value = notice.value = ''
 }
 
-function open(card = null) {
+function open(card = null, target = null) {
   if (busy.value) return
   visible.value = true
   now.value = Date.now()
   reset()
   candidate.value = card
+  if (target) {
+    draft.value.instanceId = target.ID
+    draft.value.gpus = target.spec.gpuCount
+  }
   reasons.value = {}
   state.value = null
   load()

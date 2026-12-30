@@ -1,7 +1,7 @@
 <template>
   <div v-if="count" class="gpu-picker">
-    <BorrowConsent v-model="allowBorrow" :count="borrowCount ?? count" :disabled="disabled"
-      :pool="manual && cards.length ? pool : (borrowCount ? { managed: true } : undefined)" />
+    <BorrowConsent v-if="powerBorrowLimit == null" v-model="allowBorrow" :count="count" :disabled="disabled"
+      :pool="manual && cards.length ? pool : undefined" />
     <div v-if="instanceId || nodeId" class="heading">
       <label v-if="!manualOnly">
         <input type="checkbox" :checked="manual" :disabled="disabled || (requiredBorrow && !allowBorrow)" @change="choices = $event.target.checked ? [] : undefined" />
@@ -40,7 +40,7 @@ import service from '@/utils/request'
 import BorrowConsent from './BorrowConsent.vue'
 
 const props = defineProps({
-  count: Number, instanceId: Number, nodeId: Number, borrowCount: Number,
+  count: Number, instanceId: Number, nodeId: Number, powerBorrowLimit: Number,
   disabled: Boolean, waiting: Boolean, booking: Boolean, manualOnly: Boolean,
   requiredIndex: Number, requiredBorrow: Boolean
 })
@@ -59,9 +59,11 @@ const pool = computed(() => ({
 const borrowLimit = computed(() => {
   if (props.booking) return 0
   const available = cards.value.filter(card => card.kind === 'public' && card.state === 'available')
-  return Math.max(0, props.count - available.length)
+  return Math.min(props.powerBorrowLimit ?? props.count, Math.max(0, props.count - available.length))
 })
 const selected = card => choices.value?.some(item => item.key === card.key && item.index === card.index)
+const selectedLoans = computed(() => cards.value.filter(card => card.kind === 'borrow' && selected(card)).length)
+defineExpose({ selectedLoans })
 function description(card) {
   const status = card.current ? '当前实例' : states[card.state]
   if (card.kind === 'borrow') {
@@ -80,7 +82,7 @@ function blocked(card) {
   if (props.requiredIndex != null && (props.count === 1 || card.index === props.requiredIndex)) return true
   if (selected(card) || props.count === 1) return false
   if (choices.value.length >= props.count) return true
-  return card.kind === 'borrow' && cards.value.filter(c => c.kind === 'borrow' && selected(c)).length >= borrowLimit.value
+  return card.kind === 'borrow' && selectedLoans.value >= borrowLimit.value
 }
 function choice({ index, key }) {
   return { index, key }

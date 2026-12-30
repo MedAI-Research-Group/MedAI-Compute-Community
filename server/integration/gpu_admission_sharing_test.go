@@ -318,6 +318,13 @@ func TestGPUManualPowerPreview(t *testing.T) {
 		}
 		setOwner(0, a.owner)
 		setOwner(1, 0)
+		f.free(t, 1)
+		var shortage struct{ GPUShortage bool }
+		expectFileResponse(t, f.json("POST", path+"&preview=true", b.token, nil), 7, &shortage)
+		if !shortage.GPUShortage {
+			t.Fatal("power preview did not distinguish temporary GPU shortage")
+		}
+		f.free(t, 2)
 		var plan struct {
 			PublicGPUs, BorrowedGPUs int
 			BorrowToken              string

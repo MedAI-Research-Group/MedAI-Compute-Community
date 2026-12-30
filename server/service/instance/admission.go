@@ -26,6 +26,9 @@ func checkSwitchSettled(ctx context.Context, id uint) error {
 	return nil
 }
 
+// Only a shortage of otherwise compatible GPUs can be resolved by queueing.
+var ErrGPUShortage = fmt.Errorf("%w：GPU 资源不足", ErrNodeCapacity)
+
 func (r *nodeResources) checkCapacity(spec instanceSpec) error {
 	for _, limit := range []struct {
 		name, unit string
@@ -41,8 +44,17 @@ func (r *nodeResources) checkCapacity(spec instanceSpec) error {
 	if spec.GpuCount > 0 && r.gpuUnavailable {
 		return fmt.Errorf("%w：节点暂停新增 GPU 分配，请联系管理员或选择无卡环境", ErrNodeCapacity)
 	}
-	if spec.GpuCount > 0 && (r.gpuSlots(spec) < spec.GpuCount || spec.GpuModel != "" && spec.GpuModel != value(r.node.GpuName)) {
-		return fmt.Errorf("%w：GPU 资源不足或型号不匹配：申请 %d 张，可用 %d 张。请核对设备或稍后重试", ErrNodeCapacity, spec.GpuCount, r.gpuSlots(spec))
+	if spec.GpuCount > 0 {
+		free := r.gpuSlots(spec)
+		if spec.GpuModel != "" && spec.GpuModel != value(r.node.GpuName) {
+			return fmt.Errorf("%w：GPU 型号不符合实例要求，请核对配置", ErrNodeCapacity)
+		}
+		if free < spec.GpuCount {
+			if spec.GpuCount > r.gpuCount || spec.MemoryCapacity > r.perCardMemory || spec.SupportMemorySplit {
+				return fmt.Errorf("%w：GPU 数量或显存不符合实例要求，请核对配置", ErrNodeCapacity)
+			}
+			return fmt.Errorf("%w：申请 %d 张，可用 %d 张。请释放资源或稍后重试", ErrGPUShortage, spec.GpuCount, free)
+		}
 	}
 	return nil
 }
