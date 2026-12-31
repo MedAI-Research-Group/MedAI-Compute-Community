@@ -45,6 +45,7 @@ test('public management is admin-only, private management follows the owner role
   const member = { isSelfServiceMember: true }
   const admin = { isAdmin: true }
   const [card] = resourceCards('datasets', { datasets: [{ id: 1, versions: [{ id: 2, number: 1 }] }] }, 'public')
+  assert.equal(card.files, 0)
   assert.equal(managementOptions(card, member).manage, false)
   assert.deepEqual(managementOptions(card, admin), { manage: true, blocked: '' })
   const personal = { ...card, visibility: 'private' }

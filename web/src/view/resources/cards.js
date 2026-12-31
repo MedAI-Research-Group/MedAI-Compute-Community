@@ -33,7 +33,7 @@ export function resourceCards(kind, data, visibility) {
       versions,
       version: versions[0].label,
       size: latest.size,
-      files: dataset ? latest.fileCount : latest.files?.length || 0,
+      files: (dataset ? latest.fileCount : latest.files?.length) ?? 0,
       mounts: versions[0].mounts,
       details: { name: kind, query: { versionId: latest.id } },
       mount: target && { name: 'instance', query: { create: '1', [parameter]: target } }
