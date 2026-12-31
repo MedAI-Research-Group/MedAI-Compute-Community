@@ -137,6 +137,7 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 		{"switchSpec", "切换开机规格", false, true, false},
 		{"switchProgress", "查看开机规格切换进度", true, false, false},
 		{"gpuInventory", "核验 GPU 设备", true, true, true},
+		{"specCapacity", "查看规格节点容量", true, false, true},
 	} {
 		for method, enabled := range map[string]bool{"GET": item.read, "POST": item.write} {
 			if !enabled {

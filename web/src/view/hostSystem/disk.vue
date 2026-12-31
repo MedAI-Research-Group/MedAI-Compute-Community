@@ -1,6 +1,6 @@
 <template>
   <section class="disk-page" v-loading="loading">
-    <header class="heading"><h1>磁盘管理</h1><el-button :loading="loading" @click="refresh">刷新</el-button></header>
+    <header class="heading"><h1>存储管理</h1><el-button :loading="loading" @click="refresh">刷新</el-button></header>
     <article class="card medai-card">
       <h2>挂载点与分区</h2>
       <el-table :data="overview?.mounts || []" max-height="390" empty-text="暂无挂载点">

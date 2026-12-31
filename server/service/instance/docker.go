@@ -552,6 +552,10 @@ func (d *DockerService) GetContainerStatus(ctx context.Context, node *computenod
 }
 
 func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode.ComputeNode, containerID string, inst *instanceModel.Instance) (string, []string, error) {
+	return d.readAllocation(ctx, node, containerID, inst, true)
+}
+
+func (d *DockerService) readAllocation(ctx context.Context, node *computenode.ComputeNode, containerID string, inst *instanceModel.Instance, reconcile bool) (string, []string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cli, err := d.CreateDockerClient(node)
@@ -571,6 +575,9 @@ func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode
 	// Older workspaces used unless-stopped. Disable restart before releasing
 	// capacity so Docker cannot reclaim it behind the scheduler's back.
 	if policy := inspect.HostConfig.RestartPolicy.Name; policy != "" && policy != container.RestartPolicyDisabled {
+		if !reconcile {
+			return "unknown", nil, fmt.Errorf("旧容器启用了自动重启，无法确认可释放容量")
+		}
 		if _, err := cli.ContainerUpdate(ctx, containerID, client.ContainerUpdateOptions{RestartPolicy: &container.RestartPolicy{Name: container.RestartPolicyDisabled}}); err != nil {
 			return "", nil, err
 		}
@@ -590,7 +597,7 @@ func (d *DockerService) inspectAllocation(ctx context.Context, node *computenode
 	if inspect.State.Running && computeReleased(string(inspect.State.Status)) {
 		return "", nil, fmt.Errorf("容器状态不一致")
 	}
-	if inst != nil && inspect.State.Running && inspect.ID == containerID && value(node.DockerAddress) == localDockerAddress {
+	if reconcile && inst != nil && inspect.State.Running && inspect.ID == containerID && value(node.DockerAddress) == localDockerAddress {
 		reconcileMountLinks(ctx, inst, inspect)
 	}
 	return string(inspect.State.Status), devices, nil

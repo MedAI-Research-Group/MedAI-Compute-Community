@@ -8,4 +8,4 @@ export const getHostSSH = () => service.get('/hostSystem/ssh/overview')
 export const getHostDisk = () => service.get('/hostSystem/disk/overview', { timeout: 35_000 })
 export const pruneHostDisk = () => service.post('/hostSystem/disk/prune', { confirm: true }, { timeout: 80_000 })
 
-export const listComputeAudit = (params) => service.get('/hostSystem/audit', { params })
+export const listComputeAudit = (params, signal) => service.get('/hostSystem/audit', { params, signal, quiet: true })

@@ -159,6 +159,8 @@ export const getAvailableNodes = (params, signal) => {
   })
 }
 
+export const getSpecCapacity = (specId, signal) => service.get('/instance/specCapacity', { params: { specId }, signal, quiet: true })
+
 // @Tags Instance
 // @Summary 启动容器
 // @Security ApiKeyAuth

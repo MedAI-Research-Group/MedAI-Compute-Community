@@ -1,5 +1,24 @@
 <template>
   <div>
+    <template v-if="userStore.isAdmin">
+      <ComputeQuotaPanel ref="computeQuota" headless />
+      <StorageQuota ref="storageQuota" headless />
+      <GPUGrant v-if="allowed('instance')" ref="grant" headless @changed="tasks.refresh" />
+      <RelatedInstances ref="related" field="userId" title="账号详情">
+        <template #default="{ target }">
+          <div>
+            <p>{{ target.nickName }} · {{ target.enable === 2 ? '已停用' : '已启用' }} · {{ roleName(target) }}</p>
+            <AccountSummary :key="target.ID" :owner-id="target.ID" />
+            <div class="gva-btn-list">
+              <el-button @click="related.leave(() => computeQuota.open(target.ID))">计算配额</el-button>
+              <el-button @click="related.leave(() => storageQuota.open(target.ID))">存储配额</el-button>
+              <el-button v-if="allowed('instance') && target.authorityId === 9002 && target.localSelfService !== false && target.enable === 1" @click="related.leave(() => grant.authorize(target.ID))">教师审批授权</el-button>
+              <router-link v-if="allowed('hostAudit')" :to="{ name:'hostAudit', query:{ account:target.ID } }">账号操作记录 →</router-link>
+            </div>
+          </div>
+        </template>
+      </RelatedInstances>
+    </template>
     <div class="gva-search-box">
       <el-form ref="searchForm" :inline="true" :model="searchInfo">
         <el-form-item label="用户名">
@@ -29,19 +48,27 @@
         >
       </div>
       <el-table :data="tableData" row-key="ID">
-        <el-table-column align="left" label="头像" min-width="75">
+        <el-table-column v-if="userStore.isAdmin" label="账号" min-width="160" :fixed="appStore.compactTable ? false : 'left'">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="related.inspect(row)">{{ row.userName }}</el-button>
+            <div>{{ row.nickName }} · #{{ row.ID }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!userStore.isAdmin" align="left" label="头像" min-width="75">
           <template #default="scope">
             <CustomPic style="margin-top: 8px" :pic-src="scope.row.headerImg" />
           </template>
         </el-table-column>
-        <el-table-column align="left" label="ID" min-width="50" prop="ID" />
+        <el-table-column v-if="!userStore.isAdmin" align="left" label="ID" min-width="50" prop="ID" />
         <el-table-column
+          v-if="!userStore.isAdmin"
           align="left"
           label="用户名"
           min-width="150"
           prop="userName"
         />
         <el-table-column
+          v-if="!userStore.isAdmin"
           align="left"
           label="昵称"
           min-width="150"
@@ -107,6 +134,12 @@
                 {{ scope.row.localSelfService ? '撤销自助' : '开通自助' }}
               </el-button>
             </div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="userStore.isAdmin" align="left" label="账号配额" min-width="140">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="computeQuota.open(row.ID)">计算</el-button>
+            <el-button link type="primary" @click="storageQuota.open(row.ID)">存储</el-button>
           </template>
         </el-table-column>
         <el-table-column align="left" label="启用" min-width="150">
@@ -290,16 +323,33 @@
   import CustomPic from '@/components/customPic/index.vue'
   import { setUserInfo, resetPassword } from '@/api/user.js'
 
-  import { nextTick, ref, watch } from 'vue'
+  import { inject, nextTick, ref, watch } from 'vue'
+  import RelatedInstances from '@/view/admin/RelatedInstances.vue'
+  import AccountSummary from '@/view/admin/AccountSummary.vue'
+  import { useAccess } from '@/view/admin/useReports'
+  import GPUGrant from '@/view/instance/instance/GPUGrant.vue'
+  import { taskContext } from '@/view/workbench/useTasks'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import SelectImage from '@/components/selectImage/selectImage.vue'
   import { useAppStore } from "@/pinia";
+  import { useUserStore } from '@/pinia/modules/user'
+  import ComputeQuotaPanel from '@/view/computenode/computeNode/ComputeQuotaPanel.vue'
+  import StorageQuota from '@/view/workDirectories/StorageQuota.vue'
 
   defineOptions({
     name: 'User'
   })
 
   const appStore = useAppStore()
+  const userStore = useUserStore()
+  const related = ref()
+  const grant = ref()
+  const allowed = useAccess()
+  const tasks = inject(taskContext)
+  const roleName = row => row.localSelfService === false ? '当前只读' :
+    computeRoles.find(role => role.value === row.authorityId)?.label || row.authority?.authorityName || '角色待核对'
+  const computeQuota = ref()
+  const storageQuota = ref()
   const computeRoles = [
     { value: 888, label: '管理员' },
     { value: 9002, label: '自助成员' },

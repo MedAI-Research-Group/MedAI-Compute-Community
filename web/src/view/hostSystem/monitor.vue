@@ -2,7 +2,7 @@
   <section class="system-monitor">
     <header class="heading">
       <div>
-        <h1>宿主机监控</h1>
+        <h1>主机监控</h1>
         <p v-if="history && history.points.length">每 {{ history.intervalSeconds }} 秒采样 · 最近更新 {{ localDateTime(history.points.at(-1).timestamp) }}</p>
       </div>
       <DevComponents />

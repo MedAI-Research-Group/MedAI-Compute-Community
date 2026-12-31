@@ -48,6 +48,36 @@ func (f fileFixture) testCustomInstanceScheduling(t *testing.T) {
 	if err := f.db.Create(&legacy).Error; err != nil {
 		t.Fatal(err)
 	}
+	if _, err := utils.GetCasbin().AddPolicy("888", "/instance/specCapacity", "GET"); err != nil {
+		t.Fatal(err)
+	}
+	oversized := product.ProductSpec{
+		Name: ptr("CPU shortage"), CpuCores: ptr(int64(12)), MemoryGb: ptr(int64(4)), IsOnShelf: ptr(true),
+	}
+	if err := f.db.Create(&oversized).Error; err != nil {
+		t.Fatal(err)
+	}
+	var capacity []struct {
+		ID                                                 uint
+		AvailableCpu, AvailableMemory, AvailableSystemDisk int64
+		Reason                                             string
+	}
+	path := fmt.Sprintf("/instance/specCapacity?specId=%d", oversized.ID)
+	check := f.call("GET", path, f.admin, "", nil, nil)
+	expectFileResponse(t, check, 0, &capacity)
+	requestID := check.Header().Get("X-Request-ID")
+	var denials int64
+	if err := f.db.Model(&system.SysOperationRecord{}).Where("request_id = ? AND result = ?", requestID, "denied").Count(&denials).Error; err != nil || requestID == "" || denials != 0 {
+		t.Fatalf("capacity check generated an admission denial or could not verify audit: %d, %v", denials, err)
+	}
+	if len(capacity) != 1 || capacity[0].ID != node.ID || capacity[0].AvailableCpu != 8 ||
+		capacity[0].AvailableMemory != 12 || capacity[0].AvailableSystemDisk != 50 || capacity[0].Reason == "" {
+		t.Fatalf("capacity check omitted a shortfall or legacy usage: %+v", capacity)
+	}
+	var untouched instanceModel.Instance
+	if err := f.db.First(&untouched, legacy.ID).Error; err != nil || untouched.ProvisionedSpec != nil {
+		t.Fatalf("read-only check must not backfill the instance spec: %v", err)
+	}
 	const route = "/instance/getAvailableNodes?"
 	var candidates []struct {
 		ID                                                 uint

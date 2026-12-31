@@ -13,13 +13,17 @@
     </div>
     <div class="gva-table-box">
         <div class="gva-btn-list">
-            <ComputeQuotaPanel />
-            <SystemDiskPanel />
-            <GPUInventoryPanel />
-            <GPUOwnership />
+            <el-button v-if="allowed('gpuAdmin')" @click="$router.push({ name: 'gpuAdmin' })">GPU 管理</el-button>
+            <el-button v-if="allowed('quotaAdmin')" @click="$router.push({ name: 'quotaAdmin' })">配额管理</el-button>
             <el-button  type="primary" :icon="Plus" @click="openDialog()">新增</el-button>
-            <el-button  :icon="Delete" style="margin-left: 10px;" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
+            <el-button v-if="tableMode" :icon="Delete" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
+            <el-button style="margin-left:auto" @click="tableMode = !tableMode; multipleSelection = []">
+              {{ tableMode ? '返回概览' : '完整表格与批量操作' }}
+            </el-button>
         </div>
+        <CatalogList kind="node" :rows="tableData || []" @details="getDetails"
+          @edit="updateComputeNodeFunc" @remove="deleteRow">
+          <template v-if="tableMode" #default="{ inspect, canInspect }">
         <el-table
         ref="multipleTable"
         style="width: 100%"
@@ -80,12 +84,15 @@
 
         <el-table-column align="left" label="操作" :fixed="appStore.compactTable ? false : 'right'" :min-width="appStore.operateMinWith">
             <template #default="scope">
+            <el-button v-if="canInspect" type="primary" link @click="inspect(scope.row)">关联实例</el-button>
             <el-button  type="primary" link class="table-button" @click="getDetails(scope.row)"><el-icon style="margin-right: 5px"><InfoFilled /></el-icon>查看</el-button>
             <el-button  type="primary" link :icon="Edit" class="table-button" @click="updateComputeNodeFunc(scope.row)">编辑</el-button>
             <el-button   type="primary" link :icon="Delete" @click="deleteRow(scope.row)">删除</el-button>
             </template>
         </el-table-column>
         </el-table>
+          </template>
+        </CatalogList>
         <div class="gva-pagination">
             <el-pagination
             layout="total, sizes, prev, pager, next, jumper"
@@ -257,10 +264,10 @@
 </template>
 
 <script setup>
-import ComputeQuotaPanel from './ComputeQuotaPanel.vue'
-import GPUOwnership from './GPUOwnership.vue'
-import GPUInventoryPanel from './GPUInventoryPanel.vue'
-import SystemDiskPanel from './SystemDiskPanel.vue'
+import CatalogList from '@/view/admin/CatalogList.vue'
+const tableMode = ref(false)
+import { useAccess } from '@/view/admin/useReports'
+const allowed = useAccess()
 import CatalogFilters from '@/components/CatalogFilters.vue'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import {

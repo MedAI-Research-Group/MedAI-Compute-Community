@@ -118,6 +118,16 @@ func storedInstanceSpec(db *gorm.DB, inst model.Instance) (instanceSpec, error) 
 
 // recordLegacySpec preserves the effective limits of containers created before snapshots existed.
 func recordLegacySpec(ctx context.Context, db *gorm.DB, inst *model.Instance, node *computenode.ComputeNode) (instanceSpec, error) {
+	spec, err := inspectInstanceSpec(ctx, db, inst, node)
+	if err != nil || inst.ProvisionedSpec != nil {
+		return spec, err
+	}
+	inst.ProvisionedSpec = &spec.ResourceSpec
+	err = db.Model(inst).Select("ProvisionedSpec", "GPUDeviceIDs").Updates(inst).Error
+	return spec, err
+}
+
+func inspectInstanceSpec(ctx context.Context, db *gorm.DB, inst *model.Instance, node *computenode.ComputeNode) (instanceSpec, error) {
 	spec, err := storedInstanceSpec(db, *inst)
 	if err != nil || inst.ProvisionedSpec != nil {
 		return spec, err
@@ -162,9 +172,7 @@ func recordLegacySpec(ctx context.Context, db *gorm.DB, inst *model.Instance, no
 			}
 		}
 	}
-	inst.ProvisionedSpec = &spec.ResourceSpec
-	err = db.Model(inst).Select("ProvisionedSpec", "GPUDeviceIDs").Updates(inst).Error
-	return spec, err
+	return spec, nil
 }
 
 // UpdateProductSpec preserves references to the previous preset before editing its values.

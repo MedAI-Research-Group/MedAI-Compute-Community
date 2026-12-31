@@ -4,8 +4,13 @@ import { useUserStore } from '@/pinia/modules/user'
 import { flattenMenu } from './menu'
 
 const pages = [
-  { name: 'dashboard', title: '仪表盘', component: () => import('@/view/dashboard/index.vue') },
-  { name: 'instance', title: '实例管理', component: () => import('@/view/instance/instance/instance.vue') },
+  { name: 'gpuAdmin', title: 'GPU 管理', adminOnly: true, component: () => import('@/view/admin/GpuAdmin.vue') },
+  { name: 'quotaAdmin', title: '配额管理', adminOnly: true, component: () => import('@/view/admin/QuotaAdmin.vue') },
+  { name: 'opsOverview', title: '运维总览', systemPath: 'overview', component: () => import('@/view/admin/OpsOverview.vue') },
+  { name: 'dashboard', title: '工作台', component: () => import('@/view/dashboard/index.vue') },
+  { name: 'instance', title: '开发环境', component: () => import('@/view/instance/instance/instance.vue') },
+  { name: 'inbox', title: '待办中心', component: () => import('@/view/workbench/Inbox.vue') },
+  { name: 'capacity', title: '算力与配额', component: () => import('@/view/workbench/Capacity.vue') },
   { name: 'workDirectories', title: '工作目录', component: () => import('@/view/workDirectories/index.vue') },
   { name: 'computeNode', title: '算力节点', component: () => import('@/view/computenode/computeNode/computeNode.vue') },
   { name: 'productSpec', title: '产品规格', component: () => import('@/view/product/productSpec/productSpec.vue') },
@@ -15,13 +20,13 @@ const pages = [
   { name: 'resources', title: '资源库', component: () => import('@/view/resources/index.vue') },
   { name: 'datasets', title: '数据集', component: () => import('@/view/datasets/index.vue') },
   { name: 'models', title: '模型库', component: () => import('@/view/models/index.vue') },
-  { name: 'hostFiles', title: '文件', systemPath: 'files', component: () => import('@/view/hostSystem/files.vue') },
-  { name: 'hostMonitor', title: '监控', systemPath: 'monitor', component: () => import('@/view/hostSystem/monitor.vue') },
+  { name: 'hostFiles', title: '主机文件', systemPath: 'files', component: () => import('@/view/hostSystem/files.vue') },
+  { name: 'hostMonitor', title: '主机监控', systemPath: 'monitor', component: () => import('@/view/hostSystem/monitor.vue') },
   { name: 'hostProcesses', title: '进程管理', systemPath: 'processes', component: () => import('@/view/hostSystem/processes.vue') },
   { name: 'hostSsh', title: 'SSH 管理', systemPath: 'ssh', component: () => import('@/view/hostSystem/ssh.vue') },
   { name: 'hostAudit', title: '操作审计', systemPath: 'audit', component: () => import('@/view/hostSystem/audit.vue') },
-  { name: 'hostDisk', title: '磁盘管理', systemPath: 'disk', component: () => import('@/view/hostSystem/disk.vue') },
-  { name: 'portForward', title: '端口转发', systemPath: 'portForward', component: () => import('@/plugin/portforward/view/portForward.vue') },
+  { name: 'hostDisk', title: '存储管理', systemPath: 'disk', component: () => import('@/view/hostSystem/disk.vue') },
+  { name: 'portForward', title: '网络与端口', systemPath: 'portForward', component: () => import('@/plugin/portforward/view/portForward.vue') },
   { name: 'person', title: '个人信息', component: () => import('@/view/person/person.vue') }
 ]
 
@@ -38,7 +43,7 @@ const router = createRouter({
           path: name, name, component, meta: { title, adminOnly: Boolean(adminOnly || systemPath) },
           ...(systemPath ? { alias: 'hostSystem/' + systemPath } : {})
         })),
-        { path: 'hostSystem', redirect: { name: 'hostFiles' } }
+        { path: 'hostSystem', redirect: { name: 'opsOverview' } }
       ]
     },
     { path: '/:pathMatch(.*)*', redirect: { name: 'dashboard' } }
@@ -57,7 +62,8 @@ router.beforeEach(async (to) => {
   if (to.name === 'Login') return user.takeTarget()
   if (user.isAdmin && to.name === 'person') return true
   const authorized = new Set(flattenMenu(user.menu).map((item) => item.name))
-  const allowed = authorized.has(to.name) && (!to.meta.adminOnly || user.isAdmin)
+  const allowed = authorized.has(to.name) && (!to.meta.adminOnly || user.isAdmin) &&
+    (!['inbox', 'capacity'].includes(to.name) || user.canUsePersonalTools)
   if (allowed) return true
   if (to.name === 'dashboard') {
     user.ClearStorage()

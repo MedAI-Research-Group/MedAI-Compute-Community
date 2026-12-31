@@ -1,9 +1,11 @@
 <template>
-  <section class="library">
+  <section :class="catalogDetail ? 'overlay' : 'library'">
+    <template v-if="!catalogDetail">
     <header class="bar">
-      <h1>数据集库</h1>
+      <div class="actions"><router-link :to="{ name: 'resources' }">返回资源库</router-link><h1>数据集库</h1></div>
       <div class="actions">
         <StorageQuota />
+        <el-button v-if="user.isAdmin" @click="showApprovals = true">审核公开申请</el-button>
         <el-button @click="refresh">刷新</el-button>
         <el-button v-if="canTransfer" @click="transfer()">传输中心</el-button>
         <el-button v-if="manage" type="primary" @click="start('create')">创建数据集</el-button>
@@ -14,6 +16,14 @@
       <el-tab-pane label="公开数据集" name="public" />
       <el-tab-pane label="私有数据集" name="private" />
     </el-tabs>
+    <el-drawer v-if="user.isAdmin" v-model="showApprovals" title="审核公开申请" size="min(650px, 100vw)"
+      destroy-on-close @open="loadApplications" @close="applicationRequest?.abort()">
+      <el-button :loading="applicationLoading" @click="loadApplications">刷新申请</el-button>
+      <p v-if="applicationError" role="alert">读取申请失败，请刷新重试。</p>
+      <PublicationReviews v-else-if="applications.length" :reviews="applications" admin @changed="afterReview" />
+      <p v-else-if="applicationLoading" role="status">正在读取申请…</p>
+      <el-empty v-else description="暂无待审核的数据集公开申请" />
+    </el-drawer>
     <div v-if="quota" class="quota medai-card">
       <div class="amounts">
         <span>{{ personal ? '我的私有库' : '公开库' }}</span>
@@ -85,7 +95,7 @@
         <el-button @click="select(item)">查看详情</el-button>
       </article>
     </div>
-    <PublicationReviews v-if="reviews.length" :key="visibility" :reviews="reviews" :admin="!personal && user.isAdmin" @changed="refresh" />
+    <PublicationReviews v-if="personal && reviews.length" :reviews="reviews" @changed="refresh" />
     <template v-if="personal">
       <div>
         <el-button :aria-expanded="legacy" @click="legacy = !legacy">旧目录（版本未知）</el-button>
@@ -104,7 +114,9 @@
         </el-button>
       </el-form>
     </el-dialog>
-    <el-drawer v-model="details" title="数据集详情" size="min(1080px, 100vw)" destroy-on-close>
+    </template>
+    <el-drawer v-model="details" title="数据集详情" size="min(960px, 100vw)" append-to-body destroy-on-close
+      @close="catalogDetail && router.back()">
       <DatasetDetail v-if="selected" :key="initialVersion" :initial-version="initialVersion" :item="selected" :manage="manage && !selected.otherOwner && !hasInPlace(selected)" :reviews="reviews"
         @append="version => append(selected, version)" @changed="refresh" @deleted="details = false; refresh()" />
     </el-drawer>
@@ -112,8 +124,10 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { taskContext } from '../workbench/useTasks'
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getDatasetLibrary } from '@/api/instance/datasetLibrary'
 import { displayBytes, localDateTime } from '@/utils/hostFormat'
 import { useUserStore } from '@/pinia/modules/user'
@@ -122,6 +136,7 @@ import StorageQuota from '@/view/workDirectories/StorageQuota.vue'
 import DatasetDetail from './DatasetDetail.vue'
 import PublicationReviews from './PublicationReviews.vue'
 
+const props = defineProps({ catalogDetail: Boolean })
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
@@ -134,6 +149,35 @@ const quota = computed(() => library.value?.quota)
 const datasets = computed(() => library.value?.datasets || [])
 const tasks = computed(() => library.value?.tasks || [])
 const reviews = computed(() => library.value?.reviews || [])
+const showApprovals = ref(false)
+const applications = shallowRef([])
+const applicationError = ref(false)
+const applicationLoading = ref(false)
+let applicationRequest
+async function loadApplications() {
+  applicationRequest?.abort()
+  applicationRequest = new AbortController()
+  const { signal } = applicationRequest
+  applicationLoading.value = true
+  applicationError.value = false
+  applications.value = []
+  try {
+    const response = await getDatasetLibrary('public', signal)
+    if (signal.aborted) return
+    if (response.code !== 0) throw new Error()
+    applications.value = response.data.reviews || []
+  } catch {
+    if (!signal.aborted) applicationError.value = true
+  } finally {
+    if (!signal.aborted) applicationLoading.value = false
+  }
+}
+const inbox = inject(taskContext, null)
+function afterReview() {
+  inbox?.refresh()
+  loadApplications()
+  if (personal.value) refresh()
+}
 const legacy = ref(false)
 const error = ref('')
 const query = ref('')
@@ -201,7 +245,13 @@ async function refresh() {
   } catch (err) {
     if (!signal.aborted) error.value = '读取失败，请刷新重试'
   } finally {
-    if (request?.signal === signal) request = undefined
+    if (request?.signal === signal) {
+      request = undefined
+      if (props.catalogDetail && error.value && !details.value && !signal.aborted) {
+        ElMessage.warning(error.value)
+        router.back()
+      }
+    }
   }
 }
 watch(() => route.query.versionId, id => {
@@ -225,6 +275,7 @@ const timer = setInterval(() => {
 onBeforeUnmount(() => {
   clearInterval(timer)
   request?.abort()
+  applicationRequest?.abort()
 })
 
 function select(item, id = item.versions[0].id) {
@@ -253,9 +304,11 @@ function continueTransfer() {
 </script>
 
 <style scoped>
+.overlay { display: contents; }
 .library { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; overflow-wrap: anywhere; }
 .bar, .actions, .quota { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .bar { justify-content: space-between; }
+header a { color: var(--medai-primary); font-size: 13px; }
 .actions .el-button { margin: 0; }
 h1, h2 { margin: 0; font-size: var(--medai-title-size); letter-spacing: -.04em; }
 h2 { font-size: 16px; }

@@ -17,17 +17,18 @@ import (
 type amounts = model.ComputeAmounts
 
 type quotaAccount struct {
-	contributed int64
-	OwnerID     uint     `json:"ownerId"`
-	Username    string   `json:"username"`
-	NickName    string   `json:"nickName"`
-	Unverified  bool     `json:"unverified"`
-	Override    bool     `json:"override"`
-	BaseLimit   *amounts `json:"baseLimit,omitempty"`
-	Limit       *amounts `json:"limit"`
-	Used        amounts  `json:"used"`
-	Reserved    amounts  `json:"reserved"`
-	Available   *amounts `json:"available"`
+	contributed   int64
+	OwnerID       uint     `json:"ownerId"`
+	Username      string   `json:"username"`
+	NickName      string   `json:"nickName"`
+	GrantEligible bool     `json:"grantEligible"`
+	Unverified    bool     `json:"unverified"`
+	Override      bool     `json:"override"`
+	BaseLimit     *amounts `json:"baseLimit,omitempty"`
+	Limit         *amounts `json:"limit"`
+	Used          amounts  `json:"used"`
+	Reserved      amounts  `json:"reserved"`
+	Available     *amounts `json:"available"`
 }
 type quotaReport struct {
 	Default  *amounts       `json:"default,omitempty"`
@@ -70,7 +71,7 @@ func quotaSnapshot(ctx context.Context, owner, exclude uint) (quotaReport, error
 	var rows []model.ComputeQuota
 	var users []system.SysUser
 	limits := db.Model(&model.ComputeQuota{})
-	accounts := db.Select("id", "username", "nick_name").Order("id")
+	accounts := db.Select("id", "username", "nick_name", "authority_id", "compute_role", "enable", "session_version", "external_sub", "pulse_disabled", "local_self_service").Order("id")
 	if owner != 0 {
 		limits = limits.Where("owner_id IN ?", []uint{0, owner})
 		accounts = accounts.Where("id = ?", owner)
@@ -119,7 +120,8 @@ func quotaSnapshot(ctx context.Context, owner, exclude uint) (quotaReport, error
 		}
 		a := quotaAccount{
 			OwnerID: user.ID, Username: user.Username, NickName: user.NickName,
-			contributed: contributed[user.ID], Limit: limit, Override: override,
+			GrantEligible: user.AuthorityId == system.MedAIMemberAuthority && user.ComputeRole == "member" && user.ComputeAccessEnabled(),
+			contributed:   contributed[user.ID], Limit: limit, Override: override,
 		}
 		report.Accounts = append(report.Accounts, a)
 		tracked[user.ID] = &report.Accounts[len(report.Accounts)-1]

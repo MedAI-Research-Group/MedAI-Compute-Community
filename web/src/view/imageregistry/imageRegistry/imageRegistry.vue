@@ -14,8 +14,14 @@
     <div class="gva-table-box">
         <div class="gva-btn-list">
             <el-button  type="primary" :icon="Plus" @click="openDialog()">新增</el-button>
-            <el-button  :icon="Delete" style="margin-left: 10px;" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
+            <el-button v-if="tableMode" :icon="Delete" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
+            <el-button style="margin-left:auto" @click="tableMode = !tableMode; multipleSelection = []">
+              {{ tableMode ? '返回概览' : '完整表格与批量操作' }}
+            </el-button>
         </div>
+        <CatalogList kind="image" :rows="tableData || []" @details="getDetails"
+          @edit="updateImageRegistryFunc" @remove="deleteRow" @copy="newVersion">
+          <template v-if="tableMode" #default="{ inspect, canInspect }">
         <el-table
         ref="multipleTable"
         style="width: 100%"
@@ -50,12 +56,16 @@
 
         <el-table-column align="left" label="操作" fixed="right" :min-width="appStore.operateMinWith">
             <template #default="scope">
+            <el-button v-if="canInspect" type="primary" link @click="inspect(scope.row)">关联实例</el-button>
+            <el-button type="primary" link @click="newVersion(scope.row)">登记新版本</el-button>
             <el-button  type="primary" link class="table-button" @click="getDetails(scope.row)"><el-icon style="margin-right: 5px"><InfoFilled /></el-icon>查看</el-button>
             <el-button  type="primary" link :icon="Edit" class="table-button" @click="updateImageRegistryFunc(scope.row)">编辑</el-button>
             <el-button   type="primary" link :icon="Delete" @click="deleteRow(scope.row)">删除</el-button>
             </template>
         </el-table-column>
         </el-table>
+          </template>
+        </CatalogList>
         <div class="gva-pagination">
             <el-pagination
             layout="total, sizes, prev, pager, next, jumper"
@@ -136,6 +146,9 @@
 </template>
 
 <script setup>
+import CatalogList from '@/view/admin/CatalogList.vue'
+import { imageDraft } from '@/view/admin/management'
+const tableMode = ref(false)
 import ImageVerification from './ImageVerification.vue'
 import CatalogFilters from '@/components/CatalogFilters.vue'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
@@ -362,6 +375,11 @@ const deleteImageRegistryFunc = async (row) => {
 const dialogFormVisible = ref(false)
 
 // 打开弹窗
+function newVersion(row) {
+  formData.value = imageDraft(row)
+  openDialog()
+}
+
 const openDialog = () => {
     type.value = 'create'
     dialogFormVisible.value = true

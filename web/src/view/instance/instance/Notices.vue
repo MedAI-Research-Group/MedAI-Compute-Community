@@ -1,5 +1,7 @@
 <template>
-  <el-button v-if="user.isSelfServiceMember || user.isAdmin" @click="open = true; load()">通知中心</el-button>
+  <button class="notice-trigger" type="button" aria-label="通知中心" title="通知中心" @click="open = true; load()">
+    <el-icon><Bell /></el-icon>
+  </button>
   <el-drawer v-model="open" title="通知中心" size="min(610px, 100%)" append-to-body @closed="stopBinding">
     <div v-loading="busy" class="inbox">
       <el-button @click="load()">刷新</el-button>
@@ -13,7 +15,9 @@
             <span>{{ delivery(item) }}</span>
             <el-button v-if="item.kind === 'training' && item.trainingId" link type="primary"
               @click="open = false; router.push({ name: 'instance', query: { training: String(item.trainingId) } })">查看训练结果</el-button>
-            <el-button v-else link type="primary" @click="open = false">返回实例管理处理</el-button>
+            <el-button v-else link type="primary" @click="open = false; router.push(notificationLink(item))">
+              {{ links[item.kind] || '查看开发环境' }}
+            </el-button>
           </article>
           <el-button v-if="more" @click="load(data.rows.at(-1).id)">更早消息</el-button>
         </el-tab-pane>
@@ -47,13 +51,14 @@
 <script setup>
 import { onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { Bell } from '@element-plus/icons-vue'
+import { notificationLink } from '@/view/workbench/tasks'
 import { ElMessage } from 'element-plus'
-import { useUserStore } from '@/pinia/modules/user'
 import service from '@/utils/request'
 
-const user = useUserStore()
 const router = useRouter()
 const url = '/instance/notices'
+const links = { queue: '查看排队与预约', reservation: '查看排队与预约', approval: '查看我的申请', expiry: '查看多卡额度' }
 const kinds = { idle: '闲置提醒', timer: '定时关机', training: '训练完成与异常', queue: '排队与到号', expiry: '到期提醒', approval: '审批进度', reservation: '预约更新' }
 const status = { local: '仅站内', pending: '飞书待发送', sending: '发送中', sent: '飞书已发送', retry: '等待重试', failed: '投递失败', cancelled: '已取消投递' }
 const date = value => new Date(value).toLocaleString()
@@ -142,6 +147,9 @@ async function bind() {
 </script>
 
 <style scoped>
+.notice-trigger { display: grid; place-items: center; width: 32px; height: 32px; font-size: 18px; cursor: pointer;
+  border: 0; background: transparent; color: var(--medai-text); border-radius: 8px; }
+.notice-trigger:hover { background: var(--medai-secondary); }
 .inbox { overflow-wrap: anywhere; }
 article { border-bottom: 1px solid var(--el-border-color-lighter); padding: 14px 0; }
 article small, article span { color: var(--el-text-color-secondary); margin-right: 12px; }

@@ -49,9 +49,12 @@ const memberMenu = [
 ]
 const adminMenu = [
   ...memberMenu,
+  menuItem('productSpec', '产品规格', 'Grid'),
+  menuItem('imageRegistry', '镜像库', 'Box'),
   menuItem('computeNode', '算力节点', 'Cpu'),
   menuItem('usersAccess', '用户与权限', 'User'),
   menuItem('hostSystem', '系统', 'Setting', [
+    menuItem('hostMonitor', '主机监控', 'Monitor'),
     menuItem('hostFiles', '文件', 'FolderOpened'), menuItem('hostAudit', '操作审计', 'Document'),
     menuItem('portForward', '端口转发', 'Connection')
   ])
@@ -103,11 +106,17 @@ function apiResponse(url, role) {
     }
     case '/api/instance/gpuSharing': return { admin, managed: false, contributor: false, cards: [] }
     case '/api/instance/idle': return { instances: [] }
+    case '/api/instance/systemDisk': return admin ? { accounts: [], nodes: [], configured: false } : undefined
+    case '/api/instance/gpuInventory': return admin ? [] : undefined
     case '/api/instance/storageQuota': return { accounts: [] }
     case '/api/instance/computeQuota': return { accounts: [{ used: {}, reserved: {} }] }
     case '/api/instance/getAvailableNodes': return []
     case '/api/models': return []
     case '/api/instance/resourceMoves': return []
+    case '/api/instance/resourceApprovals': return admin ? [] : undefined
+    case '/api/instance/gpuGrant': return { actor: user.ID, admin, rows: [], targets: [] }
+    case '/api/instance/transfers': return { jobs: [], directories: [] }
+    case '/api/instance/gpuQueue': return { requests: [], capacity: { available: 0, states: [] } }
     case '/api/instance/resourceOwners': return [{ id: 2, username: 'member', nickName: '成员' }]
     case '/api/models/quota': return { private: {}, public: {} }
     case '/api/models/reviews': return []
@@ -167,5 +176,5 @@ export async function signIn(page) {
   await page.getByLabel('账号', { exact: true }).fill('ui-test')
   await page.getByLabel('密码', { exact: true }).fill('fixture-password')
   await page.getByRole('button', { name: '登录工作台' }).click()
-  await expect(page.getByRole('heading', { name: /算力总览/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /工作台/ })).toBeVisible()
 }

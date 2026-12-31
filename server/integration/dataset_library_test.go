@@ -136,6 +136,22 @@ func (f fileFixture) testDatasetLibrary(t *testing.T) {
 	}
 	expectFileResponse(t, f.json("POST", reviewRoute, other, application), 7, nil)
 	expectFileResponse(t, f.json("POST", reviewRoute, member, application), 0, &review)
+	const inbox = "/instance/resourceApprovals"
+	expectFileResponse(t, f.call("GET", inbox, member, "", nil, nil), 7, nil)
+	var approvals []struct {
+		Kind           string
+		ID, ResourceID uint
+	}
+	expectFileResponse(t, f.call("GET", inbox, f.admin, "", nil, nil), 0, &approvals)
+	found := false
+	for _, a := range approvals {
+		if a.Kind == "dataset" && a.ID == review.ID && a.ResourceID == datasetID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("pending dataset absent from administrator inbox: %+v", approvals)
+	}
 	raw := datasetScopeFiles("raw", "private", "labels/a.txt") + fmt.Sprintf("&versionId=%d&reviewId=%d", id, review.ID)
 	preview := f.call("GET", raw, f.admin, "", nil, nil)
 	if got := preview.Body.String(); got != "labelsabc" {

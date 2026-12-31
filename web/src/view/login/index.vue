@@ -1,6 +1,7 @@
 <template>
   <WorkspaceAuth>
     <h1 class="medai-page-title">登录算力工作空间</h1>
+    <p v-if="liveReview" class="hint">本地审阅 · 使用已有账号查看线上数据，业务写入已禁用。平台当前使用 HTTP，请仅在可信校园网内登录。</p>
     <p v-if="user.restoreFailed" class="hint" role="alert">
       暂时无法恢复会话，请检查网络后重试。
       <el-button link type="primary" :disabled="busy" @click="retrySession">重试恢复</el-button>
@@ -47,6 +48,7 @@ function configuredLogin() {
   }
 }
 
+const liveReview = import.meta.env.DEV && import.meta.env.MODE === 'review'
 const pulseLogin = configuredLogin()
 const methods = [{ value: 'pulse', label: '周报账号' }, { value: 'local', label: '独立账号' }]
 const method = ref(pulseLogin ? 'pulse' : 'local')

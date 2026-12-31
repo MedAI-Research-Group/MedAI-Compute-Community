@@ -55,6 +55,18 @@ export function managementOptions(card, user) {
   return { manage, blocked: reasons.join('、') }
 }
 
+// Each card links to its oldest unresolved version. The inbox lists every
+// application, including multiple versions of the same resource.
+export function withApprovals(cards, items) {
+  const byResource = new Map()
+  for (const item of items) {
+    if (!item.resourceId || !['dataset', 'model'].includes(item.kind)) continue
+    const key = item.kind + 's:private:' + item.resourceId
+    if (!byResource.has(key)) byResource.set(key, item)
+  }
+  return cards.map(card => byResource.has(card.key) ? { ...card, approval: byResource.get(card.key) } : card)
+}
+
 export function resourceChange(card, action, fields) {
   const original = {
     id: Number(card.resourceId), visibility: card.visibility, action,

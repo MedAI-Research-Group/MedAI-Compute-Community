@@ -11,7 +11,7 @@ test('管理员可同时核对占用、逐卡验证与到期时间', async ({ pa
     code: 0, data: [{ id: 1, name: 'L20', available: 1, count: 2, cards: [card] }]
   } }))
   await signIn(page)
-  await page.goto('/#/layout/computeNode')
+  await page.goto('/#/layout/gpuAdmin')
   await page.getByRole('button', { name: 'GPU 核验' }).click()
   const drawer = page.getByRole('dialog', { name: '本地 GPU 核验' })
   await expect(drawer).toContainText('可分配 1 / 2 张')
@@ -61,7 +61,7 @@ test('手动隔离后需复验并确认解除', async ({ page }) => {
     return route.fulfill({ json: { code: 0, data: [{ id: 2, count: 1, name: '测试节点', available: Number(!card.isolated), cards: [card] }] } })
   })
   await signIn(page)
-  await page.goto('/#/layout/computeNode')
+  await page.goto('/#/layout/gpuAdmin')
   await page.getByRole('button', { name: 'GPU 核验' }).click()
   const drawer = page.getByRole('dialog', { name: '本地 GPU 核验' })
   for (const label of ['隔离设备', '单卡复验', '解除隔离']) {

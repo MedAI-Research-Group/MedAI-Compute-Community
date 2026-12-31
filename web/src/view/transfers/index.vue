@@ -33,7 +33,7 @@
         <h2>{{ job.name }} · #{{ job.id }}</h2>
         <span class="status" :class="job.state">{{ states[job.state] }}</span>
         <button :disabled="uploading || busy" @click="refresh">刷新</button>
-        <button :disabled="uploading || busy" @click="back">返回列表</button>
+        <button :disabled="uploading || busy" @click="back">{{ route.query.from === 'approvals' ? '返回资源审批' : route.query.from === 'inbox' ? '返回待办' : '返回列表' }}</button>
       </header>
       <template v-if="job.state !== 'preparing'">
         <progress class="wide" :value="progressValue(job)" max="1" />
@@ -123,7 +123,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { taskContext } from '../workbench/useTasks'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/pinia/modules/user'
@@ -152,6 +153,7 @@ const issued = shallowRef()
 const creating = ref(false)
 const error = ref('')
 const refreshError = ref('')
+const inbox = inject(taskContext)
 const action = ref('')
 const busy = computed(() => !!action.value)
 const uploading = ref(false)
@@ -223,6 +225,8 @@ function detail(id, isPublication = false) {
   router.push({ name: 'transfers', query: isPublication ? { publication: id } : { id } })
 }
 function back() {
+  if (route.query.from === 'inbox') return router.replace({ name: 'inbox', query: { tab: route.query.tab } })
+  if (user.isAdmin && route.query.from === 'approvals') return router.replace({ name: 'resources', query: { approvals: '1' } })
   if (Object.keys(route.query).length) router.replace({ name: 'transfers' })
   else show({})
 }
@@ -269,6 +273,7 @@ function updateList(item) {
 }
 function submitted(item, selection) {
   updateList(item)
+  inbox.refresh()
   if (item.source === 'ssh') {
     const { sshCode, ...task } = item
     issued.value = { id: item.id, code: sshCode, job: task }
@@ -304,6 +309,7 @@ async function act(operation, item) {
     } else if (operation === 'approve' || operation === 'reject') {
       ElMessage.success('传输申请 #' + item.id + (operation === 'approve' ? ' 已批准' : ' 已驳回'))
     }
+    inbox.refresh()
     refresh()
   } catch (e) {
     error.value = e.message
@@ -341,7 +347,10 @@ async function start() {
       error.value = '上传中断。' + e.message
     }
   } finally {
-    if (!signal.aborted) await refresh()
+    if (!signal.aborted) {
+      inbox.refresh()
+      await refresh()
+    }
     uploading.value = false
   }
 }

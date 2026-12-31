@@ -263,6 +263,10 @@ func remainingResources(ctx context.Context, localNodes []computenode.ComputeNod
 }
 
 func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeNode, exclude uint) (map[int64]*nodeResources, error) {
+	return collectResources(ctx, localNodes, exclude, true)
+}
+
+func collectResources(ctx context.Context, localNodes []computenode.ComputeNode, exclude uint, reconcile bool) (map[int64]*nodeResources, error) {
 	db := global.GVA_DB.WithContext(ctx)
 	remaining := make(map[int64]*nodeResources, len(localNodes))
 	for index := range localNodes {
@@ -343,14 +347,25 @@ func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeN
 		if inst.ProvisionedSpec == nil && inst.SpecId == nil && inst.SpecMode != model.SpecCustom && value(inst.ContainerId) == "" {
 			continue
 		}
-		reservation, err := recordLegacySpec(ctx, db, &inst, resources.node)
+		readSpec := inspectInstanceSpec
+		if reconcile {
+			readSpec = recordLegacySpec
+		}
+		reservation, err := readSpec(ctx, db, &inst, resources.node)
 		if err != nil {
 			return nil, fmt.Errorf("无法核对实例 %d 的资源占用: %w", inst.ID, err)
 		}
 		status := value(inst.ContainerStatus)
 		if status != "creating" && value(inst.ContainerId) != "" {
 			var devices []string
-			status, devices, err = reconcileState(ctx, &inst, resources.node)
+			if reconcile {
+				status, devices, err = reconcileState(ctx, &inst, resources.node)
+			} else {
+				status, devices, err = dockerService.readAllocation(ctx, resources.node, value(inst.ContainerId), nil, false)
+				if err != nil || status == "" {
+					status = "unknown"
+				}
+			}
 			if err != nil && status != "unknown" {
 				return nil, err
 			}
@@ -407,6 +422,63 @@ func resourcesBeforeQueue(ctx context.Context, localNodes []computenode.ComputeN
 	if err := applyHostHolds(db, remaining); err != nil {
 		return nil, err
 	}
-	reserveSwitchPreviews(remaining, exclude)
+	if reconcile {
+		reserveSwitchPreviews(remaining, exclude)
+	} else {
+		applySwitchReservations(remaining, exclude)
+	}
 	return remaining, nil
+}
+
+type SpecNodeCapacity struct {
+	ID                  uint   `json:"id"`
+	Name                string `json:"name"`
+	GpuCount            int64  `json:"gpuCount"`
+	AvailableGpu        int64  `json:"availableGpu"`
+	AvailableCpu        int64  `json:"availableCpu"`
+	AvailableMemory     int64  `json:"availableMemory"`
+	AvailableSystemDisk int64  `json:"availableSystemDisk"`
+	Reason              string `json:"reason,omitempty"`
+}
+
+// SpecCapacity deliberately skips account admission, scheduler scoring, grant
+// issuance and reconciliation. Keep shortfalls in the result, including zeros.
+func (s *InstanceService) SpecCapacity(ctx context.Context, specID int64) ([]SpecNodeCapacity, error) {
+	provisionMu.Lock()
+	defer provisionMu.Unlock()
+	db := global.GVA_DB.WithContext(ctx)
+	spec, err := resolveInstanceSpec(db, model.Instance{SpecId: &specID})
+	if err != nil {
+		return nil, err
+	}
+	if !spec.onShelf {
+		return nil, errors.New("产品规格未上架")
+	}
+	var nodes []computenode.ComputeNode
+	if err := db.Where("is_on_shelf = ? AND docker_address = ?", true, localDockerAddress).Order("id").Find(&nodes).Error; err != nil {
+		return nil, err
+	}
+	free, err := collectResources(ctx, nodes, 0, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := reserveQueue(ctx, free, 0); err != nil {
+		return nil, err
+	}
+	rows := make([]SpecNodeCapacity, 0, len(nodes))
+	for _, node := range nodes {
+		r := free[int64(node.ID)]
+		row := SpecNodeCapacity{
+			ID: node.ID, Name: value(node.Name), GpuCount: r.gpuCount,
+			AvailableGpu: r.gpuSlots(instanceSpec{}), AvailableCpu: r.cpu,
+			AvailableMemory: r.memory, AvailableSystemDisk: r.systemDisk,
+		}
+		if spec.DataDiskGb > 0 {
+			row.Reason = "共享工作区暂不支持单实例数据盘配额"
+		} else if err := r.checkCapacity(spec); err != nil {
+			row.Reason = err.Error()
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }

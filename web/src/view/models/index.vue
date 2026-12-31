@@ -1,7 +1,8 @@
 <template>
-  <section class="library">
+  <section :class="catalogDetail ? 'overlay' : 'library'">
+    <template v-if="!catalogDetail">
     <header class="row">
-      <h1>模型库</h1>
+      <div class="actions"><router-link :to="{ name: 'resources' }">返回资源库</router-link><h1>模型库</h1></div>
       <div class="actions">
         <el-button v-if="user.isAdmin" @click="reviewing = true">审核公开申请</el-button>
         <el-button v-if="user.isAdmin || user.isSelfServiceMember" @click="router.push({ name: 'transfers' })">传输中心</el-button>
@@ -79,8 +80,9 @@
         </footer>
       </article>
     </div>
-    <ReviewQueue v-if="user.isAdmin" v-model="reviewing" @change="load" />
-    <el-drawer :model-value="!!version" title="模型详情" size="min(620px, 100vw)" append-to-body
+    <ReviewQueue v-if="user.isAdmin" v-model="reviewing" @change="afterReview" />
+    </template>
+    <el-drawer :model-value="!!version" title="模型详情" size="min(960px, 100vw)" append-to-body
       @update:model-value="!$event && showVersion()">
       <div v-if="version" class="detail">
         <h2>{{ model.name }}</h2>
@@ -133,7 +135,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { taskContext } from '../workbench/useTasks'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Box, Plus, Refresh, Search } from '@element-plus/icons-vue'
@@ -146,8 +149,14 @@ import ReviewQueue from './ReviewQueue.vue'
 import ReviewStatus from './ReviewStatus.vue'
 import PublicationForm from './PublicationForm.vue'
 
+const props = defineProps({ catalogDetail: Boolean })
 const user = useUserStore()
 const router = useRouter()
+const inbox = inject(taskContext, null)
+function afterReview() {
+  inbox?.refresh()
+  load()
+}
 const route = useRoute()
 const visibility = ref(route.query.visibility === 'private' ? 'private' : 'public')
 const search = ref('')
@@ -214,13 +223,20 @@ async function load() {
       ElMessage.warning('该模型版本已不可用或没有查看权限')
       showVersion()
     }
+  } catch {
+    error.value = '读取模型失败，请刷新重试'
   } finally {
     loading.value = false
+    if (props.catalogDetail && route.name === 'models' && error.value && !version.value) {
+      ElMessage.warning(error.value)
+      router.back()
+    }
   }
 }
 onMounted(load)
 
 function showVersion(id) {
+  if (!id && props.catalogDetail) return router.back()
   return router.replace({ name: 'models', query: { ...route.query, versionId: id } })
 }
 function transfer(source, item) {
@@ -255,6 +271,7 @@ async function remove(all) {
     if (res.code === 0) {
       await showVersion()
       ElMessage.success('删除成功')
+      if (props.catalogDetail) return
     }
     await load()
   } finally {
@@ -264,6 +281,7 @@ async function remove(all) {
 </script>
 
 <style scoped>
+.overlay { display: contents; }
 .library, .detail { color: var(--el-text-color-primary); overflow-wrap: anywhere; }
 .row, .actions, .title, .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .row { justify-content: space-between; }
@@ -273,6 +291,7 @@ h1 { font-size: var(--medai-title-size); letter-spacing: -.04em; }
 h2 { font-size: 17px; }
 h3 { font-size: 15px; margin: 16px 0 8px; }
 header { margin-bottom: 10px; }
+header a { color: var(--medai-primary); font-size: 13px; }
 p { margin: 5px 0; color: var(--el-text-color-regular); line-height: 1.6; }
 .summary, article { padding: 20px; }
 .summary { font-size: 13px; }

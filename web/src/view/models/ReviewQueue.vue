@@ -2,8 +2,8 @@
   <el-drawer v-model="visible" title="审核公开申请" size="min(650px, 100vw)" append-to-body @open="load">
     <el-button :loading="loading" :disabled="!!busyId" @click="load">刷新申请</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-empty v-else-if="!loading && !reviews.length" description="暂无公开申请" />
-    <article v-for="item in reviews" :key="item.id">
+    <el-empty v-else-if="!loading && !displayed.length" :description="reviewId ? '该申请已处理或不存在' : '暂无公开申请'" />
+    <article v-for="item in displayed" :key="item.id">
       <h3>{{ item.name }} · {{ item.version }} <ReviewStatus :status="item.status" /></h3>
       <p v-if="item.source">来源&emsp;{{ item.source }}</p>
       <p v-if="item.license">许可证或授权依据&emsp;{{ item.license }}</p>
@@ -37,7 +37,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { decideModelReview, listModelReviews } from '@/api/modelLibrary'
 import { displayBytes } from '@/utils/hostFormat'
@@ -45,8 +45,12 @@ import ModelFiles from './ModelFiles.vue'
 import ReviewStatus from './ReviewStatus.vue'
 
 const visible = defineModel({ type: Boolean })
+const props = defineProps({ reviewId: Number })
 const emit = defineEmits(['change'])
 const reviews = ref([])
+const displayed = computed(() => props.reviewId
+  ? reviews.value.filter(item => item.id === props.reviewId && ['pending', 'failed'].includes(item.status))
+  : reviews.value)
 const loading = ref(false)
 const error = ref('')
 const busyId = ref()
@@ -65,7 +69,7 @@ onBeforeUnmount(() => {
 
 function scheduleRefresh() {
   clearTimeout(timer)
-  if (!disposed && reviews.value.some(item => item.status === 'publishing')) {
+  if (!disposed && !props.reviewId && reviews.value.some(item => item.status === 'publishing')) {
     timer = setTimeout(load, 3000)
   }
 }
@@ -118,11 +122,16 @@ async function decide(item, action) {
     if (res.code === 0) {
       ElMessage.success(background ? '已提交后台发布，可以关闭页面' : '审核操作已提交')
       item.files = undefined
+      if (props.reviewId) {
+        visible.value = false
+        emit('change')
+        return
+      }
       if (background) item.status = 'publishing'
       else emit('change')
     }
   } finally {
-    await load()
+    if (!props.reviewId || visible.value) await load()
     busyId.value = undefined
   }
 }

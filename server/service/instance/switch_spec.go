@@ -89,7 +89,15 @@ func reserveSwitchQuota(accounts map[uint]*quotaAccount, exclude uint) {
 
 func reserveSwitchPreviews(nodes map[int64]*nodeResources, exclude uint) {
 	expireSwitchPreviews()
+	applySwitchReservations(nodes, exclude)
+}
+
+func applySwitchReservations(nodes map[int64]*nodeResources, exclude uint) {
+	now := time.Now()
 	for id, h := range switchPreviews {
+		if !now.Before(h.Expires) {
+			continue
+		}
 		if r := nodes[h.Node]; id != exclude && r != nil {
 			r.reserve(instanceSpec{ResourceSpec: model.ResourceSpec{CpuCores: h.Extra.CPU, MemoryGb: h.Extra.MemoryGiB, GpuCount: int64(len(h.Devices))}}, h.Devices)
 		}

@@ -512,6 +512,28 @@ func (instanceApi *InstanceApi) GetInstancePublic(c *gin.Context) {
 	}, "获取成功", c)
 }
 
+// SpecCapacity reports physical headroom only. It neither admits nor reserves an instance.
+func (*InstanceApi) SpecCapacity(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if utils.GetUserAuthorityId(c) != system.MedAIAdminAuthority {
+		response.NoPermission(c)
+		return
+	}
+	var query struct {
+		SpecID int64 `form:"specId" binding:"required,gt=0"`
+	}
+	if err := c.ShouldBindQuery(&query); err != nil {
+		response.FailWithMessage("请选择有效的规格", c)
+		return
+	}
+	nodes, err := instanceService.SpecCapacity(c.Request.Context(), query.SpecID)
+	if err != nil {
+		response.FailWithMessage("无法核对节点容量，请确认规格已上架并检查节点状态", c)
+		return
+	}
+	response.OkWithData(nodes, c)
+}
+
 // GetAvailableNodes 根据产品规格获取可用的算力节点
 // @Tags Instance
 // @Summary 根据产品规格获取可用的算力节点

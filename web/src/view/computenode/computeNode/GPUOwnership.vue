@@ -68,6 +68,7 @@
 </template>
 
 <script setup>
+const emit = defineEmits(['changed'])
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { cardStates, getSharing, updateSharing } from '@/api/instance/gpuSharing'
@@ -137,6 +138,7 @@ async function submit() {
   if (result.code !== 0) error.value = result.msg || '请重新检查配置'
   else if (!conflicts.value.length && confirming) {
     ElMessage.success('显卡归属已更新')
+    emit('changed')
     await open()
   } else if (!conflicts.value.length) token.value = result.data.token
 }

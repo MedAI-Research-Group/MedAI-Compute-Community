@@ -16,7 +16,7 @@ for (const width of [1440, 390]) {
       return route.fulfill({ json: { code: 0, data: { default: limit, hasGPU: false, accounts: [account, fallback] } } })
     })
     await signIn(page)
-    await page.goto('/#/layout/computeNode')
+    await page.goto('/#/layout/quotaAdmin')
     await page.getByRole('button', { name: '计算配额' }).click()
     const drawer = page.getByRole('dialog', { name: '账号计算配额' })
     const names = drawer.locator('section strong[title]')

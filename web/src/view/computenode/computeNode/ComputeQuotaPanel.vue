@@ -1,11 +1,11 @@
 <template>
-  <el-button @click="open">计算配额</el-button>
+  <el-button v-if="!headless" @click="open()">计算配额</el-button>
   <el-drawer v-model="visible" title="账号计算配额" size="min(820px, 100vw)" append-to-body>
     <div v-loading="busy">
       <p>停止后释放运行名额和算力，删除后释放实例名额。下调额度不会停止已有训练。0 表示禁用该项，恢复默认后跟随默认额度。</p>
       <div class="actions">
         <el-button :disabled="busy" @click="refresh">刷新用量</el-button>
-        <el-button v-if="report" @click="edit()">设置默认额度</el-button>
+        <el-button v-if="report && !owner" @click="edit()">设置默认额度</el-button>
       </div>
       <template v-if="report">
         <p v-if="report.default">默认额度 · {{ fields.map(([key, label]) => label + ' ' + report.default[key]).join(' / ') }}</p>
@@ -25,7 +25,8 @@
             <el-button @click="draft = null">取消</el-button>
           </div>
         </section>
-        <el-input v-model="search" clearable placeholder="按昵称、账号或 ID 筛选" />
+        <el-input v-if="!owner" v-model="search" clearable placeholder="按昵称、账号或 ID 筛选" />
+        <p v-else-if="!filtered.length" role="status">该账号暂无可管理的计算配额。</p>
         <section v-for="a in filtered" :key="a.ownerId">
           <div class="actions">
             <strong :title="a.username">{{ accountName(a) }}</strong>
@@ -46,6 +47,10 @@ import { ElMessage } from 'element-plus'
 import { listQuotas, quotaFields, updateQuota } from '@/api/instance/computeQuota'
 import ComputeUsage from '@/components/ComputeUsage.vue'
 
+const props = defineProps({ headless: Boolean })
+const emit = defineEmits(['changed'])
+defineExpose({ open, editDefault })
+const owner = ref()
 const visible = ref(false)
 const busy = ref(false)
 const report = ref()
@@ -55,6 +60,7 @@ const draft = ref()
 const editor = ref()
 const fields = computed(() => quotaFields(report.value?.hasGPU))
 const filtered = computed(() => {
+  if (owner.value) return report.value.accounts.filter(account => account.ownerId === owner.value)
   const query = search.value.trim().toLowerCase()
   return report.value.accounts.filter(a =>
     [a.nickName, a.username, a.ownerId].some(value => String(value ?? '').toLowerCase().includes(query))
@@ -65,10 +71,18 @@ function accountName(account) {
   return account.nickName?.trim() || account.username
 }
 
-function open() {
+function open(ownerId) {
+  if (props.headless && !(ownerId > 0)) return
+  owner.value = ownerId
   visible.value = true
   search.value = ''
-  refresh()
+  return refresh()
+}
+
+async function editDefault() {
+  if (props.headless) return
+  await open()
+  if (visible.value && report.value && !owner.value) await edit()
 }
 
 async function refresh() {
@@ -96,6 +110,7 @@ async function save(ownerId, limit) {
     const { code } = await updateQuota(ownerId, limit)
     if (code !== 0) return
     ElMessage.success('计算配额已更新')
+    emit('changed')
     await refresh()
   } finally {
     busy.value = false

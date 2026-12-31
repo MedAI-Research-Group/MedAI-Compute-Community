@@ -18,7 +18,7 @@ test('administrator can inspect, grant and revoke a research service exception',
   })
   await signIn(page)
   await page.goto('/#/layout/hostMonitor')
-  await expect(page.getByRole('heading', { name: '宿主机监控' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '主机监控' })).toBeVisible()
   await page.getByRole('button', { name: '实例网络策略' }).click()
   const dialog = page.getByRole('dialog', { name: '实例网络策略' })
   await expect(dialog.getByText(/192\.0\.2\.53/)).toBeVisible()

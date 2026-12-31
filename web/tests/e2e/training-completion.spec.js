@@ -70,7 +70,6 @@ test('站内通知直接打开已授权的训练结果', async ({ page }) => {
   } }))
   await signIn(page)
   await page.goto('/#/layout/instance')
-  await page.getByRole('button', { name: '资源与工具', exact: true }).first().click()
   await page.getByRole('button', { name: '通知中心' }).click()
   await page.getByRole('button', { name: '查看训练结果' }).click()
   await expect(page.getByRole('region', { name: '训练结果' })).toContainText('训练 #8 · 失败')

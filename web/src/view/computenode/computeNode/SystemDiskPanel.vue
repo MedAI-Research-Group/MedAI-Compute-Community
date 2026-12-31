@@ -62,6 +62,7 @@ import { ref } from 'vue'
 import service from '@/utils/request'
 import { ElMessage } from 'element-plus'
 
+const emit = defineEmits(['changed'])
 const url = '/instance/systemDisk'
 const visible = ref(false)
 const busy = ref(false)
@@ -93,6 +94,7 @@ async function save(ownerId, limitGiB) {
     const { code } = await service({ url, method: 'put', data: { ownerId, limitGiB } })
     if (code !== 0) return
     ElMessage.success('已更新系统盘额度')
+    emit('changed')
     await refresh()
   } finally {
     busy.value = false

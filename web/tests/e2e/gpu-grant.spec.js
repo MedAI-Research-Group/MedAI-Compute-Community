@@ -3,6 +3,7 @@ import { expect, signIn, test } from './fixtures.js'
 async function open(page, admin = false, extra = {}) {
   const posts = []
   const data = {
+    accounts: admin ? [{ ownerId: 2, username: 'teacher', grantEligible: true }, { ownerId: 9, username: 'learner', grantEligible: true }] : [],
     actor: 1, admin, targets: [{ id: 7, name: '实验' }], rows: [],
     defaults: admin ? {
       current: { gpu: 0, cpu: 16, memoryGiB: 32, instances: 5, running: 2 },
@@ -64,11 +65,12 @@ test.describe('额度配置', () => {
   test('管理员按成员授予及收回审批权', async ({ page }) => {
     const { drawer, posts } = await open(page, true)
     await drawer.getByText('教师审批权限').click()
-    await drawer.getByLabel('教师账号 ID').fill('2')
-    await drawer.getByLabel('成员账号 ID').fill('2')
+    await drawer.getByRole('combobox', { name: '教师账号' }).fill('teacher')
+    await page.getByRole('option', { name: /teacher/ }).click()
     const grant = drawer.getByRole('button', { name: '授予审批权' })
     await expect(grant).toBeDisabled()
-    await drawer.getByLabel('成员账号 ID').fill('9')
+    await drawer.getByRole('combobox', { name: '成员账号' }).fill('learner')
+    await page.getByRole('option', { name: /learner/ }).click()
     await grant.click()
     await drawer.getByRole('button', { name: '收回审批权' }).click()
     await expect.poll(() => posts).toEqual([

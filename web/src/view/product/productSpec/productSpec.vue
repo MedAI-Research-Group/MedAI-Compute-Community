@@ -14,8 +14,14 @@
     <div class="gva-table-box">
         <div class="gva-btn-list">
             <el-button  type="primary" :icon="Plus" @click="openDialog()">新增</el-button>
-            <el-button  :icon="Delete" style="margin-left: 10px;" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
+            <el-button v-if="tableMode" :icon="Delete" :disabled="!multipleSelection.length" @click="onDelete">删除</el-button>
+            <el-button style="margin-left:auto" @click="tableMode = !tableMode; multipleSelection = []">
+              {{ tableMode ? '返回概览' : '完整表格与批量操作' }}
+            </el-button>
         </div>
+        <CatalogList kind="spec" :rows="tableData || []" @details="getDetails"
+          @edit="updateProductSpecFunc" @remove="deleteRow" @copy="copySpec">
+          <template v-if="tableMode" #default="{ inspect, canInspect, checkNodes }">
         <el-table
         ref="multipleTable"
         style="width: 100%"
@@ -57,12 +63,17 @@
 
         <el-table-column align="left" label="操作" :fixed="appStore.compactTable ? false : 'right'" :min-width="appStore.operateMinWith">
             <template #default="scope">
+            <el-button v-if="canInspect" type="primary" link @click="inspect(scope.row)">关联实例</el-button>
+            <el-button type="primary" link @click="copySpec(scope.row)">复制为新规格</el-button>
+            <el-button v-if="canInspect" link @click="checkNodes(scope.row)">可用性检查</el-button>
             <el-button  type="primary" link class="table-button" @click="getDetails(scope.row)"><el-icon style="margin-right: 5px"><InfoFilled /></el-icon>查看</el-button>
             <el-button  type="primary" link :icon="Edit" class="table-button" @click="updateProductSpecFunc(scope.row)">编辑</el-button>
             <el-button   type="primary" link :icon="Delete" @click="deleteRow(scope.row)">删除</el-button>
             </template>
         </el-table-column>
         </el-table>
+          </template>
+        </CatalogList>
         <div class="gva-pagination">
             <el-pagination
             layout="total, sizes, prev, pager, next, jumper"
@@ -143,9 +154,9 @@
                     <el-descriptions-item label="内存(GB)">
     {{ detailForm.memoryGb }}
 </el-descriptions-item>
-                    <!-- <el-descriptions-item label="系统盘容量(GB)">
+                    <el-descriptions-item label="系统盘容量(GB)">
     {{ detailForm.systemDiskGb }}
-</el-descriptions-item> -->
+</el-descriptions-item>
                     <el-descriptions-item label="数据盘容量(GB)">
     {{ detailForm.dataDiskGb }}
 </el-descriptions-item>
@@ -165,6 +176,14 @@
 </template>
 
 <script setup>
+import CatalogList from '@/view/admin/CatalogList.vue'
+import { specDraft } from '@/view/admin/management'
+
+function copySpec(row) {
+  formData.value = specDraft(row)
+  openDialog()
+}
+const tableMode = ref(false)
 import CatalogFilters from '@/components/CatalogFilters.vue'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import {

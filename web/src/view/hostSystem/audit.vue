@@ -52,38 +52,11 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { listComputeAudit } from '../../api/hostSystem'
+import { actions, results } from './auditLabels'
 
-const actions = {
-  'environment.inspect': '查看环境清单', 'dependencies.export': '导出依赖清单', 'snapshot.save': '保存环境快照', 'snapshot.restore': '恢复环境快照', 'snapshot.delete': '删除环境快照',
-  'quota.update': '变更配额', 'storage.copy': '持久副本写入', 'spec.update': '变更产品规格', 'instance.create': '创建实例', 'instance.update': '更新实例或规格', 'instance.delete': '删除实例',
-  'instance.start': '启动实例', 'instance.stop': '停止实例', 'instance.restart': '重启实例',
-  'credential.register': '登记公钥', 'credential.revoke': '撤销公钥',
-  'transfer.connect': '文件传输连接', 'transfer.upload': '远程上传', 'transfer.download': '远程下载',
-  'ssh.login': 'SSH 登录', 'ssh.disconnect': 'SSH 断开', 'ssh.shell': 'SSH 终端',
-  'credential.reset': '重置密码', 'credential.reveal': '查看容器密码',
-  'terminal.connect': '连接终端', 'terminal.disconnect': '断开终端', 'instance.logs': '查看日志',
-  'dataset.access': '访问数据集', 'dataset.mount': '挂载数据集',
-  'dataset.update': '更新数据集', 'dataset.private': '数据集转为私有',
-  'model.update': '更新模型', 'model.private': '模型转为私有',
-  'model.mount': '挂载模型', 'model.delete': '删除模型', 'model.apply': '申请公开模型',
-  'model.verify': '核验模型文件', 'model.review': '模型公开审核',
-  'dataset.delete': '删除数据集', 'dataset.review': '数据集公开审核', 'dataset.publish': '发布公开数据集',
-  'file.delete': '删除文件', 'file.content': '保存文件', 'file.create': '创建文件',
-  'file.mkdir': '创建目录', 'file.rename': '移动文件', 'file.upload': '上传文件', 'file.download': '读取原始文件',
-  'network.allow': '添加网络例外', 'network.revoke': '撤销网络例外',
-  'editor.cache': '缓存开发环境组件', 'editor.prune': '清理开发环境组件缓存', 'editor.install': '安装开发环境组件',
-  'directory.bind': '绑定工作目录', 'directory.assign': '分配工作目录', 'directory.copy': '复制工作目录', 'directory.delete': '删除工作目录',
-  'idle.policy': '变更闲置策略', 'idle.notify': '闲置提醒', 'idle.confirm': '确认继续使用',
-  'queue.change': '变更 GPU 排队或预约', 'grant.change': '变更多卡申请或授权', 'spec.switch': '切换实例规格',
-  'spec.force_switch': '强制切换实例规格',
-  'training.change': '变更训练任务', 'training.stop': '训练结束后停机', 'training.cpu': '训练结束后切换 CPU',
-  'shutdown.change': '变更定时关机计划', 'shutdown.execute': '执行定时关机',
-  'report.authorize': '变更报表权限', 'gpu.report.grant': '报表授权', 'gpu.report.revoke': '撤销报表授权',
-  'idle.release': '闲置释放 GPU', 'gpu.reclaim': '回收 GPU', 'idle.stop': '闲置停机', 'access.denied': '其他访问拒绝'
-}
-const results = { success: '成功', failure: '失败', denied: '拒绝' }
 const tags = { success: 'success', failure: 'danger', denied: 'warning' }
 const reasons = {
   invalid_credentials_or_access: '凭据或权限无效', instance_unavailable: '实例不可用',
@@ -108,26 +81,28 @@ const page = ref(1)
 const total = ref(0)
 const size = ref(30)
 let filters = {}
-let generation = 0
+let request
 async function load(next) {
-  const current = ++generation
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
   loading.value = true
   failed.value = false
   try {
-    const response = await listComputeAudit({ ...filters, page: next })
-    if (current !== generation) return
+    const response = await listComputeAudit({ ...filters, page: next }, signal)
+    if (signal.aborted) return
     if (response.code !== 0) throw new Error()
     rows.value = response.data.list
     total.value = response.data.total
     size.value = response.data.pageSize
     page.value = next
   } catch {
-    if (current !== generation) return
+    if (signal.aborted) return
     failed.value = true
     rows.value = []
     total.value = 0
   } finally {
-    if (current === generation) loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 function search() {
@@ -143,7 +118,14 @@ function trace(requestId) {
   search()
 }
 function reset() { trace('') }
-onMounted(reset)
+const route = useRoute()
+onBeforeUnmount(() => request?.abort())
+watch(() => route.query, () => {
+  const { requestId, account, instanceId } = route.query
+  if (typeof requestId === 'string' && requestId) return trace(requestId)
+  form.value = { action: '', result: '', account: Number(account) || undefined, instanceId: Number(instanceId) || undefined }
+  search()
+}, { immediate: true })
 </script>
 
 <style scoped>

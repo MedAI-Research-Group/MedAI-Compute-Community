@@ -2,7 +2,7 @@ import service from '@/utils/request'
 
 const url = '/instance/computeQuota'
 export const getQuota = signal => service({ url, method: 'get', params: { mine: true }, signal, quiet: true })
-export const listQuotas = () => service({ url, method: 'get' })
+export const listQuotas = signal => service({ url, method: 'get', signal, quiet: !!signal })
 export const updateQuota = (ownerId, limit) => service({ url, method: 'put', data: { ownerId, limit } })
 
 export function quotaFields(hasGPU) {

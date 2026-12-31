@@ -42,6 +42,16 @@ func (*InstanceApi) ResourceMoves(c *gin.Context) {
 	resourceResult(c, rows, err)
 }
 
+func (*InstanceApi) ResourceApprovals(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if !modelAdmin(c) {
+		response.NoPermission(c)
+		return
+	}
+	rows, err := resourceadmin.Approvals(c.Request.Context())
+	resourceResult(c, rows, err)
+}
+
 func (*InstanceApi) UpdateDataset(c *gin.Context) { updateResource(c, "dataset") }
 func (*InstanceApi) UpdateModel(c *gin.Context)   { updateResource(c, "model") }
 

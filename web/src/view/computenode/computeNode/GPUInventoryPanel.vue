@@ -1,11 +1,11 @@
 <template>
-  <el-button @click="open">GPU 核验</el-button>
+  <el-button @click="open()">GPU 核验</el-button>
   <el-drawer v-model="visible" title="本地 GPU 核验" size="min(1160px, 100vw)" append-to-body>
     <el-button :loading="busy" @click="refresh">重新核对</el-button>
     <p>按 UUID 独占分配。编号随驱动重排，单卡过期只影响该卡。节点暂停时，运行中的任务继续保留。</p>
     <el-alert v-if="failed" title="核对失败，请检查引擎连接后重试" type="error" :closable="false" />
-    <el-empty v-else-if="!busy && !nodes.length" description="暂无本地节点" />
-    <section v-for="node in nodes" :key="node.id">
+    <el-empty v-else-if="!busy && !shown.length" :description="selected ? '设备已不在本次清单中，请刷新' : '暂无本地节点'" />
+    <section v-for="node in shown" :key="node.id">
       <h3>{{ node.name }} · 可分配 {{ node.available }} / {{ node.count }} 张</h3>
       <el-alert v-if="node.reason" :title="node.reason" type="warning" :closable="false" />
       <el-table :data="node.cards || []" row-key="uuid" empty-text="暂无设备采样">
@@ -66,11 +66,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import service from '@/utils/request'
+import { gpuStates as labels } from '@/view/admin/management'
 
-const labels = { available: '可分配', paused: '已暂停申请', allocated: '已分配', reserved: '临时保留', external: '外部占用', unknown: '待核', unhealthy: '异常',
-  passed: '已通过', expired: '已过期', failed: '复验失败', checking: '复验中', unverified: '待验证', isolated: '已隔离' }
 const titles = { isolate: '隔离设备', verify: '单卡复验', release: '解除隔离' }
 const hints = {
   isolate: '停止新增分配，保留运行中的任务。解除隔离前需重新复验。',
@@ -84,6 +83,12 @@ const visible = ref(false)
 const busy = ref(false)
 const failed = ref(false)
 const nodes = ref([])
+const selected = ref()
+const emit = defineEmits(['changed'])
+defineExpose({ open })
+const shown = computed(() => selected.value ? nodes.value.filter(node => node.id === selected.value.nodeId)
+  .map(node => ({ ...node, cards: node.cards?.filter(c => c.uuid === selected.value.uuid) }))
+  .filter(node => node.cards?.length) : nodes.value)
 
 function select(node, card, action) {
   reason.value = ''
@@ -102,11 +107,13 @@ async function submit() {
     })
   } finally {
     busy.value = false
+    emit('changed')
     await refresh()
   }
 }
 
-function open() {
+function open(card) {
+  selected.value = card
   visible.value = true
   refresh()
 }

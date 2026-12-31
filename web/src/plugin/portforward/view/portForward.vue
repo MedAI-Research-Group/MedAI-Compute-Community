@@ -2,10 +2,13 @@
   <section class="medai-card forwards">
     <div class="heading">
       <div>
-        <h1>端口转发</h1>
+        <h1>网络与端口</h1>
         <p><code>{{ bindAddress || '—' }}</code> · TCP {{ firstPort }}–{{ lastPort }}</p>
       </div>
-      <el-button v-if="user.isAdmin" type="primary" :icon="Plus" @click="openForm()">新建规则</el-button>
+      <div>
+        <NetworkPolicy v-if="canViewPolicy" />
+        <el-button v-if="user.isAdmin" type="primary" :icon="Plus" @click="openForm()">新建规则</el-button>
+      </div>
     </div>
     <el-table v-loading="loading" :data="rules" row-key="ID" empty-text="暂无端口转发规则">
       <el-table-column label="公网地址" min-width="190">
@@ -50,6 +53,8 @@
 </template>
 
 <script setup>
+import NetworkPolicy from '@/view/hostSystem/NetworkPolicy.vue'
+import { useAccess } from '@/view/admin/useReports'
 import { Plus } from '@element-plus/icons-vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -62,6 +67,8 @@ import { getInstanceList } from '@/api/instance/instance'
 import { useUserStore } from '@/pinia/modules/user'
 
 const user = useUserStore()
+const allowed = useAccess()
+const canViewPolicy = computed(() => user.isAdmin && allowed('hostMonitor'))
 const firstPort = 19000
 const lastPort = 19049
 const bindAddress = ref('')

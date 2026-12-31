@@ -2,31 +2,30 @@
   <section aria-label="资源库" class="resources">
     <div class="bar">
       <h1 class="medai-page-title">资源库</h1>
-      <div v-if="canUpload" class="tools">
-        <router-link :to="{ name: 'transfers' }"><el-icon><Sort /></el-icon>传输中心</router-link>
-        <button class="primary" @click="openUpload()"><el-icon><Upload /></el-icon>上传{{ category?.label || '资源' }}</button>
+      <div v-if="canUpload || user.isAdmin" class="tools top-actions">
+        <router-link v-if="canUpload" :to="{ name: 'transfers' }"><el-icon><Sort /></el-icon>传输中心</router-link>
+        <ResourceApprovals v-if="user.isAdmin" ref="inbox" v-model:items="approvals" @changed="afterApproval" />
+        <button v-if="canUpload" class="primary" @click="openUpload()"><el-icon><Upload /></el-icon>上传{{ category?.label || '资源' }}</button>
       </div>
     </div>
-    <div class="bar">
+    <div class="bar scopes">
       <div class="medai-segments" role="group" aria-label="资源类型">
         <button v-for="option in types" :key="option.id" type="button" :aria-pressed="kind === option.id"
           @click="kind = option.id">{{ option.label }}</button>
       </div>
-      <div class="filters">
-        <el-input v-model.trim="search" :prefix-icon="Search" clearable :placeholder="user.isAdmin && kind !== 'models' ? '搜索名称或归属账号' : '搜索' + (category?.label || '资源') + '名称'" aria-label="搜索资源" />
-        <el-button class="refresh" :icon="RefreshRight" :loading="loading" aria-label="刷新资源" title="刷新资源" @click="load" />
-      </div>
-    </div>
-    <div class="bar scopes">
       <div class="scope-list" role="group" aria-label="可见范围">
         <button v-for="option in scopes" :key="option.id" :aria-pressed="visibility === option.id" @click="visibility = option.id">
           <el-icon v-if="option.id"><Lock v-if="option.id === 'private'" /><Globe v-else /></el-icon>
           {{ option.label }}<span aria-hidden="true">{{ counts[option.id] }}</span>
         </button>
       </div>
-      <select v-model="order" aria-label="排序">
-        <option value="recent">最近更新</option><option value="size">容量优先</option><option value="name">名称排序</option>
-      </select>
+      <div class="filters">
+        <el-input v-model.trim="search" :prefix-icon="Search" clearable :placeholder="user.isAdmin && kind !== 'models' ? '搜索名称或归属账号' : '搜索' + (category?.label || '资源') + '名称'" aria-label="搜索资源" />
+        <select v-model="order" aria-label="排序">
+          <option value="recent">最近更新</option><option value="size">容量优先</option><option value="name">名称排序</option>
+        </select>
+        <el-button class="refresh" :icon="RefreshRight" :loading="loading" aria-label="刷新资源" title="刷新资源" @click="refresh" />
+      </div>
     </div>
     <ResourceUpload v-if="upload && canUpload" :initial="upload" :types="types.filter(t => t.id)" @close="upload = null" />
     <div v-if="moveError" class="notice medai-card" role="alert">{{ moveError }}<el-button @click="load">重试</el-button></div>
@@ -46,14 +45,19 @@
           </div>
           <span class="size">{{ displayBytes(card.size) }}</span>
         </header>
-        <p v-if="card.ownerLabel">归属账号 {{ card.ownerLabel }}{{ card.otherOwner ? ' · 仅可查看基本信息' : '（我）' }}</p>
+        <div v-if="card.ownerLabel" class="owner">归属账号 {{ card.ownerLabel }}{{ card.otherOwner ? '' : '（我）' }}
+          <span v-if="card.otherOwner && !card.approval" title="仅可查看基本信息">仅查看</span>
+        </div>
         <p>{{ card.description || '暂无简介' }}</p>
         <p v-if="card.moveError" class="move-error" role="alert">转私有失败 · {{ card.moveError }}</p>
         <p v-else-if="card.moving" role="status">正在转为私有，完成后将自动刷新。</p>
         <footer>
           <span>{{ card.files.toLocaleString('en-US') }} 个文件 · {{ card.otherOwner ? card.versions.length + ' 个版本' : card.mounts + ' 挂载' }}</span>
           <div class="tools">
-            <ResourceActions :card="card" @changed="load" />
+            <ResourceActions v-if="!card.otherOwner" :card="card" @changed="load" />
+            <button v-if="card.approval" class="primary" @click="inbox.inspect(card.approval)">
+              {{ card.approval.status === 'failed' ? '处理发布失败' : '审批公开' }} {{ card.approval.version }}
+            </button>
             <button v-if="canUpload && !card.moving && !card.otherOwner" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
             <router-link class="mount" :to="canCreate && card.mount && !card.moving ? card.mount : card.details">
               {{ canCreate && card.mount && !card.moving ? '挂载创建' : '查看详情' }} <span aria-hidden="true">→</span>
@@ -71,18 +75,26 @@
 
 <script setup>
 import { Box, Coin, Lock, Plus, RefreshRight, Search, Sort, Upload, View as Globe } from '@element-plus/icons-vue'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { taskContext } from '../workbench/useTasks'
 import { getDatasetLibrary } from '@/api/instance/datasetLibrary'
 import { listModels } from '@/api/modelLibrary'
 import { getResourceMoves } from '@/api/resources'
 import { useUserStore } from '@/pinia/modules/user'
 import { flattenMenu } from '@/router/menu'
 import { displayBytes } from '@/utils/hostFormat'
-import { resourceCards, withMoveStatus } from './cards'
+import { resourceCards, withApprovals, withMoveStatus } from './cards'
 import ResourceActions from './ResourceActions.vue'
+import ResourceApprovals from './ResourceApprovals.vue'
 import ResourceUpload from './ResourceUpload.vue'
 
 const user = useUserStore()
+const tasks = inject(taskContext, null)
+function afterApproval() {
+  tasks?.refresh()
+  load()
+}
+defineExpose({ refresh })
 const allowed = computed(() => new Set(flattenMenu(user.menu).map(item => item.name)))
 const canCreate = computed(() => user.canCreateInstances && allowed.value.has('instance'))
 const canUpload = computed(() => allowed.value.has('transfers') && (user.isSelfServiceMember || user.isAdmin))
@@ -93,7 +105,13 @@ function openUpload(card) {
 const catalog = shallowRef([])
 const moves = shallowRef([])
 const moveError = ref('')
-const cards = computed(() => withMoveStatus(catalog.value, moves.value))
+const inbox = ref()
+const approvals = shallowRef([])
+const cards = computed(() => withApprovals(withMoveStatus(catalog.value, moves.value), approvals.value))
+function refresh() {
+  inbox.value?.refresh()
+  load()
+}
 const kind = ref('')
 const visibility = ref('')
 const search = ref('')
@@ -187,13 +205,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.resources { display: grid; gap: 18px; color: var(--medai-muted); }
+.resources { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; color: var(--medai-muted); }
 .resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .resource {
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding: clamp(18px, 2.45vw, 26px);
+  gap: 11px;
+  padding: clamp(16px, 2vw, 21px);
   font-size: 13px;
 }
 header, footer, .notice { display: flex; align-items: center; gap: 11px; }
@@ -204,13 +222,13 @@ header, footer, .notice { display: flex; align-items: center; gap: 11px; }
 .bar { justify-content: space-between; flex-wrap: wrap; }
 .tools { gap: 12px; font-size: 13px; }
 .tools a:not(.mount) { color: var(--medai-muted); }
-.tools button, .scope-list button, select { padding: 0; cursor: pointer; background: transparent; border: 0; color: inherit; }
-.tools .primary { background: #2365d9; color: white; border-radius: 8px; padding: 8px 14px; }
-.tools .append { color: var(--medai-primary); font-weight: 550; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }
+.tools button:not(.inbox), .scope-list button, select { padding: 0; cursor: pointer; background: transparent; border: 0; color: inherit; }
+.tools button.primary { background: var(--medai-action); color: var(--medai-action-text); border-radius: 8px; padding: 8px 14px; }
+.tools button.append { color: var(--medai-primary); font-weight: 550; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }
 .tools .append:hover { border-color: currentColor; background: color-mix(in srgb, currentColor 11%, transparent); }
 .scope-list button:hover { color: var(--medai-primary); }
-.scopes { border-bottom: 1px solid var(--medai-border); margin-top: -8px; font-size: 13px; }
-.scope-list { gap: 20px; }
+.scopes { justify-content: flex-start; gap: 10px 24px; font-size: 13px; }
+.scope-list { gap: 16px; }
 .scope-list button { padding: 9px 0; border-bottom: 2px solid transparent; }
 .scope-list button[aria-pressed=true] { color: var(--medai-primary); border-color: currentColor; font-weight: 600; }
 .scope-list span, .badge { background: var(--medai-secondary); padding: 1px 6px; border-radius: 5px; font-size: 11px; }
@@ -218,12 +236,14 @@ header, footer, .notice { display: flex; align-items: center; gap: 11px; }
 .badge { display: inline-flex; gap: 3px; margin-right: 3px; }
 .badge.public { color: #14765e; background: #e4f7f0; }
 select { background: var(--medai-surface); }
-.filters { min-width: 0; }
-.filters .el-input { width: 170px; max-width: 100%; min-width: 0; }
+.filters { min-width: 0; margin-left: auto; gap: 12px; }
+.filters .el-input { width: 226px; max-width: 100%; min-width: 0; }
 .filters .refresh { flex: none; width: 32px; padding: 0; }
 .mount { border-radius: 8px; padding: 8px 14px; font-size: 13px; }
 footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--medai-border); }
 .identity { min-width: 0; flex: 1; }
+.owner { display: flex; align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.owner span { border-radius: 5px; background: var(--medai-secondary); padding: 2px 6px; white-space: nowrap; font-size: 12px; }
 .identity > span, h2 a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 h2 { margin: 0; font-size: 17px; line-height: 1.5; }
 a { color: var(--medai-text); }
@@ -236,17 +256,21 @@ footer .tools { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; g
 footer a { border: 1px solid var(--medai-input); font-weight: 550; }
 footer a:hover { background: var(--medai-secondary); }
 a:hover { color: var(--medai-primary); }
+@media (max-width: 1100px) {
+  .filters { width: 100%; }
+  .filters .el-input { flex: 1; }
+}
 @media (max-width: 835px) {
   .resource-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 @media (max-width: 700px) {
-  .filters { width: 100%; }
+  .filters { gap: 8px; }
   .tools { gap: 8px; font-size: 12px; }
   .scope-list { gap: 12px; }
   .scope-list button { gap: 4px; }
-  .tools .primary { padding: 7px 10px; }
+  .top-actions { flex-wrap: wrap; }
+  .tools button.primary { padding: 7px 10px; }
   .scope-list .el-icon { display: none; }
-  .filters .el-input { flex: 1; }
   .resource { gap: 11px; }
   .size { font-size: 12px; }
   footer a { padding: 7px 12px; }

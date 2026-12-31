@@ -3,7 +3,7 @@
     <IdleActivity v-if="user.isSelfServiceMember" />
     <section class="overview" aria-labelledby="overview-title">
       <div>
-        <h1 id="overview-title" class="medai-page-title">算力总览 <span v-if="user.isMember" class="read-only">{{ user.isSelfServiceMember ? '自助成员' : '只读成员' }}</span></h1>
+        <h1 id="overview-title" class="medai-page-title">工作台 <span v-if="user.isMember" class="read-only">{{ user.isSelfServiceMember ? '自助成员' : '只读成员' }}</span></h1>
         <div v-if="metrics" class="summary">
           <span :class="['status-dot', { running: instances.runningCount > 0 }]"></span>
           <span><strong>{{ instances.runningCount }}</strong> / {{ instances.totalCount }} 个实例运行中</span>
@@ -17,6 +17,16 @@
       </div>
     </section>
 
+    <div v-if="tasks.enabled" class="overview-grid">
+      <Inbox compact />
+      <section class="medai-card shortcuts">
+        <h2>{{ user.isAdmin ? '平台管理' : '继续工作' }}</h2>
+        <button v-for="item in shortcuts" :key="item.name" type="button" @click="$router.push(item.to)">
+          <el-icon><component :is="item.icon" /></el-icon>
+          <span>{{ item.name }}</span><span aria-hidden="true">→</span>
+        </button>
+      </section>
+    </div>
     <DefineGpuPanel>
       <section class="medai-card card gpu-panel" aria-labelledby="status-title">
         <div class="card-heading gpu-heading">
@@ -156,12 +166,16 @@
 
 <script setup>
 import IdleActivity from '@/view/instance/instance/IdleActivity.vue'
-import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, inject, onMounted, onUnmounted, provide, ref, shallowRef } from 'vue'
 import GPUQueue from '@/view/instance/instance/GPUQueue.vue'
 import { getInstanceList } from '@/api/instance/instance'
 import { getSharing } from '@/api/instance/gpuSharing'
 import { createReusableTemplate, useIntersectionObserver } from '@vueuse/core'
-import { Coin, Cpu, DataBoard, Monitor, Odometer } from '@element-plus/icons-vue'
+import { Coin, Cpu, DataBoard, Monitor, Odometer, User, Box, FolderOpened, Checked } from '@element-plus/icons-vue'
+import { flattenMenu } from '@/router/menu'
+import { taskContext } from '../workbench/useTasks'
+import { diskUsage } from '../admin/management'
+import Inbox from '../workbench/Inbox.vue'
 import { ElMessage } from 'element-plus'
 import ComputeUsage from '@/components/ComputeUsage.vue'
 import { getQuota } from '@/api/instance/computeQuota'
@@ -178,6 +192,20 @@ import MemberContainers from './components/memberContainers.vue'
 const TrafficChart = defineAsyncComponent(() => import('./components/TrafficChart.vue'))
 const [DefineGpuPanel, GpuPanel] = createReusableTemplate()
 const user = useUserStore()
+const tasks = inject(taskContext)
+const shortcuts = computed(() => {
+  const allowed = new Set(flattenMenu(user.menu).map(page => page.name))
+  return (user.isAdmin ? [
+    { name: '待我审批', to: { name: 'inbox', query: { tab: 'review' } }, icon: Checked },
+    { name: '配额管理', to: { name: 'quotaAdmin' }, icon: User },
+    { name: 'GPU 管理', to: { name: 'gpuAdmin' }, icon: Cpu },
+    { name: '运维总览', to: { name: 'opsOverview' }, icon: Monitor }
+  ] : [
+    { name: '我的开发环境', to: { name: 'instance' }, icon: Box },
+    { name: 'GPU 排队进度', to: { name: 'capacity', query: { tool: 'queue' } }, icon: Cpu },
+    { name: '打开工作目录', to: { name: 'workDirectories' }, icon: FolderOpened }
+  ]).filter(item => allowed.has(item.to.name) && (!item.to.query?.tool || canQueue.value))
+})
 const canQueue = computed(() => user.canManageInstances || user.canCreateInstances)
 const queue = ref(null)
 const queueRows = ref([])
@@ -243,15 +271,13 @@ const gauges = computed(() => {
   const status = load?.loadPercent >= 90 ? '负载较高' : load?.loadPercent >= 65 ? '运行繁忙' : '运行流畅'
   const disks = ['/', '/data'].map((mount) => {
     const disk = sample?.disks?.find((entry) => entry.mount === mount)
-    const available = disk && !disk.unavailable
-    const allocation = includeReserved.value ? undefined : disk?.allocation
+    const usage = diskUsage(disk, includeReserved.value)
     const label = mount === '/' ? '系统盘 /' : '数据盘 /data'
-    const used = allocation?.actualUsedBytes ?? disk?.usedBytes
     return {
       label, kind: 'disk', disk, icon: Coin,
-      percent: available ? (allocation?.actualUsedPercent ?? disk.usedPercent) : undefined,
-      prefix: available ? (allocation ? '实际已用' : '主机已用') : '',
-      detail: available ? displayBytes(used) + ' / ' + displayBytes(disk.totalBytes) : '—'
+      percent: usage.percent,
+      prefix: usage.unavailable ? '' : usage.allocation ? '实际已用' : '主机已用',
+      detail: usage.unavailable ? '—' : displayBytes(usage.used) + ' / ' + displayBytes(disk.totalBytes)
     }
   })
   return [
@@ -337,7 +363,7 @@ async function verifyGPU({ controlNode: nodeId, controlKey, index, canVerify }) 
   try {
     const { code } = await service({
       url: '/instance/gpuInventory', method: 'post', timeout: 150_000,
-      data: { nodeId, controlKey, action: 'verify', reason: '算力总览手动复验显卡' }
+      data: { nodeId, controlKey, action: 'verify', reason: '工作台手动复验显卡' }
     })
     if (code === 0) ElMessage.success('GPU ' + index + ' 复验通过')
   } finally {
@@ -409,6 +435,17 @@ onUnmounted(() => {
 .read-only { display: inline-block; margin-left: 8px; padding: 2px 8px; border: 1px solid var(--medai-border); border-radius: 8px; color: var(--medai-muted); font-size: 12px; font-weight: 550; vertical-align: middle; }
 .dashboard { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
 .card { padding: 22px; }
+.overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(205px, 25%); gap: 18px; }
+.shortcuts { padding: 18px 20px; display: grid; align-content: start; gap: 3px; }
+.shortcuts h2 { margin-bottom: 6px; }
+.shortcuts button { display: flex; align-items: center; gap: 10px; padding: 7px 0; color: var(--medai-text); font-size: 13px; background: none; border: 0; cursor: pointer; }
+.shortcuts button:hover, .shortcuts .el-icon { color: var(--medai-primary); }
+.shortcuts span:last-child { margin-left: auto; color: var(--medai-muted); }
+@container (max-width: 840px) {
+  .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .shortcuts { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 14px; }
+  .shortcuts h2, .shortcuts span:last-child { display: none; }
+}
 .system-details { min-width: 0; }
 .system-details summary { cursor: pointer; font-weight: 600; }
 .system-details > .switcher { width: fit-content; margin-top: 14px; }

@@ -1,7 +1,7 @@
 <template>
   <section class="host-files">
     <header class="host-files-heading">
-      <h1>宿主机文件</h1>
+      <h1>主机文件</h1>
       <el-button v-if="user.isAdmin && sshTarget" @click="adminFilesOpen = true">整机文件管理</el-button>
     </header>
     <FileManager :writable="user.isAdmin" :bookmarks="bookmarks" initial-path="/data" />

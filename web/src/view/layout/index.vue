@@ -16,7 +16,7 @@
 
       <nav aria-label="快捷导航">
         <section v-for="section in sections" :key="section.title" class="nav-section">
-          <h2>{{ section.title }}</h2>
+          <h2 v-if="section.title">{{ section.title }}</h2>
           <template v-for="item in section.items" :key="item.name">
             <div v-if="item.children.length" class="nav-group">
               <button
@@ -87,12 +87,18 @@
           <span class="breadcrumb-divider" aria-hidden="true"></span>
           <span class="workspace-name">算力工作空间</span>
           <el-icon class="breadcrumb-chevron" aria-hidden="true"><ArrowRight /></el-icon>
-          <strong>{{ route.name === 'instance' ? '开发环境' : route.meta.title }}</strong>
+          <router-link v-if="['models', 'datasets'].includes(route.name)" class="parent-link" aria-label="返回资源目录" :to="{ name: 'resources' }">资源库 /</router-link>
+          <strong>{{ currentTitle }}</strong>
         </div>
         <div class="top-actions">
           <button type="button" class="search-trigger" aria-label="搜索页面" title="搜索页面" :aria-expanded="searchOpen" @click="openSearch">
             <el-icon><Search /></el-icon><span>搜索页面…</span><kbd>Ctrl K</kbd>
           </button>
+          <router-link v-if="tasks.enabled" class="inbox-link" :to="{ name: 'inbox' }" title="待办中心" aria-label="待办中心">
+            <el-icon><Checked /></el-icon><span>待办</span>
+            <b v-if="tasks.count || tasks.errors.length">{{ tasks.count || '!' }}</b>
+          </router-link>
+          <Notices v-if="tasks.enabled" :key="user.userInfo.ID" />
           <button
             type="button"
             class="icon-button"
@@ -105,8 +111,12 @@
         </div>
       </header>
       <main id="gva-base-load-dom" class="content">
+        <div v-if="liveReview" class="review-notice" role="status">本地审阅 · 显示当前账号的线上数据，保存、删除、审批和实例操作已禁用。</div>
         <h1 v-if="showHeading" class="medai-page-title default-heading">{{ route.meta.title }}</h1>
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <ResourceCatalog v-if="route.name === 'resources' || catalogDetail" ref="catalog" />
+          <component v-if="route.name !== 'resources'" :is="Component" v-bind="catalogDetail ? { catalogDetail: true } : {}" />
+        </router-view>
       </main>
     </div>
 
@@ -134,16 +144,18 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useEventListener, useMediaQuery, useStorage } from '@vueuse/core'
 import {
-  Box, Coin, Connection, Cpu, DataLine, Document, Files, Folder, FolderOpened, Grid, List, Odometer, Search, Setting, Switch, User
+  Box, Checked, Coin, Connection, Cpu, DataLine, Document, Files, Folder, FolderOpened, Grid, List, Odometer, Search, Setting, Switch, User
 } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import logo from '@/assets/medai-logo.png'
 import { useAppearanceStore } from '@/pinia/modules/appearance'
 import { useUserStore } from '@/pinia/modules/user'
-import { flattenMenu } from '@/router/menu'
+import { displayMenu, findPages, flattenMenu, menuSections } from '@/router/menu'
+import { provideTasks } from '@/view/workbench/useTasks'
+import Notices from '@/view/instance/instance/Notices.vue'
 import AccountMenu from './accountMenu.vue'
 
 const user = useUserStore()
@@ -160,37 +172,24 @@ const searchOpen = ref(false)
 const searchInput = ref(null)
 const searchQuery = ref('')
 
-const workspacePages = new Set(['dashboard', 'instance', 'workDirectories', 'resources', 'transfers'])
-const menuIcons = { Box, Coin, Connection, Cpu, DataLine, Document, Files, Folder, FolderOpened, Grid, List, Odometer, Setting, Switch, User }
+const tasks = provideTasks()
+const ResourceCatalog = defineAsyncComponent(() => import('../resources/index.vue'))
+const catalog = ref()
+const catalogDetail = ref(false)
+// Only an in-place visit from the catalog has a list to return to. Deep links still work on their own.
+watch(() => route.name, (name, from) => {
+  const returning = catalogDetail.value && name === 'resources'
+  catalogDetail.value = from === 'resources' && ['datasets', 'models'].includes(name) && !!route.query.versionId
+  if (returning) nextTick(() => catalog.value?.refresh())
+})
+const menuIcons = { Box, Checked, Coin, Connection, Cpu, DataLine, Document, Files, Folder, FolderOpened, Grid, List, Odometer, Setting, Switch, User }
 const pagesWithoutHeading = new Set(['computeNode', 'productSpec', 'imageRegistry', 'usersAccess'])
+const liveReview = import.meta.env.DEV && import.meta.env.MODE === 'review'
 const showHeading = computed(() => pagesWithoutHeading.has(route.name))
-const navigation = computed(() =>
-  (user.menu || [])
-    .filter((item) => !item.hidden)
-    .map(item => ({
-      ...item,
-      meta: item.name === 'instance' ? { ...item.meta, title: '开发环境' } : item.meta,
-      children: (item.children || []).filter(child => !child.hidden)
-    }))
-    .filter((item) => item.name !== 'hostSystem' || item.children.length > 0)
-)
-const sections = computed(() => {
-  const workspace = [...workspacePages].flatMap(name => {
-    const item = navigation.value.find(entry => entry.name === name)
-    if (!item) return []
-    return [item]
-  })
-  const others = navigation.value.filter(item => !workspacePages.has(item.name) && !['datasets', 'models'].includes(item.name))
-  return [
-    { title: '工作空间', items: workspace },
-    { title: '资源与系统', items: others }
-  ].filter(section => section.items.length)
-})
-const searchResults = computed(() => {
-  const query = searchQuery.value.toLowerCase()
-  return flattenMenu(navigation.value).filter(item => !item.children?.length &&
-    (item.meta.title.toLowerCase().includes(query) || (item.name === 'instance' && '实例管理'.includes(query))))
-})
+const navigation = computed(() => displayMenu(user.menu || []))
+const currentTitle = computed(() => flattenMenu(navigation.value).find(item => item.name === route.name)?.meta.title || route.meta.title)
+const sections = computed(() => menuSections(navigation.value))
+const searchResults = computed(() => findPages(navigation.value, searchQuery.value))
 
 function menuIcon(name) {
   if (name === 'Sort') return Switch
@@ -267,6 +266,7 @@ useEventListener(window, 'keydown', (event) => {
 </script>
 
 <style scoped>
+.review-notice { font-size: 13px; color: var(--medai-muted); margin-bottom: 16px; line-height: 1.6; }
 .shell {
   --sidebar-width: 248px;
   min-height: 100dvh;
@@ -414,6 +414,15 @@ useEventListener(window, 'keydown', (event) => {
 
 .content { min-width: 0; max-width: 1200px; margin-inline: auto; padding: 26px 28px 36px; }
 .default-heading { margin-bottom: 24px; }
+.parent-link { color: var(--medai-muted); white-space: nowrap; }
+.inbox-link { display: inline-flex; gap: 6px; align-items: center; padding: 5px 8px; border-radius: 7px; color: var(--medai-text); font-size: 13px; }
+.inbox-link:hover, .inbox-link.router-link-active { background: var(--medai-secondary); }
+.inbox-link .el-icon { font-size: 17px; }
+.inbox-link b { font-size: 11px; color: white; background: #c03943; border-radius: 12px; padding: 1px 6px; }
+@media (max-width: 740px) {
+  .inbox-link span, .parent-link { display: none; }
+  .inbox-link { gap: 2px; padding: 4px; }
+}
 
 @media (min-width: 621px) and (max-width: 1150px) {
   .shell:not(.sidebar-collapsed) { --sidebar-width: clamp(154px, 21.5vw, 230px); }

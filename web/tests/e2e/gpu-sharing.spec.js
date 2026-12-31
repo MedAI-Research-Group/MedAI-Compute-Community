@@ -16,7 +16,7 @@ test('按 UUID 批量配置贡献卡，先核对占用冲突，再确认完整�
     return ok(route, changes.length === 1 ? { conflicts: ['实例 #8 占用'] } : { token: 'review' })
   })
   await signIn(page)
-  await page.goto('/#/layout/computeNode')
+  await page.goto('/#/layout/gpuAdmin')
   await page.getByRole('button', { name: '显卡归属' }).click()
   const panel = page.getByRole('dialog', { name: '显卡归属' })
   await expect(panel).toContainText('解除预留')

@@ -16,6 +16,7 @@ func (s *InstanceRouter) InitDatasetLibrary(router *gin.RouterGroup) {
 	group.PUT("datasetLibrary", instanceApi.UpdateDataset)
 	group.GET("resourceOwners", instanceApi.ResourceOwners)
 	group.GET("resourceMoves", instanceApi.ResourceMoves)
+	group.GET("resourceApprovals", instanceApi.ResourceApprovals)
 	group.DELETE("datasetLibrary", instanceApi.DeleteDataset)
 	group.GET("datasetImpact", instanceApi.DatasetImpact)
 	group.POST("datasetReview", instanceApi.DatasetReview)
@@ -46,6 +47,7 @@ func (s *InstanceRouter) InitInstanceRouter(Router *gin.RouterGroup, PublicRoute
 			instanceRouterWithoutRecord.Handle(method, "idle", instanceApi.Idle)
 		}
 		instanceRouterWithoutRecord.GET("gpuInventory", instanceApi.GPUInventory)
+		instanceRouterWithoutRecord.GET("specCapacity", instanceApi.SpecCapacity)
 		instanceRouterWithoutRecord.GET("gpuOptions", instanceApi.GPUOptions)
 		instanceRouterWithoutRecord.POST("gpuInventory", instanceApi.GPUInventory)
 		instanceRouterWithoutRecord.POST("switchSpec", instanceApi.SwitchSpec)

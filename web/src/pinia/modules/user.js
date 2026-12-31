@@ -57,7 +57,7 @@ export const useUserStore = defineStore('user', () => {
   async function loadMenu() {
     const response = await asyncMenu()
     if (response.code !== 0) return false
-    menu.value = workspaceMenu(response.data.menus || [])
+    menu.value = workspaceMenu(response.data.menus || [], canUsePersonalTools.value, isAdmin.value)
     return true
   }
 

@@ -31,10 +31,9 @@
         <el-button v-if="userStore.canCreateInstances" @click="snapshots.list()">我的快照</el-button>
         <template v-if="userStore.canCreateInstances || userStore.canManageInstances">
           <GPUQueue ref="gpuQueue" :rows="ownInstances" @refresh="getTableData" />
-          <GPUGrant ref="grant" />
+          <GPUGrant ref="grant" @changed="tasks.refresh" />
           <GPUUsage />
           <MyGPUs v-if="sharing?.contributor" :report="sharing" @refresh="refreshSharing" />
-          <Notices />
         </template>
         <el-button v-if="canManageSSH" @click="sshKeysOpen = true">个人 SSH 公钥</el-button>
         <el-button v-if="personalView && userStore.isAdmin" @click="batchMode = !batchMode">
@@ -898,7 +897,6 @@ import TrainingResult from './TrainingResult.vue'
 import ExperimentArchive from './ExperimentArchive.vue'
 import SwitchSpec from './SwitchSpec.vue'
 import ShutdownPlan from './ShutdownPlan.vue'
-import Notices from './Notices.vue'
 import ImageVerification from '@/view/imageregistry/imageRegistry/ImageVerification.vue'
 import EnvironmentSnapshots from './EnvironmentSnapshots.vue'
 import { getWorkDirectories } from '@/api/workDirectories'
@@ -936,7 +934,8 @@ import { datasetMountPath } from '@/utils/datasetMount'
 
 import { formatDate, filterDataSource } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { provide, defineAsyncComponent, ref, reactive, computed, watch, onMounted, onDeactivated, onUnmounted, nextTick } from 'vue'
+import { inject, provide, defineAsyncComponent, ref, reactive, computed, watch, onMounted, onDeactivated, onUnmounted, nextTick } from 'vue'
+import { taskContext } from '@/view/workbench/useTasks'
 import { useAppStore, useUserStore } from "@/pinia"
 import { useRoute, useRouter } from "vue-router"
 import { copyText } from "@/utils/copyText"
@@ -952,6 +951,7 @@ defineOptions({
 const btnLoading = ref(false)
 const appStore = useAppStore()
 const userStore = useUserStore()
+const tasks = inject(taskContext)
 const instanceScope = ref('mine')
 const EnvironmentInventory = defineAsyncComponent(() => import('./EnvironmentInventory.vue'))
 const inventoryOpen = computed(() => userStore.canUsePersonalTools && route.query.inventory === '1')

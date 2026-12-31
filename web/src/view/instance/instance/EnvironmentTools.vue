@@ -15,6 +15,7 @@
       <el-button @click="$emit('ssh', row)">SSH连接</el-button>
       <RemoteSSH :row="row" @files="$emit('files', row)" @ssh="$emit('ssh', row)" @terminal="$emit('terminal', row)" />
       <el-button :disabled="!row.containerId || !running" @click="$emit('terminal', row)">网页终端</el-button>
+      <Jupyter v-if="row.containerId" :row="row" />
     </ActionMenu>
     <el-button v-if="owned" :icon="FolderOpened" :disabled="!row.hasWorkspace" @click="$emit('files', row)">文件</el-button>
     <SwitchSpec v-if="!detail && owned && user.canManageInstances && row.containerId"
@@ -41,6 +42,7 @@ import SwitchSpec from './SwitchSpec.vue'
 import { useUserStore } from '@/pinia'
 import Training from './Training.vue'
 import RemoteSSH from './RemoteSSH.vue'
+import Jupyter from './Jupyter.vue'
 
 const props = defineProps({ row: { type: Object, required: true }, detail: Boolean })
 defineEmits(['files', 'terminal', 'logs', 'ssh', 'refresh'])

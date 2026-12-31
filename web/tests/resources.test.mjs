@@ -1,7 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { workspaceMenu } from '../src/router/menu.js'
-import { managementOptions, resourceCards, resourceChange, withMoveStatus } from '../src/view/resources/cards.js'
+import { managementOptions, resourceCards, resourceChange, withApprovals, withMoveStatus } from '../src/view/resources/cards.js'
+
+test('only the matching private resource links to its oldest outstanding publication request', () => {
+  const cards = ['datasets:private:8', 'datasets:public:8', 'models:private:8', 'datasets:private:9'].map(key => ({ key }))
+  const requests = [
+    { kind: 'transfer', resourceId: 8, id: 1 },
+    { kind: 'dataset', resourceId: 8, id: 2, version: 'v1' },
+    { kind: 'dataset', resourceId: 8, id: 3, version: 'v3' },
+    { kind: 'model', resourceId: 8, id: 2, version: 'v2' }
+  ]
+  assert.deepEqual(withApprovals(cards, requests).map(card => card.approval),
+    [requests[1], undefined, requests[3], undefined])
+  assert.equal(withApprovals(cards, requests.slice(2))[0].approval.version, 'v3')
+  assert.equal(withApprovals(cards, [])[0].approval, undefined)
+})
 
 test('only visible library permissions add a single resource page', () => {
   const hidden = [{ name: 'datasets', hidden: true }, { hidden: true, children: [{ name: 'models' }] }]

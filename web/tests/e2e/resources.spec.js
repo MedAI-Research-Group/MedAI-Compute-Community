@@ -1,5 +1,80 @@
 import { expect, signIn, test } from './fixtures.js'
 
+test('资源审批汇总三类待办，卡片可直接审批指定数据集，处理后更新数量', async ({ page }) => {
+  const reply = (route, data) => route.fulfill({ json: { code: 0, data } })
+  const common = { id: 19, owner: 'member1', status: 'pending', submitted: '2026-01-02T00:00:00Z' }
+  const items = [
+    { ...common, kind: 'dataset', resourceId: 8, name: '影像样本', version: 'v1' },
+    { ...common, kind: 'model', resourceId: 9, name: '分割模型', version: 'v2' },
+    { ...common, kind: 'transfer', name: '上传标注' }
+  ]
+  const dataset = { id: 8, name: '影像样本', otherOwner: true, ownerLabel: 'member1', versions: [{ id: 11, number: 1 }] }
+  const review = { ...items[0], datasetId: 8, versionId: 11, number: 1 }
+  await page.route('**/api/instance/resourceApprovals', route => reply(route, items))
+  await page.route('**/api/instance/datasetLibrary?visibility=private', route => reply(route, { datasets: [dataset] }))
+  await page.route('**/api/instance/datasetLibrary?visibility=public', route => reply(route, { datasets: [], reviews: [review] }))
+  await page.route('**/api/models/reviews', route => reply(route, [items.find(item => item.kind === 'model'),
+    { ...common, id: 29, name: '其他模型', version: 'v3' }]))
+  await page.route('**/api/instance/transfers*', route => {
+    const job = { ...common, kind: 'dataset', state: 'pending', name: '上传标注', version: '1', source: 'local' }
+    return reply(route, new URL(route.request().url()).searchParams.has('id') ? job : { jobs: [job] })
+  })
+  let decision
+  await page.route('**/api/instance/datasetReview', route => {
+    decision = route.request().postDataJSON()
+    items.shift()
+    review.status = 'publishing'
+    return reply(route, review)
+  })
+  await signIn(page)
+  await expect(page.getByRole('button', { name: '去审批 影像样本' })).toBeVisible()
+  await page.getByRole('link', { name: '待办中心' }).click()
+  await expect(page.getByRole('button', { name: /待我审批/ })).toContainText('3')
+  await page.getByRole('button', { name: '去审批 影像样本' }).click()
+  const approval = page.getByRole('dialog', { name: '公开审核' })
+  await expect(approval).toContainText('影像样本')
+  await page.keyboard.press('Escape')
+  await expect(approval).toBeHidden()
+  await page.getByRole('link', { name: '资源库' }).click()
+  const inbox = page.getByRole('button', { name: /资源审批/ })
+  await expect(inbox).toContainText('3')
+  await page.getByRole('button', { name: '审批公开 v1' }).click()
+  const dialog = page.getByRole('dialog', { name: '公开审核' })
+  await expect(dialog).toContainText('影像样本 v1')
+  await dialog.getByRole('button', { name: '批准并发布' }).click()
+  await expect.poll(() => decision).toMatchObject({ id: 19, action: 'approve', background: true })
+  await expect(inbox).toContainText('2')
+  await expect(page.getByRole('button', { name: '审批公开 v1' })).toHaveCount(0)
+  await inbox.click()
+  const queue = page.getByRole('dialog', { name: '资源审批' })
+  await queue.getByRole('button', { name: '模型公开' }).click()
+  await queue.getByRole('button', { name: '去审批' }).click()
+  const model = page.getByRole('dialog', { name: '审核公开申请' })
+  await expect(model).toContainText('分割模型')
+  await expect(model).not.toContainText('其他模型')
+  await page.keyboard.press('Escape')
+  await expect(model).toHaveCount(0)
+  await queue.getByRole('button', { name: '上传与传输' }).click()
+  await queue.getByRole('button', { name: '去审批' }).click()
+  await expect(page.getByRole('button', { name: '批准', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '返回资源审批' }).click()
+  await expect(queue).toContainText('上传标注')
+})
+
+test('没有待办时仍保留审批入口，读取失败时可以重试', async ({ page }) => {
+  let failed = true
+  await page.route('**/api/instance/resourceApprovals', route =>
+    route.fulfill({ json: failed ? { code: 7 } : { code: 0, data: [] } }))
+  await signIn(page)
+  await page.getByRole('link', { name: '资源库' }).click()
+  await page.getByRole('button', { name: /资源审批/ }).click()
+  const queue = page.getByRole('dialog', { name: '资源审批' })
+  await expect(queue.getByRole('alert')).toContainText('审批列表读取失败')
+  failed = false
+  await queue.getByRole('button', { name: '刷新审批' }).click()
+  await expect(queue).toContainText('暂无待处理的申请')
+})
+
 test.describe('资源归属', () => {
   test.use({ role: 'admin' })
   test('管理员可按账号查看他人的私有数据集及历史版本，无法操作文件', async ({ page }) => {
@@ -66,11 +141,12 @@ for (const role of ['member', 'legacy']) test.describe(role, () => {
       json: { code: 0, data: { datasets: [{ id: 5, name: '影像样本', versions: [version] }] } }
     }))
     await page.route('**/api/models', route => route.fulfill({
-      json: { code: 0, data: [{ id: 5, name: '分割网络', visibility: 'private', versions: [{ id: 31, version: 'v3' }] }] }
+      json: { code: 0, data: [{ id: 5, name: '分割网络', visibility: 'private', versions: [{ id: 31, version: 'v3', files: [], instances: [], size: 0 }] }] }
     }))
     await signIn(page)
     await page.getByRole('link', { name: '资源库' }).click()
     const cards = page.getByRole('region', { name: '资源库' })
+    await expect(cards.getByRole('button', { name: /资源审批/ })).toHaveCount(0)
     await expect(cards.getByRole('article')).toHaveCount(2)
     await expect(cards.getByRole('link', { name: '影像样本' })).toHaveAttribute('href', '#/layout/datasets?versionId=91')
     await expect(cards.getByRole('link', { name: '分割网络' })).toHaveAttribute('href', '#/layout/models?versionId=31')
@@ -96,6 +172,14 @@ for (const role of ['member', 'legacy']) test.describe(role, () => {
     await expect(categoryLink).toHaveCount(0)
     await expect(cards.getByRole('button', { name: '追加文件' })).toHaveCount(role === 'member' ? 1 : 0)
     await cards.getByRole('button', { name: '刷新资源' }).click()
+    await expect(cards.getByRole('article')).toHaveCount(1)
+    await expect(cards.getByRole('link', { name: '分割网络' })).toBeVisible()
+    await cards.getByRole('link', { name: '分割网络' }).click()
+    const details = page.getByRole('dialog', { name: '模型详情' })
+    await expect(details).toContainText('分割网络')
+    await page.keyboard.press('Escape')
+    await expect(details).toBeHidden()
+    await expect(page).toHaveURL(/#\/layout\/resources$/)
     await expect(cards.getByRole('article')).toHaveCount(1)
     await expect(cards.getByRole('link', { name: '分割网络' })).toBeVisible()
     expect(await page.evaluate(() => document.body.scrollWidth)).toBe(390)
@@ -127,6 +211,7 @@ test.describe('成员追加文件', () => {
     }))
     const submissions = []
     await page.route('**/api/instance/transfers', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { code: 0, data: { jobs: [] } } })
       submissions.push(route.request().postDataJSON())
       await route.fulfill({ json: { code: 7, msg: '测试保留表单' } })
     })
