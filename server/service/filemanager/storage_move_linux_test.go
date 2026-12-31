@@ -9,6 +9,38 @@ import (
 	"testing"
 )
 
+func TestStoredPublicProjectionFailsClosed(t *testing.T) {
+	t.Setenv("EVAL_DATASETS_ROOT", t.TempDir())
+	t.Setenv("MEDAI_DATASET_SSD", "0")
+	s, err := OpenDatasets(instance.DatasetPublic, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.root.Mkdir("registered", 0700); err != nil {
+		t.Fatal(err)
+	}
+	want, err := s.openPinned("registered")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer want.Close()
+	if err := os.Symlink("registered", filepath.Join(s.LibraryRoot(), "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"registered", "link", ".", "../registered"} {
+		if f, err := s.readOnlyProjection(name, want); err == nil {
+			f.Close()
+			t.Fatalf("accepted writable or indirect mount %q", name)
+		}
+	}
+	v := instance.DatasetVersion{ID: 1, Visibility: instance.DatasetPublic, InPlacePath: "registered", Storage: "ssd"}
+	if f, err := s.storedPublicProjection(v); err == nil {
+		f.Close()
+		t.Fatal("offline SSD fell through to old public directory")
+	}
+}
+
 func TestStorageMove(t *testing.T) {
 	src, dir := versionFixture(t)
 	if err := os.WriteFile(filepath.Join(dir, "a/item"), []byte("abc"), 0600); err != nil {

@@ -382,6 +382,7 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 		if err != nil || normalized == "." || scope.allowed(normalized) != nil {
 			return fail("数据集路径无效")
 		}
+		var projection *instance.DatasetVersion
 		if visibility != instance.DatasetLegacy && strings.HasPrefix(normalized, "@v/") && !unversioned[raw] {
 			if version.ID == 0 {
 				return fail("数据集版本不可用")
@@ -395,9 +396,16 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 			}
 		} else if visibility == instance.DatasetPublic && os.Getenv("MEDAI_DATASET_SSD") == "1" {
 			top, _, _ := strings.Cut(normalized, "/")
-			var n int64
-			if global.GVA_DB.Model(&instance.DatasetVersion{}).Where("in_place_path = ? AND (storage_move <> '' OR storage = 'ssd')", top).Count(&n).Error != nil || n != 0 {
+			var moved []instance.DatasetVersion
+			if global.GVA_DB.Select("id", "visibility", "owner_id", "in_place_path", "storage", "storage_move").
+				Where("in_place_path = ? AND (storage_move <> '' OR storage = 'ssd')", top).Limit(2).Find(&moved).Error != nil {
 				return fail("请从资源库按版本挂载数据集")
+			}
+			if len(moved) > 0 {
+				if len(moved) != 1 || !unversioned[raw] || raw != "public:"+top || storedSources[raw] != filepath.Join(scope.datasetPath, top) {
+					return fail("请从资源库按版本挂载数据集")
+				}
+				projection = &moved[0]
 			}
 		}
 		name = normalized
@@ -405,9 +413,17 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 		if _, exists := selected[key]; exists {
 			continue
 		}
-		dir, err := scope.openPinned(name)
-		if err != nil {
-			return fail("数据集目录不可访问")
+		var dir *os.File
+		if projection != nil {
+			dir, err = scope.storedPublicProjection(*projection)
+			if err != nil {
+				return fail("原有数据集只读挂载与 SSD 版本不一致")
+			}
+		} else {
+			dir, err = scope.openPinned(name)
+			if err != nil {
+				return fail("数据集目录不可访问")
+			}
 		}
 		info, err := dir.Stat()
 		readable := canAccess(dir, unix.R_OK|unix.X_OK)
