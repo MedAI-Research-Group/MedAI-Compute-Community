@@ -30,7 +30,7 @@ try {
     await page.getByRole('button', { name: '登录工作台' }).click()
   }
   await expect(page).toHaveURL(/#\/layout\/dashboard$/)
-  await expect(page.getByRole('heading', { name: /算力总览/ })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: /^工作台/ })).toBeVisible()
   const current = await page.evaluate(async () => {
     const res = await fetch('/api/user/getUserInfo')
     const { data } = await res.json()

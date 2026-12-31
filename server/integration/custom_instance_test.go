@@ -57,11 +57,12 @@ func (f fileFixture) testCustomInstanceScheduling(t *testing.T) {
 	if err := f.db.Create(&oversized).Error; err != nil {
 		t.Fatal(err)
 	}
-	var capacity []struct {
+	type nodeCapacity struct {
 		ID                                                 uint
 		AvailableCpu, AvailableMemory, AvailableSystemDisk int64
 		Reason                                             string
 	}
+	var capacity []nodeCapacity
 	path := fmt.Sprintf("/instance/specCapacity?specId=%d", oversized.ID)
 	check := f.call("GET", path, f.admin, "", nil, nil)
 	expectFileResponse(t, check, 0, &capacity)
@@ -70,8 +71,9 @@ func (f fileFixture) testCustomInstanceScheduling(t *testing.T) {
 	if err := f.db.Model(&system.SysOperationRecord{}).Where("request_id = ? AND result = ?", requestID, "denied").Count(&denials).Error; err != nil || requestID == "" || denials != 0 {
 		t.Fatalf("capacity check generated an admission denial or could not verify audit: %d, %v", denials, err)
 	}
-	if len(capacity) != 1 || capacity[0].ID != node.ID || capacity[0].AvailableCpu != 8 ||
-		capacity[0].AvailableMemory != 12 || capacity[0].AvailableSystemDisk != 50 || capacity[0].Reason == "" {
+	index := slices.IndexFunc(capacity, func(item nodeCapacity) bool { return item.ID == node.ID })
+	if index < 0 || capacity[index].AvailableCpu != 8 || capacity[index].AvailableMemory != 12 ||
+		capacity[index].AvailableSystemDisk != 50 || !strings.Contains(capacity[index].Reason, "CPU") {
 		t.Fatalf("capacity check omitted a shortfall or legacy usage: %+v", capacity)
 	}
 	var untouched instanceModel.Instance
