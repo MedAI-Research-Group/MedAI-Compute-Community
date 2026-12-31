@@ -54,7 +54,7 @@ func (*InstanceApi) DatasetDuplicates(c *gin.Context) {
 		resourceResult(c, status, err)
 		return
 	}
-	var in struct{ Action, ID, Confirmation string }
+	var in resourceadmin.DuplicateRequest
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if c.ShouldBindJSON(&in) != nil || (in.Action != "scan" && in.Action != "clean") {
 		c.Set("operationFailed", true)
@@ -62,7 +62,7 @@ func (*InstanceApi) DatasetDuplicates(c *gin.Context) {
 		return
 	}
 	c.Set("datasetDecision", in.Action)
-	err := resourceadmin.QueueDuplicates(ctx, actor, in.Action, in.ID, in.Confirmation)
+	err := resourceadmin.QueueDuplicates(ctx, actor, in)
 	if err != nil {
 		c.Set("operationFailed", true)
 	}

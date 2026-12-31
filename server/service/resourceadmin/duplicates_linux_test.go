@@ -22,7 +22,7 @@ func TestDuplicateProtectionAndCleanup(t *testing.T) {
 	if _, err := Duplicates(ctx, 2); !errors.Is(err, ErrDenied) {
 		t.Fatal("member read", err)
 	}
-	if err := QueueDuplicates(ctx, 2, "scan", "", ""); !errors.Is(err, ErrDenied) {
+	if err := QueueDuplicates(ctx, 2, DuplicateRequest{Action: "scan"}); !errors.Is(err, ErrDenied) {
 		t.Fatal("member scan", err)
 	}
 	newer := model.DatasetVersion{ID: 8, DatasetID: 5, Number: 2, Visibility: model.DatasetPublic, Size: 3, FileCount: 1}
@@ -93,15 +93,24 @@ func TestDuplicateProtectionAndCleanup(t *testing.T) {
 		}
 		return r
 	}
+	clean := func(id, name string) error {
+		return QueueDuplicates(ctx, 1, DuplicateRequest{Action: "clean", ID: id, Confirmation: name})
+	}
 	save(time.Now().Add(-8 * 24 * time.Hour))
-	if QueueDuplicates(ctx, 1, "clean", item.ID, item.Name) == nil {
+	if clean(item.ID, item.Name) == nil {
 		t.Fatal("expired")
 	}
+	s.Plans[0].Archive = "old"
 	save(time.Now())
-	if QueueDuplicates(ctx, 1, "clean", item.ID, "wrong") == nil || QueueDuplicates(ctx, 1, "clean", "unknown", item.Name) == nil {
+	if clean(item.ID, item.Name) == nil {
+		t.Fatal("missing offline acknowledgement")
+	}
+	s.Plans[0].Archive = ""
+	save(time.Now())
+	if clean(item.ID, "wrong") == nil || clean("unknown", item.Name) == nil {
 		t.Fatal("stale confirmation")
 	}
-	if err := QueueDuplicates(ctx, 1, "clean", item.ID, item.Name); err != nil {
+	if err := clean(item.ID, item.Name); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -124,7 +133,7 @@ func TestDuplicateProtectionAndCleanup(t *testing.T) {
 	if b, err := os.ReadFile(keep); err != nil || string(b) != "abc" {
 		t.Fatal("keep", err)
 	}
-	if QueueDuplicates(ctx, 1, "clean", item.ID, item.Name) == nil {
+	if clean(item.ID, item.Name) == nil {
 		t.Fatal("replay")
 	}
 }
@@ -153,6 +162,31 @@ func TestDuplicateSchedule(t *testing.T) {
 		}
 		if status.Running == "" {
 			if status.Failure == "" || status.Notice != "" {
+				t.Fatal(status)
+			}
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	// A missed schedule only enqueues a new scan, never a cleanup.
+	if err := db.Model(&DuplicateScan{}).Where("id=1").Update("next", time.Now().Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	done = make(chan struct{})
+	go func() { runDuplicateSchedule(ctx); close(done) }()
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		status, e := Duplicates(t.Context(), 1)
+		if e != nil || time.Now().After(deadline) {
+			t.Fatal(status, e)
+		}
+		if status.ScannedAt != nil && status.Running == "" {
+			if status.Failure != "" || status.Notice != "" || status.Checked != 1 || !status.Next.After(time.Now()) {
 				t.Fatal(status)
 			}
 			break

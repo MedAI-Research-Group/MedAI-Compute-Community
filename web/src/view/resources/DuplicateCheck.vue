@@ -47,7 +47,9 @@
                 <strong>将永久删除 {{ item.name }}（{{ disk(item.disk) }}）</strong>
                 <p v-if="item.lastVersion">这是该数据集的最后一个版本，资源卡片也会被移除。</p>
                 <p>保留 {{ item.keep }}（{{ disk(item.keepDisk) }}）。如文件或引用发生变化，清理会停止。</p>
-                <el-checkbox v-if="item.kind === 'history'" v-model="offline">已确认平台外没有程序使用或写入此目录</el-checkbox>
+                <label v-if="item.kind === 'history'" class="consent">
+                  <input v-model="offline" type="checkbox">已确认平台外没有程序使用或写入此目录
+                </label>
                 <el-input v-model="confirmation" aria-label="输入待清理名称" :placeholder="'请输入完整名称 ' + item.name" autocomplete="off" />
                 <footer>
                   <el-button :disabled="sending" @click="select('')">取消</el-button>
@@ -114,7 +116,9 @@ async function submit(action) {
   if (busy.value) return
   sending.value = true
   try {
-    const res = await requestDuplicateTask(action === 'scan' ? { action } : { action, id: selected.value, confirmation: confirmation.value })
+    const res = await requestDuplicateTask(action === 'scan' ? { action } : {
+      action, id: selected.value, confirmation: confirmation.value, offline: offline.value
+    })
     if (res.code !== 0) throw new Error(res.msg || '操作失败，请重新读取')
     cleaning = action === 'clean'
     select('')
@@ -149,7 +153,8 @@ article { margin-top: 12px; padding: 12px 16px; border: 1px solid var(--medai-bo
 .amount p { font-weight: 400; }
 .confirm { background: var(--el-color-danger-light-9); border-radius: 8px; padding: 12px; margin-top: 8px; }
 .confirm strong, [role=alert] { color: var(--el-color-danger); }
-.confirm .el-checkbox { white-space: normal; height: auto; padding-block: 5px; }
+.consent { display: flex; align-items: center; gap: 8px; cursor: pointer; padding-block: 8px; }
+.consent input { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--medai-primary); }
 footer { margin-top: 10px; justify-content: flex-end; }
 @media(max-width: 540px) {
   header, .line { flex-wrap: wrap; gap: 4px; }

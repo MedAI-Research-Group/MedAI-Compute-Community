@@ -70,16 +70,25 @@ func Duplicates(ctx context.Context, actor uint) (DuplicateStatus, error) {
 	}
 	return DuplicateStatus{data.Report, row.Next, row.Running, duplicateProgress.Load(), row.Failure, row.Notice}, nil
 }
-func QueueDuplicates(ctx context.Context, actor uint, action, id, confirmation string) error {
+
+type DuplicateRequest struct {
+	Action       string `json:"action"`
+	ID           string `json:"id"`
+	Confirmation string `json:"confirmation"`
+	Offline      bool   `json:"offline"`
+}
+
+func QueueDuplicates(ctx context.Context, actor uint, in DuplicateRequest) error {
 	if !allowed(global.GVA_DB.WithContext(ctx), actor, true) {
 		return ErrDenied
 	}
-	if action != "scan" && action != "clean" {
+	if in.Action != "scan" && in.Action != "clean" {
 		return errChanged
 	}
-	return queueCheck(ctx, actor, action, id, confirmation)
+	return queueCheck(ctx, actor, in)
 }
-func queueCheck(ctx context.Context, actor uint, action, id, confirmation string) error {
+func queueCheck(ctx context.Context, actor uint, in DuplicateRequest) error {
+	action, id, confirmation := in.Action, in.ID, in.Confirmation
 	duplicateLock.Lock()
 	defer duplicateLock.Unlock()
 	db := global.GVA_DB.WithContext(ctx)
@@ -100,6 +109,9 @@ func queueCheck(ctx context.Context, actor uint, action, id, confirmation string
 		}
 		if actor == 0 || id == "" || plan.Item.ID != id || confirmation != plan.Item.Name || plan.Item.Blocked != "" || data.Report.ScannedAt == nil || time.Since(*data.Report.ScannedAt) > 7*24*time.Hour {
 			return Message("确认信息不符或结果已过期，请重新检测")
+		}
+		if plan.Archive != "" && !in.Offline {
+			return Message("请确认平台外没有程序使用或写入此目录")
 		}
 	} else {
 		if actor == 0 && row.Next.After(time.Now()) {
@@ -211,7 +223,7 @@ func runDuplicateSchedule(ctx context.Context) {
 	for ctx.Err() == nil {
 		var r DuplicateScan
 		if db.Select("id", "next", "running").Where("id=1").Limit(1).Find(&r).Error == nil && r.ID != 0 && r.Running == "" && !r.Next.After(time.Now()) {
-			_ = queueCheck(ctx, 0, "scan", "", "")
+			_ = queueCheck(ctx, 0, DuplicateRequest{Action: "scan"})
 		}
 		select {
 		case <-ctx.Done():
