@@ -1,9 +1,13 @@
 
 <template>
-  <div>
+  <EnvironmentInventory v-if="inventoryOpen" :key="userStore.userInfo.ID" @back="router.replace({ path: route.path, query: { ...route.query, inventory: undefined } })" />
+  <div v-show="!inventoryOpen">
     <header class="environment-header">
       <h1 class="medai-page-title">{{ personalView ? '开发环境' : '实例管理' }}</h1>
-      <el-button v-if="userStore.canCreateInstances" type="primary" :icon="Plus" @click="openCreateDialog">新建实例</el-button>
+      <div>
+        <el-button v-if="userStore.canUsePersonalTools" @click="router.push({ path: route.path, query: { ...route.query, inventory: '1' } })">环境管理</el-button>
+        <el-button v-if="userStore.canCreateInstances" type="primary" :icon="Plus" @click="openCreateDialog">新建实例</el-button>
+      </div>
     </header>
     <el-tabs class="page-tabs" v-if="userStore.isAdmin" v-model="instanceScope">
       <el-tab-pane label="我的实例" name="mine" />
@@ -949,6 +953,8 @@ const btnLoading = ref(false)
 const appStore = useAppStore()
 const userStore = useUserStore()
 const instanceScope = ref('mine')
+const EnvironmentInventory = defineAsyncComponent(() => import('./EnvironmentInventory.vue'))
+const inventoryOpen = computed(() => userStore.canUsePersonalTools && route.query.inventory === '1')
 const allInstances = computed(() => userStore.isAdmin && instanceScope.value === 'all')
 const personalView = computed(() => !allInstances.value)
 const personalParams = () => userStore.isAdmin ? { mine: true } : undefined

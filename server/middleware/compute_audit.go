@@ -18,6 +18,7 @@ import (
 )
 
 var computeActions = map[string]string{
+	"/instance/environmentInventory": "environment.inspect",
 	"/instance/idleStop":             "idle.stop",
 	"/productSpec/updateProductSpec": "spec.update",
 	"/instance/createInstance":       "instance.create",

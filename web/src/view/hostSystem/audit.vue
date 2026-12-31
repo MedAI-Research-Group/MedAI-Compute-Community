@@ -56,7 +56,7 @@ import { onMounted, ref } from 'vue'
 import { listComputeAudit } from '../../api/hostSystem'
 
 const actions = {
-  'dependencies.export': '导出依赖清单', 'snapshot.save': '保存环境快照', 'snapshot.restore': '恢复环境快照', 'snapshot.delete': '删除环境快照',
+  'environment.inspect': '查看环境清单', 'dependencies.export': '导出依赖清单', 'snapshot.save': '保存环境快照', 'snapshot.restore': '恢复环境快照', 'snapshot.delete': '删除环境快照',
   'quota.update': '变更配额', 'storage.copy': '持久副本写入', 'spec.update': '变更产品规格', 'instance.create': '创建实例', 'instance.update': '更新实例或规格', 'instance.delete': '删除实例',
   'instance.start': '启动实例', 'instance.stop': '停止实例', 'instance.restart': '重启实例',
   'credential.register': '登记公钥', 'credential.revoke': '撤销公钥',

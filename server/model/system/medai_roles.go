@@ -71,6 +71,7 @@ func MedAIReadOnlyAPIs() [21][2]string {
 // MemberContainerAPIs also require a current SSO grant and ownership.
 func MemberContainerAPIs() [][2]string {
 	return [][2]string{
+		{"GET", "/instance/environmentInventory"},
 		{"GET", "/instance/transfers"},
 		{"POST", "/instance/transfers"},
 		{"PUT", "/instance/transfers"},

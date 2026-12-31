@@ -85,6 +85,9 @@ func reconcileMedAIReadOnlyRoles(tx *gorm.DB) error {
 	if err := tx.Create(&rules).Error; err != nil {
 		return err
 	}
+	if err := ensureMedAIAPI(tx, system.SysApi{Path: "/instance/environmentInventory", Method: "GET", ApiGroup: apiGroups["instance"], Description: "查看环境清单"}, false); err != nil {
+		return err
+	}
 	if err := ensureMedAIAPI(tx, system.SysApi{Path: "/instance/dependencies", Method: "POST", ApiGroup: apiGroups["instance"], Description: "导出环境依赖"}, false); err != nil {
 		return err
 	}

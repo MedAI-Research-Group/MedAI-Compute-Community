@@ -99,18 +99,33 @@ func checkReport(v imageregistry.Verification, nodeID uint) error {
 
 // ImageOptions exposes no administrator notes or private registry fields.
 func ImageOptions(ctx context.Context) ([]map[string]any, error) {
+	rows, err := PublishedImages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	options := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		options = append(options, map[string]any{"label": row.Name, "value": row.ID, "supportMemorySplit": row.SupportMemorySplit, "verification": row.Verification})
+	}
+	return options, nil
+}
+
+// PublishedImages applies the same checks for instance creation and inventory.
+// The caller must select only public fields before returning data to members.
+func PublishedImages(ctx context.Context) ([]imageregistry.ImageRegistry, error) {
 	var rows []imageregistry.ImageRegistry
 	db := global.GVA_DB.WithContext(ctx)
 	if err := db.Where("is_on_shelf = ?", true).Order("id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	options := make([]map[string]any, 0, len(rows))
+	published := rows[:0]
 	for _, row := range rows {
 		v := verification(row.Address)
 		if checkReport(v, v.NodeID) != nil {
 			continue
 		}
-		options = append(options, map[string]any{"label": row.Name, "value": row.ID, "supportMemorySplit": row.SupportMemorySplit, "verification": v})
+		row.Verification = v
+		published = append(published, row)
 	}
-	return options, nil
+	return published, nil
 }

@@ -70,6 +70,7 @@ func (s *InstanceRouter) InitInstanceRouter(Router *gin.RouterGroup, PublicRoute
 		instanceRouterWithoutRecord.GET("storageQuota", instanceApi.StorageQuota)
 		instanceRouterWithoutRecord.PUT("storageQuota", instanceApi.StorageQuota)
 		instanceRouterWithoutRecord.POST("dependencies", instanceApi.Environment)
+		instanceRouterWithoutRecord.GET("environmentInventory", instanceApi.EnvironmentInventory)
 		for _, method := range []string{"GET", "POST", "DELETE"} {
 			instanceRouterWithoutRecord.Handle(method, "snapshots", instanceApi.Environment)
 		}

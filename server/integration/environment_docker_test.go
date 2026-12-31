@@ -70,6 +70,42 @@ python3 -c 'import os; f=open("/data/fill","wb"); os.posix_fallocate(f.fileno(),
 		t.Fatal("invalid dependency export")
 	}
 	audit(r.Header().Get("X-Request-ID"), "dependencies.export")
+	const inventory = "/instance/environmentInventory"
+	expectFileResponse(t, f.call("GET", inventory+target, other, "", nil, nil), 7, nil)
+	// This fixture mounts the member's private dataset.
+	expectFileResponse(t, f.call("GET", inventory+target, admin, "", nil, nil), 7, nil)
+	var detail struct {
+		Digest   string
+		Packages []struct{ Name, Version, Source string }
+	}
+	read := f.call("GET", inventory+target, token, "", nil, nil)
+	expectFileResponse(t, read, 0, &detail)
+	found := false
+	for _, p := range detail.Packages {
+		if p.Name == "probe" && p.Version == "1.0" && p.Source == "layer" {
+			found = true
+		}
+	}
+	if !found || detail.Digest == "" || strings.Contains(read.Body.String(), "retained-secret") || read.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("invalid environment inventory")
+	}
+	audit(read.Header().Get("X-Request-ID"), "environment.inspect")
+	var catalog struct {
+		Instances []struct {
+			ID     uint
+			Digest string
+		}
+	}
+	expectFileResponse(t, f.call("GET", inventory, token, "", nil, nil), 0, &catalog)
+	found = false
+	for _, item := range catalog.Instances {
+		if item.ID == id && item.Digest == detail.Digest {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("current instance missing from environment catalog")
+	}
 	dockerOutput(t, "exec", name, "sh", "-ec", "grep retained-secret /data/private-result; rm /data/fill")
 	usage := func() uint64 {
 		var report struct {
