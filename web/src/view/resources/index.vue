@@ -13,7 +13,7 @@
           @click="kind = option.id">{{ option.label }}</button>
       </div>
       <div class="filters">
-        <el-input v-model.trim="search" :prefix-icon="Search" clearable :placeholder="'搜索' + (category?.label || '资源') + '名称'" aria-label="搜索资源" />
+        <el-input v-model.trim="search" :prefix-icon="Search" clearable :placeholder="user.isAdmin && kind !== 'models' ? '搜索名称或归属账号' : '搜索' + (category?.label || '资源') + '名称'" aria-label="搜索资源" />
         <el-button class="refresh" :icon="RefreshRight" :loading="loading" aria-label="刷新资源" title="刷新资源" @click="load" />
       </div>
     </div>
@@ -46,14 +46,15 @@
           </div>
           <span class="size">{{ displayBytes(card.size) }}</span>
         </header>
+        <p v-if="card.ownerLabel">归属账号 {{ card.ownerLabel }}{{ card.otherOwner ? ' · 仅可查看基本信息' : '（我）' }}</p>
         <p>{{ card.description || '暂无简介' }}</p>
         <p v-if="card.moveError" class="move-error" role="alert">转私有失败 · {{ card.moveError }}</p>
         <p v-else-if="card.moving" role="status">正在转为私有，完成后将自动刷新。</p>
         <footer>
-          <span>{{ card.files.toLocaleString('en-US') }} 个文件 · {{ card.mounts }} 挂载</span>
+          <span>{{ card.files.toLocaleString('en-US') }} 个文件 · {{ card.otherOwner ? card.versions.length + ' 个版本' : card.mounts + ' 挂载' }}</span>
           <div class="tools">
             <ResourceActions :card="card" @changed="load" />
-            <button v-if="canUpload && !card.moving" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
+            <button v-if="canUpload && !card.moving && !card.otherOwner" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
             <router-link class="mount" :to="canCreate && card.mount && !card.moving ? card.mount : card.details">
               {{ canCreate && card.mount && !card.moving ? '挂载创建' : '查看详情' }} <span aria-hidden="true">→</span>
             </router-link>
@@ -103,7 +104,8 @@ const category = computed(() => types.value.find(option => option.id && option.i
 const order = ref('recent')
 const scopes = [{ id: '', label: '全部' }, { id: 'public', label: '公开' }, { id: 'private', label: '私有' }]
 const matches = computed(() => cards.value.filter(card =>
-  (!kind.value || card.kind === kind.value) && card.name.toLowerCase().includes(search.value.toLowerCase())))
+  (!kind.value || card.kind === kind.value) &&
+  [card.name, card.ownerLabel].some(value => value?.toLowerCase().includes(search.value.toLowerCase()))))
 const counts = computed(() => Object.fromEntries(scopes.map(({ id }) =>
   [id, matches.value.filter(card => !id || card.visibility === id).length])))
 const filtered = computed(() => matches.value.filter(card => !visibility.value || card.visibility === visibility.value)

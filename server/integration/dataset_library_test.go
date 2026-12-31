@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/datasetlibrary"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
@@ -72,11 +73,30 @@ func (f fileFixture) testDatasetLibrary(t *testing.T) {
 	if len(result.Datasets) != 1 || len(result.Datasets[0].Versions) != 1 || result.Datasets[0].Versions[0].FileCount != 2 {
 		t.Fatalf("lost nested files: %+v", result)
 	}
-	for _, token := range []string{other, f.admin} {
-		expectFileResponse(t, f.call("GET", endpoint+"?visibility=private", token, "", nil, nil), 0, &library)
-		if len(library.Datasets) > 0 || len(library.Tasks) > 0 {
-			t.Fatal("private library leaked")
-		}
+	expectFileResponse(t, f.call("GET", endpoint+"?visibility=private", other, "", nil, nil), 0, &library)
+	if len(library.Datasets) > 0 || len(library.Tasks) > 0 {
+		t.Fatal("private library leaked to another member")
+	}
+	var account system.SysUser
+	if err := f.db.Select("username").First(&account, owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	var catalog datasetlibrary.Library
+	expectFileResponse(t, f.call("GET", endpoint+"?visibility=private", f.admin, "", nil, nil), 0, &catalog)
+	if len(catalog.Datasets) != 1 || len(catalog.Tasks) != 0 || catalog.Quota.DatasetUsed != 0 {
+		t.Fatalf("unexpected admin catalog or personal usage: %+v", catalog)
+	}
+	entry := catalog.Datasets[0]
+	if !entry.OtherOwner || entry.OwnerLabel != account.Username || entry.Name != j.Name || len(entry.Versions) != 1 {
+		t.Fatalf("missing private dataset metadata: %+v", entry)
+	}
+	version := entry.Versions[0]
+	if version.ID != id || version.FileCount != 2 || version.Number != 1 || version.Size != result.Datasets[0].Versions[0].Size ||
+		version.Reference != "" || version.Target != "" || version.Digest != "" || len(version.Mounts) != 0 {
+		t.Fatalf("unexpected private version metadata: %+v", version)
+	}
+	if result.Datasets[0].OtherOwner || result.Datasets[0].Versions[0].Reference == "" {
+		t.Fatal("owner lost private dataset access")
 	}
 	for _, dir := range []string{"scans", "labels"} {
 		raw := datasetScopeFiles("raw", "private", dir+"/a.txt") + fmt.Sprintf("&versionId=%d", id)
@@ -96,6 +116,7 @@ func (f fileFixture) testDatasetLibrary(t *testing.T) {
 	impactRoute := fmt.Sprintf("/instance/datasetImpact?datasetId=%d&versionId=%d", datasetID, id)
 	var impact datasetlibrary.Impact
 	expectFileResponse(t, f.call("GET", impactRoute, other, "", nil, nil), 7, nil)
+	expectFileResponse(t, f.call("GET", impactRoute, f.admin, "", nil, nil), 7, nil)
 	// The initial transfer has no resourceId. Its unacknowledged receipt
 	// alone must protect the version, even before a review or mount exists.
 	expectFileResponse(t, f.call("GET", impactRoute, member, "", nil, nil), 0, &impact)

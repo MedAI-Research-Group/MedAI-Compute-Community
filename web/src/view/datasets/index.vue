@@ -16,7 +16,7 @@
     </el-tabs>
     <div v-if="quota" class="quota medai-card">
       <div class="amounts">
-        <span>{{ personal ? '私有库' : '公开库' }}</span>
+        <span>{{ personal ? '我的私有库' : '公开库' }}</span>
         <strong>数据集文件 {{ displayBytes(quota.datasetUsed) }}</strong>
         <span>模型文件 {{ displayBytes(quota.modelUsed) }}</span>
       </div>
@@ -42,7 +42,7 @@
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <div class="bar">
-      <el-input v-model="query" class="search" clearable aria-label="搜索数据集" placeholder="搜索数据集名称" />
+      <el-input v-model="query" class="search" clearable aria-label="搜索数据集" :placeholder="personal && user.isAdmin ? '搜索名称或归属账号' : '搜索数据集名称'" />
       <div class="actions">
         <select v-model="status" aria-label="按状态筛选">
           <option value="">全部状态</option>
@@ -72,6 +72,7 @@
       <article v-for="{ item, latest, count } in rows" :key="item.id" class="row entry">
         <div>
           <button class="name" @click="select(item)">{{ item.name }}</button>
+          <p v-if="item.ownerLabel">归属账号 {{ item.ownerLabel }}{{ item.otherOwner ? '' : '（我）' }}</p>
           <p>{{ item.description || '暂无简介' }}</p>
         </div>
         <div><strong>v{{ latest.number }}</strong> · <span class="ready">已就绪</span>
@@ -79,7 +80,8 @@
           <p>{{ localDateTime(latest.readyAt) }}</p>
         </div>
         <div>{{ displayBytes(latest.size) }} · {{ latest.fileCount }} 个文件<p>共 {{ item.versions.length }} 个版本</p></div>
-        <span>{{ count }} 个挂载实例</span>
+        <span v-if="item.otherOwner">仅可查看基本信息</span>
+        <span v-else>{{ count }} 个挂载实例</span>
         <el-button @click="select(item)">查看详情</el-button>
       </article>
     </div>
@@ -103,7 +105,7 @@
       </el-form>
     </el-dialog>
     <el-drawer v-model="details" title="数据集详情" size="min(1080px, 100vw)" destroy-on-close>
-      <DatasetDetail v-if="selected" :key="initialVersion" :initial-version="initialVersion" :item="selected" :manage="manage && !hasInPlace(selected)" :reviews="reviews"
+      <DatasetDetail v-if="selected" :key="initialVersion" :initial-version="initialVersion" :item="selected" :manage="manage && !selected.otherOwner && !hasInPlace(selected)" :reviews="reviews"
         @append="version => append(selected, version)" @changed="refresh" @deleted="details = false; refresh()" />
     </el-drawer>
   </section>
@@ -145,7 +147,7 @@ const creating = ref(false)
 const name = ref('')
 const description = ref('')
 const action = ref('')
-const duplicate = computed(() => datasets.value.find(item => item.name === name.value.trim()))
+const duplicate = computed(() => datasets.value.find(item => !item.otherOwner && item.name === name.value.trim()))
 const hasInPlace = item => item?.versions?.some(version => version.inPlace)
 const reservedName = computed(() => hasInPlace(duplicate.value))
 const states = computed(() => [...new Set(tasks.value.map(task => task.status))].filter(state => state !== 'ready'))
@@ -156,7 +158,7 @@ const labels = {
   withdrawn: '已撤回', waiting: '等待传输', running: '传输中', done: '已完成', expired: '已过期'
 }
 const label = state => labels[state] || state
-const matches = item => item.name.toLowerCase().includes(query.value.trim().toLowerCase())
+const matches = item => [item.name, item.ownerLabel].some(value => value?.toLowerCase().includes(query.value.trim().toLowerCase()))
 const taskLimit = ref(50)
 watch([query, status, visibility], () => { taskLimit.value = 50 })
 const visibleTasks = computed(() => tasks.value.filter(task => matches(task) && (!status.value || task.status === status.value)))

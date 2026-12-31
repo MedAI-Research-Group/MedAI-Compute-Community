@@ -102,7 +102,7 @@ async function loadVersions(category) {
   try {
     const result = await getDatasetLibrary(category)
     if (result.code !== 0) throw new Error(result.msg)
-    libraries.value[category] = (result.data.datasets || []).flatMap(dataset =>
+    libraries.value[category] = (result.data.datasets || []).filter(dataset => !dataset.otherOwner).flatMap(dataset =>
       (dataset.versions || []).map(version => ({ ...version, name: dataset.name })))
   } catch {
     libraryError.value[category] = true

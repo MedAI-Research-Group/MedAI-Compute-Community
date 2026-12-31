@@ -2,6 +2,29 @@ import { expect, signIn, test } from './fixtures.js'
 
 test.describe('资源归属', () => {
   test.use({ role: 'admin' })
+  test('管理员可按账号查看他人的私有数据集及历史版本，无法操作文件', async ({ page }) => {
+    const item = {
+      id: 8, name: '影像样本', description: '合成图像', visibility: 'private', ownerLabel: 'member1', otherOwner: true,
+      versions: [2, 1].map(number => ({ id: number + 10, number, fileCount: number, size: number * 1024, readyAt: '2026-01-01T00:00:00Z' }))
+    }
+    await page.route('**/api/instance/datasetLibrary?visibility=private', route =>
+      route.fulfill({ json: { code: 0, data: { datasets: [item] } } }))
+    await signIn(page)
+    await page.getByRole('link', { name: '资源库' }).click()
+    await page.getByLabel('搜索资源').fill('member1')
+    const card = page.getByRole('article', { name: item.name })
+    await expect(card).toContainText('归属账号 member1')
+    await expect(card).toContainText('2 个文件')
+    await expect(card.getByText(/追加文件|挂载创建/)).toHaveCount(0)
+    await card.getByRole('link', { name: '查看详情' }).click()
+    const detail = page.getByRole('dialog')
+    await expect(detail).toContainText('归属账号 member1')
+    await expect(detail).toContainText('合成图像')
+    await detail.getByLabel('选择版本').selectOption({ label: 'v1' })
+    await expect(detail).toContainText('1 个文件')
+    await expect(detail.getByText(/挂载|上传新版本|创建实例|申请公开|删除|下载/)).toHaveCount(0)
+  })
+
   test('修改简介后须明确选择接收账号才能提交整个数据集', async ({ page }) => {
     const item = { id: 5, name: '标注集', description: '旧简介', versions: [{ id: 12, number: 2, size: 50 }, { id: 10, number: 1, size: 20 }] }
     const changes = []
@@ -90,7 +113,7 @@ test('资源范围常驻，空资源库可以直接发起公开或私有上传',
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('button', { name: '公开', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await dialog.getByRole('button', { name: '私有', exact: true }).click()
-  await expect(dialog).toContainText('仅自己可见')
+  await expect(dialog).toContainText('管理员可查看数据集基本信息')
   await dialog.getByRole('button', { name: '取消' }).click()
   await library.getByRole('button', { name: '模型', exact: true }).click()
   await expect(library.getByRole('button', { name: '上传模型' })).toBeVisible()

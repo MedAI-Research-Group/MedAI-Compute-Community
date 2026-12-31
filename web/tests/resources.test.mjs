@@ -29,6 +29,18 @@ test('dataset cards preserve in-place references and ignore unready datasets', (
   assert.deepEqual(cards[0].mount, { name: 'instance', query: { create: '1', datasetReference: 'public:@v/16' } })
 })
 
+test('admins can inspect other accounts’ private dataset versions without mounting or managing them', () => {
+  const item = { id: 6, ownerLabel: 'member1', otherOwner: true,
+    versions: [{ id: 7, number: 2, fileCount: 3, reference: 'private:@v/7' }] }
+  const [card] = resourceCards('datasets', { datasets: [item] }, 'private')
+  assert.equal(card.ownerLabel, 'member1')
+  assert.equal(card.versions[0].fileCount, 3)
+  assert.deepEqual(card.details, { name: 'datasets', query: { versionId: 7 } })
+  assert.ok(!card.mount)
+  assert.equal(managementOptions(card, { isAdmin: true }).manage, false)
+  assert.equal(managementOptions({ ...card, otherOwner: false }, { isAdmin: true }).manage, true)
+})
+
 test('model cards use the same version for details and mounting', () => {
   const latest = { id: 21, version: 'stable', files: [{}], instances: [{}, {}] }
   const [card] = resourceCards('models', [{ id: 11, visibility: 'private', versions: [latest, { id: 5 }] }])

@@ -98,7 +98,7 @@
             <p v-if="invalidDatasetVersion" role="alert">数据集平台版本须为 1 到 2147483647 的整数，例如 2 或 v2。</p>
           </template>
           <label>简介<input v-model.trim="draft.description"></label>
-          <p v-if="draft.visibility === 'private'" class="hint">仅本人可见。公开共享需在入库后另行申请。</p>
+          <p v-if="draft.visibility === 'private'" class="hint">{{ draft.kind === 'dataset' ? '管理员可查看数据集基本信息，仅你可以挂载。' : '仅本人可见。' }}公开共享需在入库后另行申请。</p>
           <p v-else class="hint">请确认具备公开共享授权。管理员批准并完成入库后，全体成员可见。</p>
           <p v-if="draft.baseVersionId" class="hint">保留原版 #{{ draft.baseVersionId }} 的文件。交付后，新增文件会自动同步到挂载该版本的实例。</p>
         </template>

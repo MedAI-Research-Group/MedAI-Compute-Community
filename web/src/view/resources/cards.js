@@ -8,12 +8,14 @@ export function resourceCards(kind, data, visibility) {
     .map(review => review.versionId))
   return (items || []).filter(item => item.versions?.length).map(item => {
     const latest = item.versions[0]
-    const target = dataset ? latest.reference : latest.id
+    const otherOwner = dataset && !!item.otherOwner
+    const target = dataset ? !otherOwner && latest.reference : latest.id
     const parameter = dataset ? 'datasetReference' : 'modelVersionId'
     const versions = item.versions.map(version => ({
       id: version.id,
       label: dataset ? 'v' + version.number : version.version,
       size: version.size,
+      fileCount: version.fileCount,
       mounts: (dataset ? version.mounts : version.instances)?.length || 0,
       inPlace: !!version.inPlace,
       reviewing: dataset ? reviewing.has(version.id) : !!version.reviewActive
@@ -21,6 +23,8 @@ export function resourceCards(kind, data, visibility) {
     return {
       key: [kind, visibility || item.visibility, item.id].join(':'),
       name: item.name,
+      ownerLabel: item.ownerLabel,
+      otherOwner,
       resourceId: String(item.id),
       versionId: latest.id,
       readyAt: Date.parse(latest.readyAt) || 0,
@@ -42,7 +46,7 @@ export function resourceCards(kind, data, visibility) {
 }
 
 export function managementOptions(card, user) {
-  const manage = user.isAdmin || (card.visibility === 'private' && user.isSelfServiceMember)
+  const manage = !card.otherOwner && (user.isAdmin || (card.visibility === 'private' && user.isSelfServiceMember))
   const reasons = []
   if (card.moving) reasons.push('正在转为私有')
   if (card.versions.some(v => v.inPlace)) reasons.push('原地登记')

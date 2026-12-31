@@ -31,12 +31,13 @@
     <div class="content">
       <strong>{{ card.name }}</strong>
       <template v-if="panel === 'versions' || panel === 'publish'">
-        <p>{{ panel === 'publish' ? '选择版本，在详情中提交公开申请。' : '选择版本，查看文件和挂载实例。' }}</p>
+        <p v-if="card.otherOwner">归属账号 {{ card.ownerLabel }} · 仅可查看版本基本信息。</p>
+        <p v-else>{{ panel === 'publish' ? '选择版本，在详情中提交公开申请。' : '选择版本，查看文件和挂载实例。' }}</p>
         <div class="versions">
           <router-link v-for="version in card.versions" :key="version.id"
             :to="{ name: card.kind, query: { versionId: version.id } }">
             <b>{{ version.label }}</b>
-            <span>{{ displayBytes(version.size) }} · {{ version.mounts }} 挂载</span>
+            <span>{{ displayBytes(version.size) }} · {{ card.otherOwner ? version.fileCount + ' 个文件' : version.mounts + ' 挂载' }}</span>
             <el-icon><ArrowRight /></el-icon>
           </router-link>
         </div>
@@ -47,7 +48,7 @@
         <p>修改适用于全部版本，已有挂载路径保持不变。</p>
       </template>
       <template v-else-if="panel === 'private'">
-        <p>全部 {{ card.versions.length }} 个版本（{{ totalSize }}）将转入所选账号的私有库。完成后，其他成员将无法再查看或挂载此{{ label }}。</p>
+        <p>全部 {{ card.versions.length }} 个版本（{{ totalSize }}）将转入所选账号的私有库。完成后，仅接收账号可挂载此{{ label }}。{{ dataset ? '管理员仍可查看数据集基本信息。' : '' }}</p>
         <label>接收账号
           <el-select v-model="ownerId" aria-label="接收账号" filterable clearable :disabled="busy" :loading="loadingOwners"
             placeholder="搜索姓名或用户名" no-data-text="没有可用账号">

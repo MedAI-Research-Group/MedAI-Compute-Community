@@ -8,6 +8,7 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/filemanager"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
 	"gorm.io/gorm"
@@ -39,7 +40,9 @@ type Version struct {
 
 type Entry struct {
 	model.Dataset
-	Versions []Version `json:"versions"`
+	OwnerLabel string    `json:"ownerLabel,omitempty"`
+	OtherOwner bool      `json:"otherOwner,omitempty"`
+	Versions   []Version `json:"versions"`
 }
 
 type Quota struct {
@@ -81,12 +84,36 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 	}
 	out.Datasets = []Entry{}
 	out.Reviews = []model.DatasetReview{}
+	// Only the catalog spans accounts. Quota, tasks, cleanup and mounts keep
+	// their original owner scope, even for an administrator.
+	allPrivate := visibility == model.DatasetPrivate && v.Admin
+	catalog := db.Where("visibility = ?", visibility)
+	if allPrivate {
+		catalog = catalog.Where("owner_id > 0")
+	} else {
+		catalog = catalog.Where("owner_id = ?", owner)
+	}
+	catalog = catalog.Session(&gorm.Session{})
 	var datasets []model.Dataset
-	if db.Where("visibility = ? AND owner_id = ?", visibility, owner).Order("id desc").Find(&datasets).Error != nil {
+	if catalog.Order("id desc").Find(&datasets).Error != nil {
 		return out, errUnavailable
 	}
+	owners := make(map[uint]uint, len(datasets))
+	for _, d := range datasets {
+		owners[d.ID] = d.OwnerID
+	}
+	labels := make(map[uint]string)
+	if allPrivate && len(datasets) != 0 {
+		var users []system.SysUser
+		if db.Select("id", "username").Where("id IN (?)", catalog.Model(&model.Dataset{}).Select("owner_id")).Find(&users).Error != nil {
+			return out, errUnavailable
+		}
+		for _, user := range users {
+			labels[user.ID] = user.Username
+		}
+	}
 	var versions []model.DatasetVersion
-	if db.Omit("Manifest").Where("visibility = ? AND owner_id = ?", visibility, owner).Order("number desc").Find(&versions).Error != nil {
+	if catalog.Omit("Manifest").Order("number desc").Find(&versions).Error != nil {
 		return out, errUnavailable
 	}
 	aliases := make(map[string]string)
@@ -101,6 +128,19 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 	}
 	grouped := make(map[uint][]Version)
 	for _, row := range versions {
+		if owners[row.DatasetID] != row.OwnerID {
+			continue
+		}
+		if row.OwnerID != owner {
+			grouped[row.DatasetID] = append(grouped[row.DatasetID], Version{
+				DatasetVersion: model.DatasetVersion{
+					ID: row.ID, DatasetID: row.DatasetID, Number: row.Number, Visibility: row.Visibility,
+					Size: row.Size, FileCount: row.FileCount, ReadyAt: row.ReadyAt,
+				},
+				Mounts: []Mount{},
+			})
+			continue
+		}
 		refs := mounts[row.Reference()]
 		if refs == nil {
 			refs = []Mount{}
@@ -111,7 +151,15 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 	}
 	for _, d := range datasets {
 		if vs := grouped[d.ID]; len(vs) > 0 {
-			out.Datasets = append(out.Datasets, Entry{d, vs})
+			entry := Entry{Dataset: d, Versions: vs}
+			if allPrivate {
+				entry.OtherOwner = d.OwnerID != v.ID
+				entry.OwnerLabel = labels[d.OwnerID]
+				if entry.OwnerLabel == "" {
+					entry.OwnerLabel = fmt.Sprintf("账号 #%d", d.OwnerID)
+				}
+			}
+			out.Datasets = append(out.Datasets, entry)
 		}
 	}
 	if visibility == model.DatasetPrivate || v.Admin {

@@ -5,20 +5,21 @@
       <select v-model="versionId" aria-label="选择版本">
         <option v-for="v in item.versions" :key="v.id" :value="v.id">v{{ v.number }}</option>
       </select>
-      <span>已就绪 · 只读</span>
+      <span>已就绪 · {{ item.otherOwner ? '仅可查看基本信息' : '只读' }}</span>
       <el-tag v-if="version.inPlace" size="small">原地登记</el-tag>
     </header>
+    <p v-if="item.ownerLabel">归属账号 {{ item.ownerLabel }}</p>
     <p v-if="item.description">{{ item.description }}</p>
     <div>{{ displayBytes(version.size) }} · {{ version.fileCount }} 个文件 · {{ localDateTime(version.readyAt) }} 就绪</div>
-    <p v-if="version.digest">摘要 {{ version.digest }}</p>
-    <div class="actions">
+    <p v-if="!item.otherOwner && version.digest">摘要 {{ version.digest }}</p>
+    <div v-if="!item.otherOwner" class="actions">
       <strong>实例内挂载路径</strong>
       <code>{{ version.target }}</code>
       <el-button @click="copy">复制路径</el-button>
       <el-button v-if="user.canCreateInstances" type="primary"
         @click="router.push({ name: 'instance', query: { create: '1', datasetReference: version.reference } })">创建实例</el-button>
     </div>
-    <div class="actions">
+    <div v-if="!item.otherOwner" class="actions">
       <strong>挂载实例（{{ version.mounts?.length || 0 }}）</strong>
       <el-tag v-for="mount in version.mounts" :key="mount.id">{{ mount.name }} · {{ statuses[mount.status] || mount.status }}</el-tag>
     </div>
@@ -30,7 +31,7 @@
       <el-button type="danger" plain :disabled="busy" @click="inspect(version.id)">删除此版本</el-button>
       <el-button type="danger" plain :disabled="busy" @click="inspect()">删除数据集</el-button>
     </div>
-    <FileManager :key="version.id" datasets :dataset-visibility="item.visibility" :version-id="version.id"
+    <FileManager v-if="!item.otherOwner" :key="version.id" datasets :dataset-visibility="item.visibility" :version-id="version.id"
       :version-label="item.name + ' v' + version.number" :writable="false" />
     <el-dialog v-model="applying" title="申请公开" append-to-body width="min(480px, 94vw)">
       <p>「{{ item.name }}」v{{ version.number }} 将转为公开，所有已登录成员均可只读挂载。</p>
