@@ -64,8 +64,10 @@ test('管理员默认操作本人实例，切换到全部实例后保留运维�
   await page.keyboard.press('Escape')
   await own.getByRole('button', { name: '连接', exact: true }).first().click()
   const menu = own.getByRole('group', { name: '连接', exact: true })
-  await expect(menu.getByRole('button')).toHaveText(['SSH连接', 'VS Code', '网页终端'])
-  await expect(menu).not.toContainText('HTTP 明文连接')
+  await expect(menu.getByRole('button')).toHaveText([
+    'SSH连接', 'VS Code', '网页终端', '打开 JupyterLab', '打开 TensorBoard', 'JupyterLab 设置'
+  ])
+  await expect(menu).toContainText('HTTP 明文连接，仅限可信网络使用')
   await page.keyboard.press('Escape')
   await own.getByRole('button', { name: '更多操作', exact: true }).first().click()
   for (const name of ['训练', '定时关机']) {

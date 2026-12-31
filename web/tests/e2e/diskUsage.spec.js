@@ -6,7 +6,7 @@ test('磁盘卡片扣除平台空闲预留，详情保留两种可用量', async
   await expect(data.locator('strong')).toHaveText('6.8%')
   await expect(data.locator('small')).toHaveText('实际已用 136.0 GB / 2.0 TB')
   await data.hover()
-  const details = page.locator('.gauge-popover:visible')
+  const details = page.getByRole('tooltip').filter({ has: page.getByRole('heading', { name: '数据盘 /data', exact: true }) })
   await expect(details).toContainText('平台可用984.0 GB')
   await expect(details).toContainText('主机可用880.0 GB')
   await expect(details).toContainText('主机使用率56.0%')
