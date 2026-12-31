@@ -65,6 +65,8 @@ const actions = {
   'credential.reset': '重置密码', 'credential.reveal': '查看容器密码',
   'terminal.connect': '连接终端', 'terminal.disconnect': '断开终端', 'instance.logs': '查看日志',
   'dataset.access': '访问数据集', 'dataset.mount': '挂载数据集',
+  'dataset.update': '更新数据集', 'dataset.private': '数据集转为私有',
+  'model.update': '更新模型', 'model.private': '模型转为私有',
   'model.mount': '挂载模型', 'model.delete': '删除模型', 'model.apply': '申请公开模型',
   'model.verify': '核验模型文件', 'model.review': '模型公开审核',
   'dataset.delete': '删除数据集', 'dataset.review': '数据集公开审核', 'dataset.publish': '发布公开数据集',

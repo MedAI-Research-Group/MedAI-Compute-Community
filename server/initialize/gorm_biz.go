@@ -8,6 +8,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/model/product"
 	port "github.com/flipped-aurora/gin-vue-admin/server/plugin/portforward/model"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/modellibrary"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/resourceadmin"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/transfer"
 	"gorm.io/gorm"
 )
@@ -30,6 +31,7 @@ func bizModel() error {
 		instance.Dataset{},
 		instance.DatasetVersion{},
 		instance.DatasetReview{},
+		resourceadmin.Move{},
 		instance.StorageSnapshot{},
 		instance.ComputeQuota{},
 		instance.IdlePolicy{},

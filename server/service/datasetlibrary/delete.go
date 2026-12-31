@@ -143,6 +143,18 @@ func (v Viewer) Delete(ctx context.Context, datasetID, versionID uint, confirmat
 
 var errInUse = errors.New("存在挂载、进行中的传输或未结束的公开申请，无法删除")
 
+// CheckPublicMove shares deletion's binding checks, including stopped instances.
+func (v Viewer) CheckPublicMove(tx *gorm.DB, id uint) error {
+	op, err := v.inspect(tx, id, 0)
+	if err != nil {
+		return err
+	}
+	if op.dataset.Visibility != model.DatasetPublic || op.impact.Mounts != 0 || op.impact.Transfers != 0 || op.impact.Reviews != 0 {
+		return errInUse
+	}
+	return nil
+}
+
 func (op removal) retire(tx *gorm.DB) error {
 	if op.impact.Mounts != 0 || op.impact.Transfers != 0 || op.impact.Reviews != 0 {
 		return errInUse

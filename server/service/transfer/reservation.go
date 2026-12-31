@@ -90,8 +90,14 @@ func available(ctx context.Context, kind string, owner uint, exclude uint) (int6
 	// Snapshot outstanding writes before reading kernel usage. A concurrent
 	// write can temporarily overestimate, but cannot free space prematurely.
 	reserved := map[string]int64{}
+	var projectReserved int64
 	publications.Range(func(key, value any) bool {
-		reserved[value.(string)] += max(0, key.(*atomic.Int64).Load())
+		r := value.(copyReservation)
+		n := max(0, key.(*atomic.Int64).Load())
+		reserved[r.device] += n
+		if r.kind == kind && r.owner == owner {
+			projectReserved += n
+		}
 		return true
 	})
 	quota, disk, device, err := capacity(ctx, kind, owner)
@@ -100,9 +106,7 @@ func available(ctx context.Context, kind string, owner uint, exclude uint) (int6
 	}
 	dev := strconv.FormatUint(device, 10)
 	disk = max(0, disk-reserved[dev])
-	if kind == "public" {
-		quota = max(0, quota-reserved[dev])
-	}
+	quota = max(0, quota-projectReserved)
 	var rows []Record
 	db := global.GVA_DB.WithContext(ctx)
 	if db.Select("pool", "owner_id", "remaining").Where("device = ? AND id <> ? AND remaining > 0", dev, exclude).Find(&rows).Error != nil {
@@ -143,18 +147,34 @@ func Space(ctx context.Context, owner uint) (map[string]int64, map[string]string
 
 // Only one controller writes this filesystem. A process restart also stops
 // all copies. Durable review rows reacquire capacity before resuming.
-var publications sync.Map // *atomic.Int64 -> filesystem device
+var publications sync.Map // *atomic.Int64 -> copyReservation
+
+type copyReservation struct {
+	device, kind string
+	owner        uint
+}
 
 func WithPublicSpace(ctx context.Context, size int64, publish func(context.Context) error) error {
+	return withCopySpace(ctx, "public", 0, size, publish)
+}
+
+func WithPrivateSpace(ctx context.Context, owner uint, size int64, copyFiles func(context.Context) error) error {
+	if owner == 0 {
+		return errCapacity
+	}
+	return withCopySpace(ctx, "private", owner, size, copyFiles)
+}
+
+func withCopySpace(ctx context.Context, kind string, owner uint, size int64, publish func(context.Context) error) error {
 	admission.Lock()
-	free, dev, err := available(ctx, "public", 0, 0)
+	free, dev, err := available(ctx, kind, owner, 0)
 	if err != nil || size < 0 || free < size {
 		admission.Unlock()
 		return errCapacity
 	}
 	var remaining atomic.Int64
 	remaining.Store(size)
-	publications.Store(&remaining, dev)
+	publications.Store(&remaining, copyReservation{dev, kind, owner})
 	admission.Unlock()
 	defer publications.Delete(&remaining)
 	return publish(filemanager.WithPublicationProgress(ctx, &remaining))

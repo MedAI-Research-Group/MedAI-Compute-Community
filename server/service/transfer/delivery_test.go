@@ -412,3 +412,25 @@ func TestPublicCopySharesCapacityWithoutBlockingAdmission(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestPrivateCopyReservesOwnerQuotaAndSharedDisk(t *testing.T) {
+	ctx := setup(t)
+	old := capacity
+	defer func() { capacity = old }()
+	capacity = func(context.Context, string, uint) (int64, int64, uint64, error) { return 100, 140, 1, nil }
+	err := WithPrivateSpace(ctx, 12, 60, func(context.Context) error {
+		for _, c := range []struct {
+			pool  string
+			owner uint
+			want  int64
+		}{{"private", 12, 40}, {"private", 17, 80}, {"public", 0, 80}} {
+			if got, _, err := available(ctx, c.pool, c.owner, 0); err != nil || got != c.want {
+				t.Fatal(c, got, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

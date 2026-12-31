@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -42,12 +40,22 @@ func versionPath(m Model, v Version) (string, error) {
 }
 
 func validDirectory(name string) bool {
-	prefix, n, ok := strings.Cut(name, "-")
-	if !ok || prefix != "task" && prefix != "review" {
-		return false
+	return filemanager.ValidModelDirectory(name)
+}
+
+// CheckPublicMove includes stopped instances and bindings owned by other users.
+// The caller holds the version rows through the catalog switch.
+func CheckPublicMove(db *gorm.DB, ids []uint) error {
+	refs, err := references(db, 0, true)
+	if err != nil {
+		return ErrStorage
 	}
-	id, err := strconv.ParseUint(n, 10, 64)
-	return err == nil && id > 0 && strconv.FormatUint(id, 10) == n
+	for _, id := range ids {
+		if len(refs[fmt.Sprint(id)]) != 0 {
+			return Message("仍有实例挂载该模型，请先解除挂载")
+		}
+	}
+	return nil
 }
 
 func loadVersion(db *gorm.DB, id uint) (Model, Version, error) {
@@ -88,7 +96,7 @@ func resolveMounts(db *gorm.DB, owner uint, ids []uint, prepare bool) ([]instanc
 		if err != nil || verifyMount(db.Statement.Context, dir, v) != nil {
 			return nil, fmt.Errorf("模型版本 #%d 文件或读取权限已变化，请修复原版本", id)
 		}
-		if prepare && m.Visibility == "private" && strings.HasPrefix(v.Directory, "task-") {
+		if prepare && m.Visibility == "private" {
 			scope, err := filemanager.OpenDatasets(instance.DatasetPrivate, owner, false)
 			if err != nil {
 				return nil, ErrStorage
@@ -188,7 +196,8 @@ func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
 	if owner == 0 {
 		return nil, ErrDenied
 	}
-	if err := db.Where("(visibility = 'public' AND owner_id = 0) OR (visibility = 'private' AND owner_id = ?)", owner).Order("id DESC").Find(&models).Error; err != nil || len(models) == 0 {
+	const visible = "(visibility = 'public' AND owner_id = 0) OR (visibility = 'private' AND owner_id = ?)"
+	if err := db.Where(visible, owner).Order("id DESC").Find(&models).Error; err != nil || len(models) == 0 {
 		return models, err
 	}
 	byID := map[uint]*Model{}
@@ -198,7 +207,9 @@ func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
 		ids = append(ids, models[i].ID)
 	}
 	var versions []Version
-	if err := db.Where("model_id IN ?", ids).Order("ready_at DESC, id DESC").Find(&versions).Error; err != nil {
+	// Recheck visibility in the version query if a move committed after the first read.
+	current := db.Model(&Model{}).Select("id").Where(visible, owner)
+	if err := db.Where("model_id IN ? AND model_id IN (?)", ids, current).Order("ready_at DESC, id DESC").Find(&versions).Error; err != nil {
 		return nil, err
 	}
 	refs, err := references(db, owner, admin)
@@ -229,7 +240,7 @@ func List(db *gorm.DB, owner uint, admin bool) ([]Model, error) {
 		}
 		m.Versions = append(m.Versions, v)
 	}
-	return models, nil
+	return slices.DeleteFunc(models, func(m Model) bool { return len(m.Versions) == 0 }), nil
 }
 
 type UploadCheck func(*gorm.DB, uint, map[string]bool) (bool, error)

@@ -106,8 +106,9 @@ func (s *Scope) PrepareLiveMount(ctx context.Context, base string, id uint, file
 }
 
 func (s *Scope) privateVersion(dir string) bool {
-	return path.Base(path.Dir(s.datasetPath)) == "private" &&
-		s.checkTransferDestination(TransferSpec{Library: true, Destination: dir}) == nil
+	return path.Dir(s.datasetPath) == path.Join(DatasetRoot(), datasetCollections, "private") &&
+		(s.checkTransferDestination(TransferSpec{Library: true, Destination: dir}) == nil ||
+			strings.HasPrefix(dir, ".models/") && ValidModelDirectory(strings.TrimPrefix(dir, ".models/")))
 }
 
 // Sync only mounts following the approved base. A full upload starts a new

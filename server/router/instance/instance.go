@@ -13,6 +13,9 @@ type InstanceRouter struct{}
 func (s *InstanceRouter) InitDatasetLibrary(router *gin.RouterGroup) {
 	group := router.Group("instance")
 	group.GET("datasetLibrary", instanceApi.DatasetLibrary)
+	group.PUT("datasetLibrary", instanceApi.UpdateDataset)
+	group.GET("resourceOwners", instanceApi.ResourceOwners)
+	group.GET("resourceMoves", instanceApi.ResourceMoves)
 	group.DELETE("datasetLibrary", instanceApi.DeleteDataset)
 	group.GET("datasetImpact", instanceApi.DatasetImpact)
 	group.POST("datasetReview", instanceApi.DatasetReview)

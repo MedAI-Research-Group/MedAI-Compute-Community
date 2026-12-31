@@ -13,6 +13,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func ValidModelDirectory(dir string) bool {
+	prefix, n, ok := strings.Cut(dir, "-")
+	_, valid := instance.ModelVersionID(n)
+	return ok && (prefix == "task" || prefix == "review") && valid
+}
+
 // Public versions are already bound into running containers. Pin the exact
 // catalog directory and add entries without replacing the bind mount root.
 func (s *Scope) PublicAppendRoot(v instance.DatasetVersion, modelDir string) (*Scope, error) {
@@ -20,11 +26,7 @@ func (s *Scope) PublicAppendRoot(v instance.DatasetVersion, modelDir string) (*S
 		return nil, ErrRestricted
 	}
 	if modelDir != "" {
-		prefix, n, ok := strings.Cut(modelDir, "-")
-		if !ok || (prefix != "task" && prefix != "review") {
-			return nil, ErrRestricted
-		}
-		if _, ok := instance.ModelVersionID(n); !ok {
+		if !ValidModelDirectory(modelDir) {
 			return nil, ErrRestricted
 		}
 		return s.versionDirectory(".models/" + modelDir)

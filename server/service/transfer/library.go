@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/instance"
@@ -77,8 +76,7 @@ func (j *Job) prepareBase(ctx context.Context) (string, error) {
 			db.Where("model_id = ?", m.ID).First(&v, j.BaseVersionID).Error != nil || v.Directory != v.TaskKey {
 			return "", errDenied
 		}
-		task, e := strconv.ParseUint(strings.TrimPrefix(v.Directory, "task-"), 10, 64)
-		if e != nil || task == 0 || v.Directory != "task-"+strconv.FormatUint(task, 10) {
+		if !filemanager.ValidModelDirectory(v.Directory) {
 			return "", errDenied
 		}
 		dir = ".models/" + v.Directory

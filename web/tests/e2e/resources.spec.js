@@ -1,5 +1,40 @@
 import { expect, signIn, test } from './fixtures.js'
 
+test.describe('资源归属', () => {
+  test.use({ role: 'admin' })
+  test('修改简介后须明确选择接收账号才能提交整个数据集', async ({ page }) => {
+    const item = { id: 5, name: '标注集', description: '旧简介', versions: [{ id: 12, number: 2, size: 50 }, { id: 10, number: 1, size: 20 }] }
+    const changes = []
+    await page.route('**/api/instance/datasetLibrary?visibility=public', route =>
+      route.fulfill({ json: { code: 0, data: { datasets: [item] } } }))
+    await page.route('**/api/instance/datasetLibrary', route => {
+      const change = route.request().postDataJSON()
+      changes.push(change)
+      if (change.action === 'edit') item.description = change.description
+      return route.fulfill({ json: { code: 0, data: { moveId: 1 } } })
+    })
+    await signIn(page)
+    await page.getByRole('link', { name: '资源库' }).click()
+    const more = page.getByRole('button', { name: '标注集 更多操作' })
+    await more.click()
+    await page.getByRole('menuitem', { name: '编辑信息' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.locator('textarea').fill('新简介')
+    await dialog.getByRole('button', { name: '保存修改' }).click()
+    await expect(page.getByRole('article')).toContainText('新简介')
+    await more.click()
+    await page.getByRole('menuitem', { name: '转为私有' }).click()
+    const submit = dialog.getByRole('button', { name: '确认转为私有' })
+    await expect(submit).toBeDisabled()
+    await dialog.getByRole('combobox').click()
+    await page.getByRole('option', { name: /member/ }).click()
+    await submit.click()
+    await expect(dialog).toHaveCount(0)
+    expect(changes[0]).toMatchObject({ action: 'edit', originalDescription: '旧简介', description: '新简介' })
+    expect(changes[1]).toMatchObject({ action: 'private', originalDescription: '新简介', ownerId: 2, versionIds: [12, 10] })
+  })
+})
+
 for (const role of ['member', 'legacy']) test.describe(role, () => {
   test.use({ role })
   test('combined library respects the role on desktop and mobile', async ({ page }) => {

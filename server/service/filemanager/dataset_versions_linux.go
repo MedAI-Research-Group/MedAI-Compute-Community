@@ -87,15 +87,19 @@ func (s *Scope) versionDirectory(name string) (*Scope, error) {
 }
 
 func (s *Scope) versions(create bool) (*Scope, error) {
-	if s.datasetPath == "" || s.workspaceHandle == nil || strings.Contains(s.datasetPath, "/"+versionStore+"/") {
+	return s.libraryStore(versionStore, create)
+}
+
+func (s *Scope) libraryStore(dir string, create bool) (*Scope, error) {
+	if s.datasetPath == "" || s.workspaceHandle == nil || strings.Contains(s.datasetPath, "/"+dir+"/") {
 		return nil, ErrRestricted
 	}
 	if create {
-		if err := s.root.Mkdir(versionStore, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := s.root.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
 	}
-	store, err := s.versionDirectory(versionStore)
+	store, err := s.versionDirectory(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -335,8 +339,10 @@ func (s *Scope) CopyDatasetVersion(ctx context.Context, source *Scope, sourceID,
 		return err
 	}
 	defer store.Close()
-	name := versionName(targetID)
-	stage := publicationStage(targetID)
+	return store.copyVerifiedTree(ctx, src, versionName(targetID), publicationStage(targetID), manifest)
+}
+
+func (store *Scope) copyVerifiedTree(ctx context.Context, src *Scope, name, stage string, manifest []instance.DatasetFile) (result error) {
 	if err := store.removeVersionTree(stage); err != nil {
 		return err
 	}

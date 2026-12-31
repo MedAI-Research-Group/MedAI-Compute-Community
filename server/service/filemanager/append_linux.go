@@ -16,10 +16,9 @@ import (
 // Retry replaces only inherited stage entries, never the approved uploads or
 // original files. VerifyTransfer checks the entire resulting tree afterwards.
 func (s *Scope) StageLibraryBase(ctx context.Context, t TransferSpec, base string, first int) error {
-	source := TransferSpec{Library: true, Destination: base}
 	if !t.Library || !t.Folder || t.Extract || first <= 0 || first >= len(t.Files) ||
 		!strings.HasPrefix(s.datasetPath, "/") || path.Dir(base) != path.Dir(t.Destination) ||
-		base == t.Destination || s.checkTransferDestination(source) != nil || s.checkTransferDestination(t) != nil {
+		base == t.Destination || !s.privateVersion(base) || s.checkTransferDestination(t) != nil {
 		return ErrRestricted
 	}
 	stage, err := s.transferStage(t, true)

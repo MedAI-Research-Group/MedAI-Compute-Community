@@ -49,6 +49,10 @@ func auditAction(route, method string) string {
 		return "transfer.change"
 	case route == "/models" && method == "DELETE":
 		return "model.delete"
+	case route == "/models" && method == "PUT":
+		return "model.update"
+	case route == "/instance/datasetLibrary" && method == "PUT":
+		return "dataset.update"
 	case route == "/models/reviews" && method == "POST":
 		return "model.apply"
 	case route == "/models/reviews/decision":

@@ -29,6 +29,7 @@
       </select>
     </div>
     <ResourceUpload v-if="upload && canUpload" :initial="upload" :types="types.filter(t => t.id)" @close="upload = null" />
+    <div v-if="moveError" class="notice medai-card" role="alert">{{ moveError }}<el-button @click="load">重试</el-button></div>
     <div v-if="errors.length" class="notice medai-card" role="alert">
       {{ errors.join('、') }}读取失败
       <el-button :loading="loading" @click="load">重试</el-button>
@@ -46,12 +47,15 @@
           <span class="size">{{ displayBytes(card.size) }}</span>
         </header>
         <p>{{ card.description || '暂无简介' }}</p>
+        <p v-if="card.moveError" class="move-error" role="alert">转私有失败 · {{ card.moveError }}</p>
+        <p v-else-if="card.moving" role="status">正在转为私有，完成后将自动刷新。</p>
         <footer>
-          <span>{{ card.files }} 个文件 · {{ card.mounts }} 挂载</span>
+          <span>{{ card.files.toLocaleString('en-US') }} 个文件 · {{ card.mounts }} 挂载</span>
           <div class="tools">
-            <button v-if="canUpload" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
-            <router-link class="mount" :to="canCreate && card.mount ? card.mount : card.details">
-              {{ canCreate && card.mount ? '挂载创建' : '查看详情' }} <span aria-hidden="true">→</span>
+            <ResourceActions :card="card" @changed="load" />
+            <button v-if="canUpload && !card.moving" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
+            <router-link class="mount" :to="canCreate && card.mount && !card.moving ? card.mount : card.details">
+              {{ canCreate && card.mount && !card.moving ? '挂载创建' : '查看详情' }} <span aria-hidden="true">→</span>
             </router-link>
           </div>
         </footer>
@@ -69,10 +73,12 @@ import { Box, Coin, Lock, Plus, RefreshRight, Search, Sort, Upload, View as Glob
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { getDatasetLibrary } from '@/api/instance/datasetLibrary'
 import { listModels } from '@/api/modelLibrary'
+import { getResourceMoves } from '@/api/resources'
 import { useUserStore } from '@/pinia/modules/user'
 import { flattenMenu } from '@/router/menu'
 import { displayBytes } from '@/utils/hostFormat'
-import { resourceCards } from './cards'
+import { resourceCards, withMoveStatus } from './cards'
+import ResourceActions from './ResourceActions.vue'
 import ResourceUpload from './ResourceUpload.vue'
 
 const user = useUserStore()
@@ -83,7 +89,10 @@ const upload = shallowRef(null)
 function openUpload(card) {
   upload.value = { card, kind: card?.kind || kind.value, visibility: card?.visibility || visibility.value || 'private', admin: user.isAdmin }
 }
-const cards = shallowRef([])
+const catalog = shallowRef([])
+const moves = shallowRef([])
+const moveError = ref('')
+const cards = computed(() => withMoveStatus(catalog.value, moves.value))
 const kind = ref('')
 const visibility = ref('')
 const search = ref('')
@@ -104,10 +113,42 @@ const errors = ref([])
 const loading = ref(false)
 const controller = new AbortController()
 const { signal } = controller
+let timer
+let moveRequest = 0
+let reload = false
+
+async function checkMoves(poll = false) {
+  if (!user.isAdmin || signal.aborted) return
+  const current = ++moveRequest
+  clearTimeout(timer)
+  try {
+    const result = await getResourceMoves(signal)
+    if (current !== moveRequest || signal.aborted) return
+    if (result.code !== 0 || !Array.isArray(result.data)) {
+      moveError.value = '无法读取转私有任务状态'
+      return
+    }
+    moveError.value = ''
+    const previous = moves.value
+    moves.value = result.data
+    if (poll && previous.some(job => job.status !== 'failed' &&
+      !moves.value.some(next => next.id === job.id && next.status === job.status))) {
+      return load()
+    }
+    if (moves.value.some(job => job.status !== 'failed')) timer = setTimeout(() => checkMoves(true), 5000)
+  } catch {
+    if (!signal.aborted && current === moveRequest) moveError.value = '无法读取转私有任务状态'
+  }
+}
 
 async function load() {
-  if (loading.value) return
+  if (loading.value) {
+    reload = true
+    return
+  }
   loading.value = true
+  await checkMoves()
+  if (signal.aborted) return
   const sources = []
   if (allowed.value.has('datasets')) {
     for (const visibility of ['public', 'private']) {
@@ -121,7 +162,7 @@ async function load() {
   const results = await Promise.allSettled(sources.map(source => source.request))
   if (signal.aborted) return
   errors.value = []
-  cards.value = results.flatMap((result, index) => {
+  catalog.value = results.flatMap((result, index) => {
     const source = sources[index]
     if (result.status !== 'fulfilled' || result.value?.code !== 0) {
       errors.value.push(source.name)
@@ -130,10 +171,17 @@ async function load() {
     return resourceCards(source.kind, result.value.data, source.visibility)
   })
   loading.value = false
+  if (reload) {
+    reload = false
+    return load()
+  }
 }
 
 onMounted(load)
-onBeforeUnmount(() => controller.abort())
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+  controller.abort()
+})
 </script>
 
 <style scoped>
@@ -180,10 +228,15 @@ a { color: var(--medai-text); }
 .size { color: var(--medai-muted); font: 13px ui-monospace, Consolas, monospace; white-space: nowrap; }
 p { margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .resource p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.resource .move-error { color: var(--medai-danger); }
 footer { justify-content: space-between; margin-top: auto; flex-wrap: wrap; }
+footer .tools { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 footer a { border: 1px solid var(--medai-input); font-weight: 550; }
 footer a:hover { background: var(--medai-secondary); }
 a:hover { color: var(--medai-primary); }
+@media (max-width: 835px) {
+  .resource-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
 @media (max-width: 700px) {
   .filters { width: 100%; }
   .tools { gap: 8px; font-size: 12px; }
@@ -192,7 +245,6 @@ a:hover { color: var(--medai-primary); }
   .tools .primary { padding: 7px 10px; }
   .scope-list .el-icon { display: none; }
   .filters .el-input { flex: 1; }
-  .resource-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .resource { gap: 11px; }
   .size { font-size: 12px; }
   footer a { padding: 7px 12px; }

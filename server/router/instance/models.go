@@ -5,6 +5,7 @@ import "github.com/gin-gonic/gin"
 func (*InstanceRouter) InitModelLibrary(router *gin.RouterGroup) {
 	models := router.Group("models")
 	models.GET("", instanceApi.Models)
+	models.PUT("", instanceApi.UpdateModel)
 	models.GET("quota", instanceApi.ModelQuota)
 	models.DELETE("", instanceApi.DeleteModel)
 	models.POST("reviews", instanceApi.ApplyForPublication)

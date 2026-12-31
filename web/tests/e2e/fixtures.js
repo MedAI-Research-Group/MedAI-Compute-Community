@@ -107,6 +107,8 @@ function apiResponse(url, role) {
     case '/api/instance/computeQuota': return { accounts: [{ used: {}, reserved: {} }] }
     case '/api/instance/getAvailableNodes': return []
     case '/api/models': return []
+    case '/api/instance/resourceMoves': return []
+    case '/api/instance/resourceOwners': return [{ id: 2, username: 'member', nickName: '成员' }]
     case '/api/models/quota': return { private: {}, public: {} }
     case '/api/models/reviews': return []
     case '/api/instance/datasetLibrary': return {
