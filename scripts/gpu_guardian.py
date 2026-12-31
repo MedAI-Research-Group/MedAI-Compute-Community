@@ -166,17 +166,17 @@ def diagnose(expected, state, report):
     return "healthy", "GPU 自检正常"
 
 
-def platform_idle():
+def platform_idle(probe="idle"):
     conn = http.client.HTTPConnection("127.0.0.1", 18880, timeout=3)
     try:
-        conn.request("GET", "/health", headers={"X-MedAI-Probe": "idle"})
+        conn.request("GET", "/health", headers={"X-MedAI-Probe": probe})
         resp = conn.getresponse()
         return resp.status == 200 and resp.getheader("X-MedAI-Idle") == "yes" and resp.read(16) == b'"ok"'
     finally:
         conn.close()
 
 
-def blocker(expected, report):
+def blocker(expected, report, probe="idle"):
     containers = []
     for engine, path in (("host", "/run/docker.sock"), ("platform", "/run/medai-engine/docker.sock")):
         output = run("docker", "-H", "unix://" + path, "ps", "-a", "--no-trunc",
@@ -192,7 +192,7 @@ def blocker(expected, report):
         return f"等待 {len(containers)} 个活动容器退出"
     if run("loginctl", "list-sessions", "--no-legend", "--no-pager") or run("who"):
         return "等待宿主机登录会话结束"
-    if not platform_idle():
+    if not platform_idle(probe):
         return "等待平台任务、网页会话或预留结束"
     if run("ss", "-Hnt", "state", "established", "sport", "=", ":22"):
         return "等待 SSH 连接关闭"
@@ -252,6 +252,9 @@ class Guardian:
 
     def tick(self, action=""):
         s = self.state
+        manual = action if re.fullmatch(r"now:[0-9a-f]{32}", action) else ""
+        if manual:
+            action = ""
         report = dict(at=int(time.time()), count=0, expected=len(self.expected), idle=0, blocker="")
         try:
             status, reason = diagnose(self.expected, s, report)
@@ -304,6 +307,8 @@ class Guardian:
         hour = s.get("hour", 3)
         scheduled = bool((need or s.get("plan")) and not s.get("paused") and status in ("healthy", "mismatch"))
         report.update(state=status, reason=reason, scheduled=scheduled, hour=hour, paused=bool(s.get("paused")), rebootOnly=need)
+        if manual:
+            return self.restart_now(manual, report)
         if scheduled:
             try:
                 if need:
@@ -338,6 +343,56 @@ class Guardian:
     def publish(self, report):
         atomic(STATE, self.state)
         atomic(RUN / "status.json", dict(report, history=self.state.get("history", [])))
+
+    def restart_now(self, probe, report):
+        # A one-shot request is never queued for later. Both probes must match
+        # a live admin request in the platform. No path here installs packages.
+        self.idle = Idle()
+        self.preparing = None
+        s = self.state
+
+        def reject(reason):
+            event(s, "立即重启已取消：" + reason)
+            report["blocker"] = reason
+            self.publish(report)
+            atomic(RUN / "result.json", dict(probe=probe, accepted=False, reason=reason))
+            return report
+
+        if report["state"] not in ("mismatch", "healthy") or s.get("attempt") or s.get("updating"):
+            return reject("自检状态已变化，请核对维护记录")
+        if s.get("plan") and not report["rebootOnly"]:
+            return reject("已有驱动更新计划，请先暂停计划")
+        original = report.copy()
+        try:
+            for _ in range(2):
+                next_kernel(report["library"])
+                reason = blocker(self.expected, report, probe)
+                if reason:
+                    report.update(state=original["state"], reason=original["reason"])
+                    return reject(reason)
+                report.update(state="maintenance", reason="管理员已确认重启，正在复核任务和会话")
+                self.publish(report)
+            if not platform_idle(probe):
+                report.update(original)
+                return reject("请求已过期或出现新任务、会话")
+        except Exception as exc:
+            print("Manual preflight failed:", type(exc).__name__, flush=True)
+            report.update(original)
+            return reject("无法核实启动配置、任务或 GPU 状态")
+
+        s["attempt"] = self.boot
+        s["plan"] = False
+        s.pop("updated", None)
+        event(s, "管理员立即重启已通过两次核查，提交一次系统重启")
+        report["reason"] = "已提交系统重启，连接将暂时中断"
+        self.publish(report)
+        try:
+            run("systemctl", "reboot")
+        except Exception:
+            report.update(state="locked", reason="重启结果未确认，已锁定重复重启")
+            return reject("系统未确认重启，请检查主机状态")
+        atomic(RUN / "result.json", dict(probe=probe, accepted=True))
+        return report
 
     def execute(self, job, report):
         self.preparing = None

@@ -45,7 +45,21 @@
       <el-button link type="primary" :disabled="disabled" @click="send('check')">立即检测</el-button>
       <el-button link type="primary" :disabled="disabled || !['healthy','mismatch'].includes(guard.state)" @click="hour = guard.hour || 3; planning = true">安排维护</el-button>
       <el-button link type="primary" @click="history = true">故障记录</el-button>
+      <el-button class="restart" link type="danger" :disabled="restartDisabled" @click="openRestart">立即重启</el-button>
     </div>
+    <el-dialog v-if="admin" v-model="restarting" append-to-body title="立即重启整台服务器" width="min(460px, 94vw)"
+      :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy">
+      <p>这会中断整台服务器的连接，未保存的工作可能丢失。请先确认所有成员已保存工作。</p>
+      <p>本次跳过维护窗口和 30 分钟等待。仍会检查两套 Docker、任务、预留、其他用户的访问及 GPU 状态。检查不通过会取消本次请求。</p>
+      <el-alert v-if="guard.containers?.length" type="warning" :closable="false" title="仍有活动容器。请先联系归属成员保存工作并停止实例。" />
+      <el-alert v-if="failure" type="error" :closable="false" :title="failure" role="alert" />
+      <label for="gpu-reboot-confirm">请输入“确认重启”</label>
+      <el-input id="gpu-reboot-confirm" v-model="confirmation" :disabled="busy" autocomplete="off" />
+      <template #footer>
+        <el-button :disabled="busy" @click="restarting = false">取消</el-button>
+        <el-button type="danger" :loading="busy" :disabled="restartDisabled || !!guard.containers?.length || confirmation !== '确认重启'" @click="restart">确认重启服务器</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-if="admin" v-model="planning" append-to-body title="安排 GPU 维护" width="min(440px, 94vw)">
       <p>仅在以下北京时间窗口内执行本次维护。连续空闲 30 分钟后，{{ rebootOnly ? '将重启服务器以加载已安装的驱动' : '将检查并更新配套内核和 NVIDIA 驱动，必要时重启服务器' }}。</p>
       <el-radio-group v-model="hour" aria-label="维护窗口">
@@ -73,9 +87,40 @@ const history = ref(false)
 const planning = ref(false)
 const hour = ref(3)
 const busy = ref(false)
+const restarting = ref(false)
+const confirmation = ref('')
+const failure = ref('')
+const submitted = ref(false)
 const blocked = computed(() => props.guard.state !== 'healthy')
 const rebootOnly = computed(() => props.guard.rebootOnly || props.guard.state === 'mismatch')
 const disabled = computed(() => busy.value || props.offline || props.guard.state === 'maintenance')
+const restartDisabled = computed(() => disabled.value || submitted.value || !['healthy','mismatch'].includes(props.guard.state))
+function openRestart() {
+  confirmation.value = failure.value = ''
+  restarting.value = true
+}
+async function restart() {
+  if (!props.admin || restartDisabled.value || props.guard.containers?.length || confirmation.value !== '确认重启') return
+  busy.value = true
+  failure.value = ''
+  const uncertain = '连接中断，重启结果暂未确认。请先核对服务器状态和故障记录，勿重复提交。'
+  try {
+    const res = await service({url:'/hostSystem/gpuMaintenance', method:'post', quiet:true,
+      data:{action:'restartNow', confirmation:confirmation.value}})
+    if (res.code !== 0) {
+      failure.value = !res.msg || res.msg === '请求失败，请重试' ? uncertain : res.msg
+      return
+    }
+    submitted.value = true
+    restarting.value = false
+    ElMessage.success('已提交系统重启，连接将暂时中断')
+  } catch {
+    failure.value = uncertain
+  } finally {
+    confirmation.value = ''
+    busy.value = false
+  }
+}
 const date = at => new Date(at * 1000).toLocaleString('zh-CN', {hour12:false})
 const states = {running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中'}
 function cpu(cores) {
@@ -113,5 +158,7 @@ tbody tr+tr > * { border-top:1px solid var(--medai-rule); }
 .tools,.facts { display:flex; gap:6px 16px; flex-wrap:wrap; align-items:center; margin-top:6px; }
 .tools small { color:var(--medai-muted); margin-right:auto; }
 .tools .el-button { margin:0; color:var(--medai-primary); }
+.tools .restart { color:var(--medai-danger); }
+label { display:block; margin:16px 0 6px; font-weight:600; }
 .tools .el-button:disabled { color:var(--medai-muted); }
 </style>

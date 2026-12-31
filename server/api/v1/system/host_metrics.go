@@ -69,10 +69,23 @@ func (s *SystemApi) HostMetrics(c *gin.Context) {
 
 func (s *SystemApi) GPUMaintenance(c *gin.Context) {
 	var in struct {
-		Action string `json:"action"`
+		Action       string `json:"action"`
+		Confirmation string `json:"confirmation"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.FailWithMessage("请核对维护参数", c)
+		return
+	}
+	if in.Action == "restartNow" {
+		if utils.GetUserAuthorityId(c) != system.MedAIAdminAuthority {
+			response.NoPermission(c)
+			return
+		}
+		if err := gpuguard.RestartNow(c.Request.Context(), utils.GetUserID(c), in.Confirmation); err != nil {
+			response.FailWithMessage(err.Error(), c)
+			return
+		}
+		response.OkWithMessage("已提交系统重启，连接将暂时中断", c)
 		return
 	}
 	if err := gpuguard.Request(in.Action); err != nil {

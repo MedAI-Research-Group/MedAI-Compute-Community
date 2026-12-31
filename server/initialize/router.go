@@ -8,6 +8,7 @@ import (
 	portRouter "github.com/flipped-aurora/gin-vue-admin/server/plugin/portforward/router"
 	"github.com/flipped-aurora/gin-vue-admin/server/router"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/gpuguard"
+	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,7 +21,7 @@ func Routers() *gin.Engine {
 
 	public := engine.Group(global.GVA_CONFIG.System.RouterPrefix)
 	public.GET("/health", func(c *gin.Context) {
-		if c.Request.Host == "127.0.0.1:18880" && c.RemoteIP() == "127.0.0.1" && c.GetHeader("X-MedAI-Probe") == "idle" && gpuguard.Idle(global.GVA_DB) {
+		if c.Request.Host == "127.0.0.1:18880" && c.RemoteIP() == "127.0.0.1" && gpuguard.Idle(global.GVA_DB, c.GetHeader("X-MedAI-Probe")) {
 			c.Header("X-MedAI-Idle", "yes")
 		}
 		c.JSON(http.StatusOK, "ok")
@@ -34,7 +35,8 @@ func Routers() *gin.Engine {
 
 	authenticated := engine.Group(global.GVA_CONFIG.System.RouterPrefix, middleware.RequireWebHTTPS, middleware.ComputeAudit, middleware.JWTAuth())
 	authenticated.Use(func(c *gin.Context) {
-		defer gpuguard.Enter()()
+		poll := c.Request.Method == http.MethodGet && (c.FullPath() == "/system/hostMetrics" || c.FullPath() == "/hostSystem/memberContainers")
+		defer gpuguard.Enter(utils.GetUserID(c), poll)()
 		if c.Request.Method != http.MethodGet {
 			if guard := gpuguard.Read(false); guard != nil && guard.State == "maintenance" {
 				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": 7, "msg": "服务器正在维护，请稍后再试"})

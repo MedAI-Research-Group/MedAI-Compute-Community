@@ -60,6 +60,41 @@ class Tests(unittest.TestCase):
         self.assertNotIn("attempt", self.guard.state)
         self.run.assert_called_once()
 
+    def test_immediate_requires_live_probe_and_can_only_reboot_once(self):
+        self.inside = False
+        probe = "now:" + "a"*32
+        with patch.object(g, "platform_idle", return_value=True) as live, patch.object(g, "blocker", return_value="") as check:
+            self.tick(action=probe)
+            live.assert_called_once_with(probe)
+            self.assertEqual(check.call_count, 2)
+            self.assertEqual(check.call_args.args[2], probe)
+            self.run.assert_called_once_with("systemctl", "reboot")
+            self.assertTrue(g.json.loads((self.dir/"result.json").read_text())["accepted"])
+            self.assertEqual(self.tick(action=probe)["state"], "locked")
+            self.run.assert_called_once()
+
+    def test_immediate_cancels_on_new_activity_expiry_or_unknown(self):
+        probe = "now:" + "b"*32
+        self.inside = False
+        for checks in (["busy"], ["", "SSH"], [TimeoutError()], ["", ""]):
+            with patch.object(g, "platform_idle", return_value=False), patch.object(g, "blocker", side_effect=checks):
+                self.assertEqual(self.tick(action=probe)["state"], "mismatch")
+                result = g.json.loads((self.dir/"result.json").read_text())
+                self.assertEqual(result["probe"], probe)
+                self.assertFalse(result["accepted"])
+                self.assertNotIn("attempt", self.guard.state)
+        self.status = "hardware"
+        self.tick(action=probe)
+        self.run.assert_not_called()
+
+    def test_immediate_reboot_command_failure_is_locked(self):
+        probe = "now:" + "f"*32
+        self.run.side_effect = TimeoutError()
+        with patch.object(g, "platform_idle", return_value=True):
+            self.assertEqual(self.tick(action=probe)["state"], "locked")
+            self.assertEqual(self.tick(action=probe)["state"], "locked")
+        self.run.assert_called_once()
+
     def test_active_container_gap_or_unknown_blocks(self):
         self.idle()
         self.busy = "container"

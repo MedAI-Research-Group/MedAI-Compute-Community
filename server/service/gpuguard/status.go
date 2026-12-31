@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -84,6 +83,10 @@ func Request(action string) error {
 	default:
 		return errors.New("无效的维护选项")
 	}
+	return send(action)
+}
+
+func send(action string) error {
 	if !enabled() {
 		return errors.New("未启用 GPU 自检")
 	}
@@ -99,21 +102,8 @@ func Request(action string) error {
 	return nil
 }
 
-// Count authenticated requests, including long-running streams. The guardian
-// polls /health privately. Each busy sample restarts the host's idle timer.
-var active atomic.Int64
-var last atomic.Int64
-
-func Enter() func() {
-	active.Add(1)
-	return func() {
-		last.Store(time.Now().Unix())
-		active.Add(-1)
-	}
-}
-
-func Idle(db *gorm.DB) bool {
-	if !enabled() || db == nil || active.Load() != 0 || time.Now().Unix()-last.Load() <= 45 {
+func Idle(db *gorm.DB, probe string) bool {
+	if probe == "" || !enabled() || db == nil || !activity.idle(probe, time.Now()) {
 		return false
 	}
 	var busy int
@@ -126,5 +116,5 @@ func Idle(db *gorm.DB) bool {
  EXISTS (SELECT 1 FROM switch_handoffs) OR EXISTS (SELECT 1 FROM host_gpu_holds) OR
  EXISTS (SELECT 1 FROM gpu_recalls WHERE finished_at IS NULL)
  THEN 1 ELSE 0 END`).Row().Scan(&busy)
-	return err == nil && busy == 0 && active.Load() == 0 && time.Now().Unix()-last.Load() > 45
+	return err == nil && busy == 0 && activity.idle(probe, time.Now())
 }

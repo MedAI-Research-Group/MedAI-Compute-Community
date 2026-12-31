@@ -25,6 +25,10 @@ test('GPU 版本冲突显示等待条件，管理员只能安排窗口和请求�
   await expect(blocked.getByRole('link',{name:/lab-one/})).toHaveAttribute('href',/name=lab-one/)
   await expect(blocked.getByRole('row').filter({hasText:'lab-two'})).toContainText('2 张')
   await expect(blocked.getByText('归属待核实')).toBeVisible()
+  await page.getByRole('button',{name:'立即重启',exact:true}).click()
+  await page.getByLabel('请输入“确认重启”').fill('确认重启')
+  await expect(page.getByRole('button',{name:'确认重启服务器'})).toBeDisabled()
+  await page.getByRole('dialog').getByRole('button',{name:'取消'}).click()
   await expect(page.getByText('硬件数据实时')).toHaveCount(0)
   await expect(page.getByText('内核驱动 620.70.06')).toBeVisible()
   await page.getByRole('button',{name:'立即检测',exact:true}).click()
@@ -34,6 +38,31 @@ test('GPU 版本冲突显示等待条件，管理员只能安排窗口和请求�
   await expect.poll(() => actions).toEqual(['check','schedule3'])
   await page.getByRole('button',{name:'故障记录',exact:true}).click()
   await expect(page.getByText('首次发现版本异常',{exact:false})).toBeVisible()
+})
+
+test('立即重启需明确确认，复核失败后清空确认并显示具体原因', async ({page}) => {
+  const gpuGuard = {state:'mismatch',reason:'驱动版本不匹配',rebootOnly:true,scheduled:true,hour:3,idle:0,
+    blocker:'等待平台任务、网页会话或预留结束'}
+  await page.route('**/api/system/hostMetrics', route => route.fulfill({json:{code:0,data:{...metrics,gpus:[],gpuGuard}}}))
+  const requests = []
+  await page.route('**/api/hostSystem/gpuMaintenance', route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({json:requests.length===1 ? {code:7,msg:'未重启：等待 SSH 连接关闭'} : {code:0}})
+  })
+  await signIn(page)
+  await page.getByRole('button',{name:'立即重启',exact:true}).click()
+  const submit = page.getByRole('button',{name:'确认重启服务器'})
+  await expect(submit).toBeDisabled()
+  expect(requests).toHaveLength(0)
+  await page.getByLabel('请输入“确认重启”').fill('确认重启')
+  await submit.click()
+  await expect(page.getByText('未重启：等待 SSH 连接关闭')).toBeVisible()
+  await expect(submit).toBeDisabled()
+  expect(requests).toEqual([{action:'restartNow',confirmation:'确认重启'}])
+  await page.getByLabel('请输入“确认重启”').fill('确认重启')
+  await submit.click()
+  await expect(page.getByRole('button',{name:'立即重启',exact:true})).toBeDisabled()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('管理员逐卡暂停及恢复申请，保留占用者和闲置时间', async ({ page }) => {
