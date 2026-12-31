@@ -9,6 +9,7 @@ import (
 func (s *SysRouter) InitHostSystemRouter(router *gin.RouterGroup) {
 	host := router.Group("hostSystem", systemApi.RequireHostAdmin)
 	host.GET("audit", systemApi.ComputeAudit)
+	host.POST("gpuMaintenance", middleware.OperationRecord(), systemApi.GPUMaintenance)
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		host.Handle(method, "networkPolicy", systemApi.NetworkPolicy)
 		host.Handle(method, "devComponents", systemApi.DevComponents)

@@ -1,0 +1,31 @@
+[Unit]
+Description=MedAI GPU health and idle maintenance guard
+After=local-fs.target medai-engine.service docker.service medai-tianqi.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+Group=medai-tianqi
+RuntimeDirectory=medai-gpu-guardian
+RuntimeDirectoryMode=0750
+StateDirectory=medai-gpu-guardian
+StateDirectoryMode=0700
+UMask=0027
+Environment=LC_ALL=C
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/medai-gpu-guardian.py
+Restart=on-failure
+RestartSec=15
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

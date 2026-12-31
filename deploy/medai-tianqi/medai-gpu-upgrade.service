@@ -1,0 +1,11 @@
+[Unit]
+Description=MedAI paired Ubuntu 24.04 kernel and NVIDIA 620 server upgrade
+After=network-online.target
+ConditionPathExists=/etc/medai-tianqi/gpu-guardian.enabled
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+ExecStart=/usr/local/libexec/medai-gpu-upgrade
+TimeoutStartSec=infinity
+PrivateTmp=yes

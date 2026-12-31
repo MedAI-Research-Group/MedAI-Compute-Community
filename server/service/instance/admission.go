@@ -10,6 +10,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
 	model "github.com/flipped-aurora/gin-vue-admin/server/model/instance"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/gpuguard"
 )
 
 func checkSwitchSettled(ctx context.Context, id uint) error {
@@ -30,6 +31,9 @@ func checkSwitchSettled(ctx context.Context, id uint) error {
 var ErrGPUShortage = fmt.Errorf("%w：GPU 资源不足", ErrNodeCapacity)
 
 func (r *nodeResources) checkCapacity(spec instanceSpec) error {
+	if guard := gpuguard.Read(false); guard != nil && (guard.State == "maintenance" || spec.GpuCount > 0 && guard.State != "healthy") {
+		return fmt.Errorf("%w：%s", ErrNodeCapacity, guard.Reason)
+	}
 	for _, limit := range []struct {
 		name, unit string
 		need, free int64

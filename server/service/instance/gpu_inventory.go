@@ -9,6 +9,7 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/computenode"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/gpuguard"
 	"github.com/moby/moby/client"
 )
 
@@ -78,6 +79,10 @@ func gpuInventoryForLocked(ctx context.Context, owner uint) ([]GPUNode, error) {
 }
 
 func (r *nodeResources) probeGPUs(ctx context.Context, excludeCID string) {
+	if guard := gpuguard.Read(false); guard != nil && guard.State != "healthy" {
+		r.freeze("GPU 暂停分配：" + guard.Reason)
+		return
+	}
 	sample, at, err := gpuFileSnapshot(os.Getenv("MEDAI_GPU_INVENTORY_FILE"), 20*time.Second)
 	if err != nil {
 		r.freeze("未收到有效 GPU 身份采样，请检查宿主机采集器")

@@ -1,5 +1,30 @@
 import { expect, metrics, signIn, test } from './fixtures.js'
 
+test('GPU 版本冲突显示等待条件，管理员只能安排窗口和请求自检', async ({ page }) => {
+  const gpuGuard = {
+    state:'mismatch', reason:'GPU 驱动版本不匹配', driver:'620.70.06', library:'620.70.10',
+    count:5, expected:5, hour:3, idle:0, scheduled:true, blocker:'等待 4 个活动容器退出',
+    history:[{at:1798000000,message:'首次发现版本异常'}]
+  }
+  await page.route('**/api/system/hostMetrics', route => route.fulfill({json:{code:0,data:{...metrics,gpus:[],gpuGuard}}}))
+  const actions = []
+  await page.route('**/api/hostSystem/gpuMaintenance', route => {
+    actions.push(route.request().postDataJSON().action)
+    return route.fulfill({json:{code:0}})
+  })
+  await signIn(page)
+  await expect(page.getByText('等待 4 个活动容器退出')).toBeVisible()
+  await expect(page.getByText('硬件数据实时')).toHaveCount(0)
+  await expect(page.getByText('内核驱动 620.70.06')).toBeVisible()
+  await page.getByRole('button',{name:'立即检测',exact:true}).click()
+  await expect.poll(() => actions.length).toBe(1)
+  await page.getByRole('button',{name:'安排维护',exact:true}).click()
+  await page.getByRole('button',{name:'确认安排'}).click()
+  await expect.poll(() => actions).toEqual(['check','schedule3'])
+  await page.getByRole('button',{name:'故障记录',exact:true}).click()
+  await expect(page.getByText('首次发现版本异常',{exact:false})).toBeVisible()
+})
+
 test('管理员逐卡暂停及恢复申请，保留占用者和闲置时间', async ({ page }) => {
   const controlKey = 'a'.repeat(64)
   const gpus = [0, 1].map(index => ({ index, name: 'NVIDIA L20', memoryUsedMiB: 0, memoryTotalMiB: 46068, utilizationPercent: 0 }))

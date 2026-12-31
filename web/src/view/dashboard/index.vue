@@ -8,7 +8,7 @@
           <span :class="['status-dot', { running: instances.runningCount > 0 }]"></span>
           <span><strong>{{ instances.runningCount }}</strong> / {{ instances.totalCount }} 个实例运行中</span>
           <span class="summary-rule"></span>
-          <span>{{ metrics.gpus.length ? metrics.gpus.length + ' 张 GPU' : '未检测到 GPU' }}</span>
+          <span>{{ gpuBlocked ? 'GPU 暂停分配' : metrics.gpus.length ? metrics.gpus.length + ' 张 GPU' : 'GPU 数据暂不可用' }}</span>
         </div>
         <p v-else class="summary" role="status">{{ unavailable ? '暂时无法获取主机状态' : '正在读取主机状态…' }}</p>
       </div>
@@ -21,15 +21,16 @@
       <section class="medai-card card gpu-panel" aria-labelledby="status-title">
         <div class="card-heading gpu-heading">
           <h2 id="status-title">GPU 状态</h2>
-          <span v-if="metrics" class="freshness" :class="{ stale: unavailable }" role="status">
-            <span class="status-dot" :class="{ running: !unavailable }"></span>
-            {{ unavailable ? '更新中断' : '硬件数据实时' }}
+          <span v-if="metrics" class="freshness" :class="{ stale: !gpuLive }" role="status">
+            <span class="status-dot" :class="{ running: gpuLive }"></span>
+            {{ unavailable ? '更新中断' : gpuBlocked ? '已暂停新分配' : gpuLive ? '硬件数据实时' : '等待 GPU 采样' }}
           </span>
           <GPUQueue v-if="canQueue" ref="queue" :rows="queueRows" :load-targets="loadTargets" @refresh="refresh" />
         </div>
+        <GpuMaintenance v-if="metrics?.gpuGuard" :guard="metrics.gpuGuard" :admin="user.isAdmin" :offline="unavailable" />
         <p v-if="!metrics" class="summary">{{ unavailable ? '暂时无法读取 GPU 状态' : '正在读取 GPU 状态…' }}</p>
-        <p v-else-if="!metrics.gpus.length" class="summary">暂未检测到独立 GPU（安装 NVIDIA 驱动后自动显示）</p>
-        <GpuStatus v-else :gpus="metrics.gpus" :status="unavailable ? undefined : metrics.gpuStatus"
+        <p v-else-if="!metrics.gpus.length && !gpuBlocked" class="summary">GPU 采样暂不可用，请检查宿主机驱动和采集服务。</p>
+        <GpuStatus v-else-if="metrics.gpus.length" :gpus="metrics.gpus" :status="gpuLive ? metrics.gpuStatus : undefined"
           :admin="user.isAdmin" :pending-key="pendingKey" :can-queue="canQueue" :busy="queue?.busy"
           :verifying-key="verifyingKey" @verify="verifyGPU" @toggle="toggleRequests" @apply="queue.open($event)" />
       </section>
@@ -171,6 +172,7 @@ import { useUserStore } from '@/pinia/modules/user'
 import { copyText } from '@/utils/copyText'
 import GaugeDetails from './components/gaugeDetails.vue'
 import GpuStatus from './components/GpuStatus.vue'
+import GpuMaintenance from './components/GpuMaintenance.vue'
 import MemberContainers from './components/memberContainers.vue'
 
 const TrafficChart = defineAsyncComponent(() => import('./components/TrafficChart.vue'))
@@ -198,6 +200,8 @@ const modes = [{ id: 'network', label: '流量' }, { id: 'disk', label: '磁盘 
 const labels = { running: '运行中', exited: '已停止', stopped: '已停止', created: '已创建', creating: '创建中', paused: '已暂停', failed: '创建失败', restarting: '重启中', dead: '异常' }
 
 const metrics = shallowRef(null)
+const gpuBlocked = computed(() => !!metrics.value?.gpuGuard && metrics.value.gpuGuard.state !== 'healthy')
+const gpuLive = computed(() => !unavailable.value && !gpuBlocked.value && !!metrics.value?.gpus.length)
 const pendingKey = ref('')
 const verifyingKey = ref('')
 const includeReserved = ref(false)

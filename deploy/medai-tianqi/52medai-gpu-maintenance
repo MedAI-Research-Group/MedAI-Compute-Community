@@ -1,0 +1,8 @@
+// Pair these updates in a guarded maintenance window. Other security fixes
+// keep the distribution's normal unattended-upgrade policy.
+Unattended-Upgrade::Package-Blacklist {
+    "^linux-(generic|image-|modules-|headers-|objects-nvidia-|signatures-nvidia-)";
+    "^linux-firmware-nvidia-";
+    "^(libnvidia-(cfg|compute|decode|encode|extra|fbc|gl)|nvidia-(driver|utils|kernel|firmware|compute|dkms|headless|open))";
+};
+Unattended-Upgrade::Automatic-Reboot "false";

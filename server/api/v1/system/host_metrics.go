@@ -7,6 +7,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/common/response"
 	"github.com/flipped-aurora/gin-vue-admin/server/model/system"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/gpuguard"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/gpustatus"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/hostmetrics"
 	"github.com/flipped-aurora/gin-vue-admin/server/service/instance"
@@ -41,12 +42,29 @@ func (s *SystemApi) HostMetrics(c *gin.Context) {
 	}
 	response.OkWithData(struct {
 		hostmetrics.Snapshot
+		GPUGuard     *gpuguard.Status            `json:"gpuGuard,omitempty"`
 		GPUStatus    map[int]gpustatus.Status    `json:"gpuStatus,omitempty"`
 		Jumpbox      gin.H                       `json:"jumpbox"`
 		Instances    instance.InstanceOverview   `json:"instances"`
 		TopProcesses *hostmetrics.ProcessRanking `json:"topProcesses,omitempty"`
 	}{
 		Snapshot: sample, GPUStatus: gpuStatus, Instances: overview, TopProcesses: top,
-		Jumpbox: gin.H{"host": jumpbox.ServerIp, "port": jumpbox.Port},
+		GPUGuard: gpuguard.Read(utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority),
+		Jumpbox:  gin.H{"host": jumpbox.ServerIp, "port": jumpbox.Port},
 	}, c)
+}
+
+func (s *SystemApi) GPUMaintenance(c *gin.Context) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		response.FailWithMessage("请核对维护参数", c)
+		return
+	}
+	if err := gpuguard.Request(in.Action); err != nil {
+		response.FailWithMessage(err.Error(), c)
+		return
+	}
+	response.OkWithMessage("已提交，等待宿主机确认", c)
 }
