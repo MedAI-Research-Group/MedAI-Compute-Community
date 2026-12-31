@@ -331,6 +331,98 @@ for name, digest in zip(sys.argv[1::2], sys.argv[2::2]):
 		if len(shared.Datasets) != 1 || shared.Datasets[0].Name != "Shared" || len(models) != 1 || models[0].Name != "Shared" {
 			t.Fatal("public catalog mismatch")
 		}
+		t.Run("append to running public mounts", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			stopped := make(chan struct{})
+			go func() { defer close(stopped); transfer.Run(ctx) }()
+			defer func() { cancel(); <-stopped }()
+			pool, err := filemanager.OpenDatasets(model.DatasetPublic, 0, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			// Simulate an operator-registered tree larger than both the request
+			// file limit and the test project quota, without materializing it.
+			d := model.Dataset{Name: "Registered", Visibility: model.DatasetPublic, LastNumber: 1}
+			if err = f.db.Create(&d).Error; err != nil {
+				t.Fatal(err)
+			}
+			v := model.DatasetVersion{ID: 900001, DatasetID: d.ID, Number: 1, Visibility: d.Visibility, InPlacePath: "upstream", FileCount: 1601077, Size: 97017195666, Digest: strings.Repeat("a", 64)}
+			if err = f.db.Create(&v).Error; err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(pool.LibraryRoot(), v.InPlacePath)
+			if err = os.Mkdir(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(dir, "shared.pt"), data, 0644); err != nil {
+				t.Fatal(err)
+			}
+			dv := shared.Datasets[0].Versions[0]
+			mv := models[0].Versions[0]
+			bindings, err := modellibrary.ResolveMounts(f.db, owner, []uint{mv.ID})
+			if err != nil || len(bindings) != 1 {
+				t.Fatal("model resolution", err)
+			}
+			container := "append-" + uuid.NewString()[:10]
+			dockerOutput(t, "run", "-d", "--network", "none", "--user", "100001:100001", "--group-add", "999999", "--name", container,
+				"-v", dir+":/upstream:ro", "-v", filepath.Join(pool.LibraryRoot(), filemanager.DatasetVersionDirectory(dv.ID))+":/dataset:ro", "-v", bindings[0].Source+":/model:ro", tag, "sleep", "180")
+			defer dockerOutput(t, "rm", "-f", container)
+			for _, item := range []struct {
+				kind, name, token, target string
+				resource, version         uint
+			}{
+				{"dataset", d.Name, admin, "/upstream", d.ID, v.ID},
+				{"dataset", "Shared", member, "/dataset", shared.Datasets[0].ID, dv.ID},
+				{"model", "Shared", member, "/model", models[0].ID, mv.ID},
+			} {
+				r := transfer.Request{Action: "submit", Kind: item.kind, Name: item.name, Version: "v1", ResourceID: fmt.Sprint(item.resource), BaseVersionID: item.version,
+					Source: "local", Visibility: "public", PublicRequest: true, Confirmed: true, Reason: "additional data", Files: []transfer.File{{Path: "shared.pt", Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}}}
+				expectFileResponse(t, f.json("POST", transferRoute, item.token, r), 7, nil)
+				r.Files[0].Path = "extras/new.txt"
+				j := f.transferAction(t, item.token, r)
+				if item.token == member {
+					if j.State != "pending" || j.ApprovedBy != 0 {
+						t.Fatal("missing approval gate")
+					}
+					expectFileResponse(t, f.json("POST", transferRoute, member, transfer.Request{ID: j.ID, Action: "start"}), 7, nil)
+					j = f.transferAction(t, admin, transfer.Request{ID: j.ID, Action: "approve"})
+				}
+				if j.State != "waiting" || j.ApprovedBy == 0 || j.Reserved != int64(len(data)) {
+					t.Fatal("incorrect incremental reservation", item.target, j.State, j.Reserved)
+				}
+				f.transferAction(t, item.token, transfer.Request{ID: j.ID, Action: "start"})
+				url := fmt.Sprintf("%s?id=%d&file=0&offset=0", transferRoute, j.ID)
+				expectFileResponse(t, f.call("PUT", url, item.token, "application/octet-stream", bytes.NewReader(data), nil), 0, nil)
+				dockerOutput(t, "exec", container, "test", "!", "-e", item.target+"/extras/new.txt")
+				f.transferAction(t, item.token, transfer.Request{ID: j.ID, Action: "finish"})
+				deadline := time.Now().Add(15 * time.Second)
+				for {
+					result, err := transfer.Get(ctx, j.OwnerID, false, j.ID)
+					if err != nil || result.State == "failed" || time.Now().After(deadline) {
+						t.Fatal(item.target, result.State, result.Message, err)
+					}
+					if result.State == "done" {
+						break
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+				dockerOutput(t, "exec", container, "sh", "-ec", `test "$(cat "$1/shared.pt")" = "public fixture"; test "$(cat "$1/extras/new.txt")" = "public fixture"; ! touch "$1/extras/write"`, "sh", item.target)
+				f.transferAction(t, item.token, transfer.Request{ID: j.ID, Action: "finish"})
+				expectFileResponse(t, f.json("POST", transferRoute, item.token, r), 7, nil)
+			}
+			var updated model.DatasetVersion
+			if err = f.db.First(&updated, v.ID).Error; err != nil || updated.FileCount != v.FileCount+1 || updated.Size != v.Size+int64(len(data)) || updated.Digest == v.Digest || len(updated.Manifest) != 0 {
+				t.Fatal("incorrect upstream totals", err)
+			}
+			updated = model.DatasetVersion{}
+			if err = f.db.First(&updated, dv.ID).Error; err != nil || len(updated.Manifest) != 2 || updated.FileCount != 2 {
+				t.Fatal("dataset manifest", err)
+			}
+			if _, err = modellibrary.ResolveMounts(f.db, other, []uint{mv.ID}); err != nil {
+				t.Fatal("public model did not validate", err)
+			}
+		})
 	})
 	expectFileResponse(t, f.call("DELETE", fmt.Sprintf("/instance/deleteInstance?ID=%d", created.ID), member, "", nil, nil), 0, nil)
 }

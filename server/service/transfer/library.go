@@ -50,7 +50,7 @@ func (j *Job) syncMountedFiles(ctx context.Context, scope *filemanager.Scope, ve
 // Resolve through the authenticated owner's catalog at submission, reservation
 // and finalization. No client-provided path, size or digest selects a base.
 func (j *Job) prepareBase(ctx context.Context) (string, error) {
-	if j.BaseVersionID == 0 {
+	if j.BaseVersionID == 0 || j.publicAppend() {
 		return "", nil
 	}
 	db := global.GVA_DB.WithContext(ctx)

@@ -94,7 +94,7 @@
         <template v-if="!workspace">
           <p v-if="newDataset" class="hint"><b>平台版本 1</b> · 新数据集自动从 1 开始。来源版本和发布日期可填在简介中。</p>
           <template v-else>
-            <label>拟用版本<input v-model.trim="draft.version" required maxlength="64" :aria-invalid="invalidDatasetVersion"></label>
+            <label>拟用版本<input v-model.trim="draft.version" required maxlength="80" :readonly="!!draft.baseVersionId && draft.visibility === 'public'" :aria-invalid="invalidDatasetVersion"></label>
             <p v-if="invalidDatasetVersion" role="alert">数据集平台版本须为 1 到 2147483647 的整数，例如 2 或 v2。</p>
           </template>
           <label>简介<input v-model.trim="draft.description"></label>
@@ -149,7 +149,7 @@ const draft = reactive({
 const fixedModel = !!draft.resourceId && draft.kind === 'model'
 const ssh = computed(() => draft.source === 'ssh')
 const workspace = computed(() => draft.kind === 'workspace')
-const canRequestPublic = computed(() => draft.source === 'local' && !draft.resourceId && !draft.run && !workspace.value)
+const canRequestPublic = computed(() => draft.source === 'local' && (!draft.resourceId || draft.baseVersionId) && !draft.run && !workspace.value)
 const newDataset = computed(() => draft.kind === 'dataset' && !draft.resourceId)
 const invalidDatasetVersion = computed(() => {
   if (draft.kind !== 'dataset' || newDataset.value) return false
@@ -171,7 +171,7 @@ const entries = shallowRef()
 const join = name => [folder.value, name].filter(Boolean).join('/')
 const size = computed(() => selection.value?.files.reduce((n, f) => n + f.size, 0) || 0)
 const archive = computed(() => draft.kind === 'dataset' && !draft.baseVersionId && (user.isAdmin || draft.visibility === 'private') && !selection.value?.folder && /\.(zip|tar\.gz)$/i.test(selection.value?.files[0]?.path || ''))
-const peak = computed(() => size.value + (draft.baseVersionId ? Number(init.baseSize) || 0 : 0) + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
+const peak = computed(() => size.value + (draft.baseVersionId && draft.visibility === 'private' ? Number(init.baseSize) || 0 : 0) + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
 const pool = computed(() => workspace.value ? 'workspace' : draft.visibility)
 const space = computed(() => props.overview.space?.[pool.value] ?? -1)
 const canSubmit = computed(() => ready.value && !saving.value && !loading.value && !invalidDatasetVersion.value && space.value >= peak.value &&
@@ -237,7 +237,7 @@ async function submit() {
     const selected = ssh.value ? { files: [], folder: false } : selection.value
     const { files, folder } = selected
     const job = await request('submit', { ...draft, files, folder, sourceId: Number(draft.sourceId),
-      publicRequest: !user.isAdmin && canRequestPublic.value && draft.visibility === 'public',
+      publicRequest: !!((!user.isAdmin || draft.baseVersionId) && canRequestPublic.value && draft.visibility === 'public'),
       version: newDataset.value ? '1' : draft.version,
       reason: selfService.value ? '' : draft.reason, confirmed: !selfService.value && draft.confirmed,
       directoryId: workspace.value ? Number(draft.directoryId) : 0, visibility: workspace.value ? 'private' : draft.visibility,

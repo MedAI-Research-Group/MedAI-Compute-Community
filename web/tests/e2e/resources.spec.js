@@ -33,6 +33,7 @@ for (const role of ['member', 'legacy']) test.describe(role, () => {
     await cards.getByRole('button', { name: '数据集', exact: true }).click()
     await expect(categoryLink).toHaveCount(0)
     await expect(cards.getByRole('button', { name: '上传数据集' })).toHaveCount(role === 'member' ? 1 : 0)
+    await expect(cards.getByRole('button', { name: '追加文件' })).toHaveCount(role === 'member' ? 1 : 0)
     await cards.getByRole('button', { name: '模型', exact: true }).click()
     await expect(categoryLink).toHaveCount(0)
     await expect(cards.getByRole('button', { name: '追加文件' })).toHaveCount(role === 'member' ? 1 : 0)
@@ -89,6 +90,48 @@ test.describe('成员追加文件', () => {
       expect(last.version).toBe('v5')
       expect(last.files.map(f => f.path)).toEqual(['new.csv'])
     }
+  })
+})
+
+for (const role of ['member', 'admin']) test.describe('公开追加 ' + role, () => {
+  test.use({ role })
+  test('按新增清单提交，大型原地数据集保留原版本，管理员直接上传', async ({ page }) => {
+    const version = { id: 91, number: 1, inPlace: true, reference: 'public:@v/91', fileCount: 1601077, size: 97017195666, mounts: [{ id: 16 }, { id: 25 }] }
+    await page.route('**/api/instance/datasetLibrary?visibility=public', route => route.fulfill({
+      json: { code: 0, data: { datasets: [{ id: 5, name: '公开样本', versions: [version] }] } }
+    }))
+    const ops = []
+    let job
+    await page.route('**/api/instance/transfers*', async route => {
+      const req = route.request()
+      const ok = data => route.fulfill({ json: { code: 0, data } })
+      if (req.method() === 'GET') return ok(new URL(req.url()).searchParams.has('id') ? job : { jobs: [job], chunkSize: 1024 })
+      if (req.method() === 'PUT') {
+        ops.push('put')
+        return ok({ received: 3 })
+      }
+      const body = req.postDataJSON()
+      ops.push(body.action)
+      if (body.action === 'submit') job = { ...body, id: 42, ownerId: 1, size: 3, received: 0, baseCount: version.fileCount, baseSize: version.size, state: role === 'admin' ? 'waiting' : 'pending' }
+      if (body.action === 'start') job.state = 'running'
+      if (body.action === 'finish') job.state = 'done'
+      return ok(job)
+    })
+    await signIn(page)
+    await page.getByRole('link', { name: '资源库' }).click()
+    await page.getByRole('article').filter({ hasText: '公开样本' }).getByRole('button', { name: '追加文件' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('2 个实例自动同步')
+    await expect(dialog.getByRole('button', { name: '上传完整新版' })).toHaveCount(0)
+    await dialog.locator('input[type=file]').first().setInputFiles({ name: 'new.csv', mimeType: 'text/csv', buffer: Buffer.from('abc') })
+    await expect(dialog).toContainText('追加后共 1601078 个文件')
+    await dialog.locator('textarea').fill('公开共享研究')
+    await dialog.getByRole('checkbox').check()
+    await dialog.getByRole('button', { name: role === 'admin' ? '直接追加并上传' : '申请追加文件' }).click()
+    await expect(page.getByRole('heading', { name: '传输中心', exact: true })).toBeVisible()
+    await expect.poll(() => ops).toEqual(role === 'admin' ? ['submit', 'start', 'put', 'finish'] : ['submit'])
+    expect(job).toMatchObject({ publicRequest: true, visibility: 'public', resourceId: '5', baseVersionId: 91, version: 'v1' })
+    expect(job.files.map(f => f.path)).toEqual(['new.csv'])
   })
 })
 

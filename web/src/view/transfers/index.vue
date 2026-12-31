@@ -49,7 +49,7 @@
         <div><small>目标</small>{{ kinds[job.kind] }} · {{ job.kind === 'workspace' ? '#' + job.directoryId + ' ' + (job.destination || '指定落点') : (job.visibility === 'public' ? '公开' : '私有') + ' · ' + job.version }}</div>
         <div><small>提交时间</small>{{ localDateTime(job.submitted) }}</div>
         <div v-if="job.fileCount"><small>文件清单</small><span>{{ job.fileCount }} 个文件</span></div>
-        <div v-if="job.baseVersionId"><small>追加文件</small>保留原版 #{{ job.baseVersionId }} 的 {{ job.baseCount }} 个文件，新版约 {{ displayBytes(job.baseSize + job.size) }}</div>
+        <div v-if="job.baseVersionId"><small>追加文件</small>保留原版 #{{ job.baseVersionId }} 的 {{ job.baseCount }} 个文件，追加后约 {{ displayBytes(job.baseSize + job.size) }}</div>
         <div v-else-if="job.resourceId"><small>入库方式</small>完整新版</div>
         <div v-else-if="job.kind === 'dataset'"><small>入库方式</small>{{ job.extract ? '解压后入库' : '保留原文件' }}</div>
         <div v-if="job.extract"><small>解压上限</small>{{ displayBytes(job.expandedSize) }}</div>
@@ -67,7 +67,8 @@
       <p v-if="job.description">{{ job.description }}</p>
       <p v-if="job.reason">用途&emsp;{{ job.reason }}</p>
       <p v-if="job.confirmed" class="hint">申请人已确认使用授权和脱敏要求。</p>
-      <p v-if="job.publicRequest" class="hint">申请直接上传到公开库。批准并完成入库后，全体成员可见。</p>
+      <p v-if="job.publicRequest && job.baseVersionId" class="hint">新增文件将直接加入当前公开版本，对全体成员可见，已挂载的实例自动同步。原文件不会被覆盖。</p>
+      <p v-else-if="job.publicRequest" class="hint">申请直接上传到公开库。批准并完成入库后，全体成员可见。</p>
       <p v-if="job.priorId">关联申请 <button @click="detail(job.priorId)">#{{ job.priorId }}</button></p>
       <p v-if="job.rejection" role="alert">驳回原因&emsp;{{ job.rejection }}</p>
       <details v-if="job.files?.length"><summary>查看文件清单（{{ job.files.length }}）</summary>
@@ -243,7 +244,12 @@ function show(q) {
   if (incoming) cache.set(selectedId, incoming)
   chosen.value = cache.get(selectedId)
   if (!selectedId && q.kind) create(q)
-  refresh()
+  refresh().then(() => {
+    const current = job.value
+    if (incoming && incoming === chosen.value && user.isAdmin && current?.id === selectedId &&
+      current.state === 'waiting' && current.publicRequest && current.baseVersionId &&
+      current.ownerId === user.userInfo.ID && matched.value && !uploading.value) start()
+  })
 }
 watch(() => route.fullPath, () => { if (route.name === 'transfers') show(route.query) }, { immediate: true })
 function select(selection) {
@@ -270,6 +276,7 @@ function submitted(item, selection) {
     return detail(item.id)
   }
   if (selection.local) cache.set(item.id, selection)
+  if (item.publicRequest && item.baseVersionId && item.state === 'waiting') return detail(item.id)
   if (item.kind === 'workspace' && ['waiting', 'running'].includes(item.state)) {
     ElMessage.success(item.state === 'waiting' ? '传输已创建，请点击“开始上传”' : '已开始复制到工作目录')
     return detail(item.id)

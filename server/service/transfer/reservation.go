@@ -56,7 +56,7 @@ func (j *Job) authorized(ctx context.Context) bool {
 		return true
 	}
 	if j.Visibility == "public" {
-		return j.MemberPublicRequest(&u)
+		return j.MemberPublicRequest(&u) || j.publicAppend() && u.AuthorityId == system.MedAIMemberAuthority && u.ComputeRole == "member" && u.SessionVersion > 0
 	}
 	return u.AuthorityId == system.MedAIMemberAuthority && u.ComputeRole == "member" && u.SessionVersion > 0
 }
@@ -67,6 +67,9 @@ func (j *Job) plan(ctx context.Context) error {
 	}
 	if j.Kind == "workspace" {
 		return nil
+	}
+	if j.publicAppend() {
+		return j.planPublicAppend(ctx)
 	}
 	adapter, ok := libraries[j.Kind]
 	if !ok {
@@ -185,7 +188,10 @@ func (r *Record) reserve(ctx context.Context, actor uint) error {
 	defer admission.Unlock()
 	// Temporary payload becomes the destination by rename. Extraction needs
 	// space for both the original archive and its bounded output.
-	j.Reserved = j.Size + j.ExpandedSize + j.BaseSize
+	j.Reserved = j.Size + j.ExpandedSize
+	if !j.publicAppend() {
+		j.Reserved += j.BaseSize
+	}
 	r.Remaining = j.Reserved
 	if err := r.checkCapacity(ctx); err != nil {
 		return err
@@ -195,8 +201,10 @@ func (r *Record) reserve(ctx context.Context, actor uint) error {
 		return err
 	}
 	defer s.Close()
-	if exists, err := s.TransferExists(specFor(r)); err != nil || exists {
-		return errConflict
+	if !j.publicAppend() {
+		if exists, err := s.TransferExists(specFor(r)); err != nil || exists {
+			return errConflict
+		}
 	}
 	// Only a pending application has an actual reviewer. A new self-service
 	// task goes straight to reservation without fabricating an approval.
@@ -205,7 +213,9 @@ func (r *Record) reserve(ctx context.Context, actor uint) error {
 	}
 	deadline := time.Now().UTC().Add(retention)
 	j.ExpiresAt = &deadline
-	if j.selfService() && j.Source == "local" {
+	if j.publicAppend() && j.OwnerID == actor {
+		j.transition(actor, "waiting", "管理员直接追加，已预留新增文件的空间")
+	} else if j.selfService() && j.Source == "local" {
 		j.transition(actor, "waiting", "工作目录已预留空间，可以开始上传")
 	} else if j.selfService() {
 		j.transition(actor, "running", "正在复制到本人的工作目录")

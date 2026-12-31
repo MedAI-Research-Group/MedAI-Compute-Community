@@ -49,7 +49,7 @@
         <footer>
           <span>{{ card.files }} 个文件 · {{ card.mounts }} 挂载</span>
           <div class="tools">
-            <button v-if="canUpload && card.visibility === 'private'" class="append" @click="openUpload(card)">追加文件</button>
+            <button v-if="canUpload" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
             <router-link class="mount" :to="canCreate && card.mount ? card.mount : card.details">
               {{ canCreate && card.mount ? '挂载创建' : '查看详情' }} <span aria-hidden="true">→</span>
             </router-link>
@@ -65,7 +65,7 @@
 </template>
 
 <script setup>
-import { Box, Coin, Lock, RefreshRight, Search, Sort, Upload, View as Globe } from '@element-plus/icons-vue'
+import { Box, Coin, Lock, Plus, RefreshRight, Search, Sort, Upload, View as Globe } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { getDatasetLibrary } from '@/api/instance/datasetLibrary'
 import { listModels } from '@/api/modelLibrary'
@@ -81,7 +81,7 @@ const canCreate = computed(() => user.canCreateInstances && allowed.value.has('i
 const canUpload = computed(() => allowed.value.has('transfers') && (user.isSelfServiceMember || user.isAdmin))
 const upload = shallowRef(null)
 function openUpload(card) {
-  upload.value = { card, kind: card?.kind || kind.value, visibility: card?.visibility || visibility.value || 'private' }
+  upload.value = { card, kind: card?.kind || kind.value, visibility: card?.visibility || visibility.value || 'private', admin: user.isAdmin }
 }
 const cards = shallowRef([])
 const kind = ref('')
@@ -156,7 +156,9 @@ header, footer, .notice { display: flex; align-items: center; gap: 11px; }
 .tools a:not(.mount) { color: var(--medai-muted); }
 .tools button, .scope-list button, select { padding: 0; cursor: pointer; background: transparent; border: 0; color: inherit; }
 .tools .primary { background: #2365d9; color: white; border-radius: 8px; padding: 8px 14px; }
-.tools .append, .scope-list button:hover { color: var(--medai-primary); }
+.tools .append { color: var(--medai-primary); font-weight: 550; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }
+.tools .append:hover { border-color: currentColor; background: color-mix(in srgb, currentColor 11%, transparent); }
+.scope-list button:hover { color: var(--medai-primary); }
 .scopes { border-bottom: 1px solid var(--medai-border); margin-top: -8px; font-size: 13px; }
 .scope-list { gap: 20px; }
 .scope-list button { padding: 9px 0; border-bottom: 2px solid transparent; }

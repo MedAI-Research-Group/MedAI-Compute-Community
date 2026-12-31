@@ -65,13 +65,13 @@ func validateTarget(ctx context.Context, owner uint, admin bool, r *Request) err
 	if r.Visibility == "" {
 		r.Visibility = "private"
 	}
-	if r.PublicRequest && !r.newPublicUpload() {
+	if r.PublicRequest && !r.newPublicUpload() && !r.publicAppend() {
 		return errDenied
 	}
-	if r.Visibility != "private" && !(r.Visibility == "public" && (admin || r.newPublicUpload())) {
+	if r.Visibility != "private" && !(r.Visibility == "public" && (admin || r.newPublicUpload() || r.publicAppend())) {
 		return errDenied
 	}
-	if r.BaseVersionID != 0 && (r.ResourceID == "" || r.Source != "local" || r.Kind == "workspace" || r.Extract || r.Visibility != "private") {
+	if r.BaseVersionID != 0 && (r.ResourceID == "" || r.Source != "local" || r.Kind == "workspace" || r.Extract || r.Visibility != "private" && !r.publicAppend()) {
 		return errDenied
 	}
 	if r.Kind == "workspace" {
@@ -171,6 +171,23 @@ func submit(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		}
 	}
 	rec := Record{Key: uuid.NewString(), Job: Job{Request: r, Size: size, OwnerID: actor, Owner: u.Username, Submitted: time.Now().UTC()}}
+	if r.publicAppend() {
+		err = filemanager.WithDatasetMutation(func() error {
+			if !rec.Job.authorized(ctx) {
+				return errDenied
+			}
+			if admin && u.AuthorityId == system.MedAIAdminAuthority {
+				rec.Job.ApprovedBy = actor
+				return rec.reserve(ctx, actor)
+			}
+			if err := rec.Job.plan(ctx); err != nil {
+				return err
+			}
+			rec.Job.transition(actor, "pending", "公开追加已提交，管理员批准后才可上传")
+			return rec.save(ctx)
+		})
+		return rec.Job, err
+	}
 	if r.selfService() {
 		err = rec.reserve(ctx, actor)
 		return rec.Job, err
@@ -243,7 +260,11 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 		}
 		switch r.Action {
 		case "approve":
-			err = rec.reserve(ctx, actor)
+			if j.publicAppend() {
+				err = filemanager.WithDatasetMutation(func() error { return rec.reserve(ctx, actor) })
+			} else {
+				err = rec.reserve(ctx, actor)
+			}
 			return *j, err
 		case "withdraw":
 			j.transition(actor, "withdrawn", "申请已撤回")
@@ -285,7 +306,11 @@ func Action(ctx context.Context, actor uint, admin bool, r Request) (Job, error)
 				return Job{}, errState
 			}
 			// Copying and verifying a large base must outlive the browser request.
-			j.transition(actor, "verifying", "正在合并并校验新版本，关闭页面不会中断任务")
+			message := "正在合并并校验新版本，关闭页面不会中断任务"
+			if j.publicAppend() {
+				message = "正在校验新增文件，完成后自动同步到已挂载的实例"
+			}
+			j.transition(actor, "verifying", message)
 			if err := rec.save(ctx); err != nil {
 				return Job{}, err
 			}

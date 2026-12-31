@@ -86,7 +86,16 @@ func weightIndex(name string) (string, bool) {
 // only shard maps here so incomplete folders can still be discarded before
 // the atomic handoff. Registration verifies the final tree independently.
 func VerifyIndices(ctx context.Context, root *os.Root, files []File) error {
-	positions := filePositions(files)
+	return VerifyAddedIndices(ctx, root, nil, files)
+}
+
+// New shard maps may refer to existing weights. Only newly uploaded maps
+// are read from staging, after their transfer hashes have been verified.
+func VerifyAddedIndices(ctx context.Context, root *os.Root, base, files []File) error {
+	positions := filePositions(base)
+	for i, f := range files {
+		positions[f.Path] = len(base) + i
+	}
 	for _, f := range files {
 		if _, ok := weightIndex(f.Path); !ok {
 			continue

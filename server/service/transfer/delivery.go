@@ -133,6 +133,9 @@ func (r *Record) finish(ctx context.Context) error {
 	}
 	defer s.Close()
 	spec := specFor(r)
+	if j.publicAppend() {
+		return r.finishPublicAppend(ctx, s, spec)
+	}
 	published, err := s.TransferPublished(spec)
 	if err != nil {
 		if !r.Publishing && !j.admitted() {
@@ -240,7 +243,7 @@ func (r *Record) planAndVerify(ctx context.Context, s *filemanager.Scope, spec f
 		}
 		return r.failure(ctx, errors.New("校验暂时失败，请检查磁盘空间后重试"))
 	}
-	if verify := verifiers[r.Job.Kind]; verify != nil {
+	if verify := verifiers[r.Job.Kind]; verify != nil && !r.Job.publicAppend() {
 		root, err := s.VerifiedDirectory(spec)
 		if err != nil {
 			return r.failure(ctx, errConflict)
