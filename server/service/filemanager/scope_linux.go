@@ -67,7 +67,7 @@ func OpenHost(protected ...string) (*Scope, error) {
 		return nil, err
 	}
 	s := &Scope{root: root, host: true}
-	s.protectedTrees = append(s.protectedTrees, SSDRoot)
+	s.protectedTrees = append(s.protectedTrees, SSDRoot, DatasetHistory)
 	if datasets := DatasetRoot(); filepath.IsAbs(datasets) && datasets != "/" {
 		collection := filepath.Join(datasets, datasetCollections)
 		s.protectedTrees = append(s.protectedTrees, collection)

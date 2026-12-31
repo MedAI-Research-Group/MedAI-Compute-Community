@@ -32,6 +32,7 @@ func bizModel() error {
 		instance.DatasetVersion{},
 		instance.DatasetReview{},
 		resourceadmin.Move{},
+		resourceadmin.DuplicateScan{},
 		instance.StorageSnapshot{},
 		instance.ComputeQuota{},
 		instance.IdlePolicy{},

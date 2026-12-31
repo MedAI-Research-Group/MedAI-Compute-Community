@@ -321,6 +321,7 @@ func process(ctx context.Context, db *gorm.DB, m Move) {
 // copies and retries cleanup independently of the administrator's session.
 func Run(ctx context.Context) {
 	go runStorage(ctx)
+	go runDuplicateSchedule(ctx)
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for ctx.Err() == nil {

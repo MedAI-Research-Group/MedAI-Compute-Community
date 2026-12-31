@@ -1,0 +1,5 @@
+# Only for an offline legacy tree hidden by the service's live dataset bind.
+[Service]
+Environment=MEDAI_DATASET_HISTORY=1
+BindPaths=/data/datasets:/run/medai-dataset-history
+ReadWritePaths=/run/medai-dataset-history

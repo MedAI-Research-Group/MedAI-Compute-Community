@@ -4,6 +4,7 @@
       <h1 class="medai-page-title">资源库</h1>
       <div v-if="canUpload || user.isAdmin" class="tools top-actions">
         <router-link v-if="canUpload" :to="{ name: 'transfers' }"><el-icon><Sort /></el-icon>传输中心</router-link>
+        <button v-if="user.isAdmin" type="button" @click="duplicates = true"><el-icon><Files /></el-icon>重复数据检测</button>
         <ResourceApprovals v-if="user.isAdmin" ref="inbox" v-model:items="approvals" @changed="afterApproval" />
         <button v-if="canUpload" class="primary" @click="openUpload()"><el-icon><Upload /></el-icon>上传{{ category?.label || '资源' }}</button>
       </div>
@@ -33,6 +34,7 @@
       <span>SSD 可用 {{ displayBytes(ssd.available) }} / 1 TiB</span>
     </div>
     <ResourceUpload v-if="upload && canUpload" :initial="upload" :types="types.filter(t => t.id)" @close="upload = null" />
+    <DuplicateCheck v-if="duplicates && user.isAdmin" @close="duplicates = false" @changed="load" />
     <StorageMove v-if="selected && user.isAdmin" :card="selected" :ssd="ssd" @close="selection = ''" @changed="load" />
     <div v-if="moveError" class="notice medai-card" role="alert">{{ moveError }}<el-button @click="load">重试</el-button></div>
     <div v-if="errors.length" class="notice medai-card" role="alert">
@@ -86,7 +88,7 @@
 </template>
 
 <script setup>
-import { Box, Coin, Lock, Plus, RefreshRight, Search, Sort, Upload, View as Globe } from '@element-plus/icons-vue'
+import { Box, Coin, Files, Lock, Plus, RefreshRight, Search, Sort, Upload, View as Globe } from '@element-plus/icons-vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { taskContext } from '../workbench/useTasks'
 import { getDatasetLibrary } from '@/api/instance/datasetLibrary'
@@ -100,6 +102,7 @@ import ResourceActions from './ResourceActions.vue'
 import ResourceApprovals from './ResourceApprovals.vue'
 import ResourceUpload from './ResourceUpload.vue'
 import StorageMove from './StorageMove.vue'
+import DuplicateCheck from './DuplicateCheck.vue'
 
 const user = useUserStore()
 const tasks = inject(taskContext, null)
@@ -114,6 +117,7 @@ const canUpload = computed(() => allowed.value.has('transfers') && (user.isSelfS
 const upload = shallowRef(null)
 const ssd = shallowRef(null)
 const selection = ref('')
+const duplicates = ref(false)
 const selected = computed(() => cards.value.find(c => c.key === selection.value))
 let storageTimer
 function moveStatus(card) {
@@ -253,6 +257,7 @@ header, footer, .notice { display: flex; align-items: center; gap: 11px; }
 }
 .bar { justify-content: space-between; flex-wrap: wrap; }
 .tools { gap: 12px; font-size: 13px; }
+.top-actions { flex-wrap: wrap; }
 .tools a:not(.mount) { color: var(--medai-muted); }
 .tools button:not(.inbox), .scope-list button, select { padding: 0; cursor: pointer; background: transparent; border: 0; color: inherit; }
 .tools button.primary { background: var(--medai-action); color: var(--medai-action-text); border-radius: 8px; padding: 8px 14px; }

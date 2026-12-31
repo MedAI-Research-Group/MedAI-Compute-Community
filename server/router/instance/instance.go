@@ -16,6 +16,8 @@ func (s *InstanceRouter) InitDatasetLibrary(router *gin.RouterGroup) {
 	group.PUT("datasetLibrary", instanceApi.UpdateDataset)
 	group.GET("resourceOwners", instanceApi.ResourceOwners)
 	group.GET("resourceMoves", instanceApi.ResourceMoves)
+	group.GET("datasetDuplicates", instanceApi.DatasetDuplicates)
+	group.POST("datasetDuplicates", instanceApi.DatasetDuplicates)
 	group.GET("resourceApprovals", instanceApi.ResourceApprovals)
 	group.DELETE("datasetLibrary", instanceApi.DeleteDataset)
 	group.GET("datasetImpact", instanceApi.DatasetImpact)

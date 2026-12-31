@@ -44,6 +44,8 @@ var computeActions = map[string]string{
 
 func auditAction(route, method string) string {
 	switch {
+	case route == "/instance/datasetDuplicates" && method == "POST":
+		return "dataset.duplicate.request"
 	case route == "/instance/transfers" && method == "PUT":
 		return "transfer.chunk"
 	case route == "/instance/transfers" && method == "POST":
@@ -252,7 +254,7 @@ func recordRequest(c *gin.Context, route string, e system.ComputeEvent) {
 		id = auditID(c.Query("id"))
 	}
 	switch {
-	case route == "/instance/datasetReview" || route == "/instance/datasetLibrary" || route == "/instance/datasetImpact":
+	case route == "/instance/datasetReview" || route == "/instance/datasetLibrary" || route == "/instance/datasetImpact" || route == "/instance/datasetDuplicates":
 		e.OwnerID = c.GetUint("auditOwnerID")
 		if target := c.GetString("datasetTarget"); target != "" {
 			e.Target = target

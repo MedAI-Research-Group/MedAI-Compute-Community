@@ -42,6 +42,33 @@ func (*InstanceApi) ResourceMoves(c *gin.Context) {
 	resourceResult(c, rows, err)
 }
 
+func (*InstanceApi) DatasetDuplicates(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if !modelAdmin(c) {
+		response.NoPermission(c)
+		return
+	}
+	ctx, actor := c.Request.Context(), utils.GetUserInfo(c).BaseClaims.ID
+	if c.Request.Method == http.MethodGet {
+		status, err := resourceadmin.Duplicates(ctx, actor)
+		resourceResult(c, status, err)
+		return
+	}
+	var in struct{ Action, ID, Confirmation string }
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if c.ShouldBindJSON(&in) != nil || (in.Action != "scan" && in.Action != "clean") {
+		c.Set("operationFailed", true)
+		response.FailWithMessage("请核对检测操作", c)
+		return
+	}
+	c.Set("datasetDecision", in.Action)
+	err := resourceadmin.QueueDuplicates(ctx, actor, in.Action, in.ID, in.Confirmation)
+	if err != nil {
+		c.Set("operationFailed", true)
+	}
+	resourceResult(c, gin.H{}, err)
+}
+
 func (*InstanceApi) ResourceApprovals(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	if !modelAdmin(c) {

@@ -119,6 +119,19 @@ func (v Viewer) Impact(ctx context.Context, datasetID, versionID uint) (Impact, 
 }
 
 func (v Viewer) Delete(ctx context.Context, datasetID, versionID uint, confirmation string) error {
+	return v.deleteChecked(ctx, datasetID, versionID, confirmation, nil)
+}
+
+// DeleteDuplicate reuses the normal impact and tombstone protocol. Recheck
+// both participants in the transaction that retires the redundant version.
+func (v Viewer) DeleteDuplicate(ctx context.Context, datasetID, versionID uint, confirmation string, guard func(*gorm.DB) error) error {
+	if !v.Admin || versionID == 0 || guard == nil {
+		return ErrAccess
+	}
+	return v.deleteChecked(ctx, datasetID, versionID, confirmation, guard)
+}
+
+func (v Viewer) deleteChecked(ctx context.Context, datasetID, versionID uint, confirmation string, guard func(*gorm.DB) error) error {
 	var op removal
 	err := filemanager.WithDatasetMutation(func() error {
 		return global.GVA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -129,6 +142,11 @@ func (v Viewer) Delete(ctx context.Context, datasetID, versionID uint, confirmat
 			}
 			if op.impact.Confirmation != confirmation {
 				return errors.New("删除影响已变化，请重新确认")
+			}
+			if guard != nil {
+				if err := guard(tx); err != nil {
+					return err
+				}
 			}
 			return op.retire(tx)
 		})
