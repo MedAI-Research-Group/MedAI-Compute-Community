@@ -4,6 +4,12 @@ test('GPU 版本冲突显示等待条件，管理员只能安排窗口和请求�
   const gpuGuard = {
     state:'mismatch', reason:'GPU 驱动版本不匹配', driver:'620.70.06', library:'620.70.10',
     count:5, expected:5, hour:3, idle:0, scheduled:true, blocker:'等待 4 个活动容器退出',
+    containers:[
+      {instanceId:1,name:'lab-one',owner:'成员甲',status:'running',sessions:1,training:0,assigned:1},
+      {instanceId:2,name:'lab-two',owner:'成员甲',status:'running',sessions:0,training:1,assigned:2},
+      {instanceId:3,name:'cpu',owner:'成员乙',status:'paused',sessions:0,training:0,assigned:0},
+      {name:'宿主机容器 · 123456abcdef',owner:'归属待核实',status:'running'}
+    ],
     history:[{at:1798000000,message:'首次发现版本异常'}]
   }
   await page.route('**/api/system/hostMetrics', route => route.fulfill({json:{code:0,data:{...metrics,gpus:[],gpuGuard}}}))
@@ -14,6 +20,11 @@ test('GPU 版本冲突显示等待条件，管理员只能安排窗口和请求�
   })
   await signIn(page)
   await expect(page.getByText('等待 4 个活动容器退出')).toBeVisible()
+  const blocked = page.getByRole('table',{name:'影响维护的活动容器'})
+  await expect(blocked.getByRole('rowheader',{name:'成员甲'})).toHaveCount(2)
+  await expect(blocked.getByRole('link',{name:/lab-one/})).toHaveAttribute('href',/name=lab-one/)
+  await expect(blocked.getByRole('row').filter({hasText:'lab-two'})).toContainText('2 张')
+  await expect(blocked.getByText('归属待核实')).toBeVisible()
   await expect(page.getByText('硬件数据实时')).toHaveCount(0)
   await expect(page.getByText('内核驱动 620.70.06')).toBeVisible()
   await page.getByRole('button',{name:'立即检测',exact:true}).click()

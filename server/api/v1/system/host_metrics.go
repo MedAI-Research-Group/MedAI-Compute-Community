@@ -16,6 +16,11 @@ import (
 	"go.uber.org/zap"
 )
 
+type maintenanceReport struct {
+	*gpuguard.Status
+	Containers []instance.MaintenanceContainer `json:"containers,omitempty"`
+}
+
 func (s *SystemApi) HostMetrics(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	overview, err := (&instance.InstanceService{}).HostOverview(c.Request.Context(), utils.GetUserID(c), utils.GetUserAuthorityId(c))
@@ -26,7 +31,15 @@ func (s *SystemApi) HostMetrics(c *gin.Context) {
 	}
 	jumpbox := global.GVA_CONFIG.Jumpbox
 	var top *hostmetrics.ProcessRanking
-	if utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority {
+	admin := utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority
+	var maintenance *maintenanceReport
+	if guard := gpuguard.Read(admin); guard != nil {
+		maintenance = &maintenanceReport{Status: guard}
+		if admin && len(guard.Active) > 0 {
+			maintenance.Containers = instance.MaintenanceContainers(c.Request.Context(), guard.Active)
+		}
+	}
+	if admin {
 		top = hostmetrics.TopProcesses()
 	}
 	sample := hostmetrics.Latest()
@@ -42,14 +55,14 @@ func (s *SystemApi) HostMetrics(c *gin.Context) {
 	}
 	response.OkWithData(struct {
 		hostmetrics.Snapshot
-		GPUGuard     *gpuguard.Status            `json:"gpuGuard,omitempty"`
+		GPUGuard     *maintenanceReport          `json:"gpuGuard,omitempty"`
 		GPUStatus    map[int]gpustatus.Status    `json:"gpuStatus,omitempty"`
 		Jumpbox      gin.H                       `json:"jumpbox"`
 		Instances    instance.InstanceOverview   `json:"instances"`
 		TopProcesses *hostmetrics.ProcessRanking `json:"topProcesses,omitempty"`
 	}{
 		Snapshot: sample, GPUStatus: gpuStatus, Instances: overview, TopProcesses: top,
-		GPUGuard: gpuguard.Read(utils.GetUserAuthorityId(c) == system.MedAIAdminAuthority),
+		GPUGuard: maintenance,
 		Jumpbox:  gin.H{"host": jumpbox.ServerIp, "port": jumpbox.Port},
 	}, c)
 }

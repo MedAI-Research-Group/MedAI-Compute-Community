@@ -177,13 +177,19 @@ def platform_idle():
 
 
 def blocker(expected, report):
-    count = 0
-    for engine in ("/run/docker.sock", "/run/medai-engine/docker.sock"):
-        output = run("docker", "-H", "unix://" + engine, "ps", "-aq", "--filter", "status=running",
+    containers = []
+    for engine, path in (("host", "/run/docker.sock"), ("platform", "/run/medai-engine/docker.sock")):
+        output = run("docker", "-H", "unix://" + path, "ps", "-a", "--no-trunc",
+                     "--format", "{{.ID}} {{.State}}", "--filter", "status=running",
                      "--filter", "status=paused", "--filter", "status=restarting", "--filter", "status=removing")
-        count += len(output.splitlines())
-    if count:
-        return f"等待 {count} 个活动容器退出"
+        for line in output.splitlines():
+            cid, status = line.split()
+            if not re.fullmatch("[a-f0-9]{64}", cid):
+                raise ValueError("incomplete container identity")
+            containers.append(dict(id=cid, engine=engine, status=status))
+    report["activeContainers"] = containers
+    if containers:
+        return f"等待 {len(containers)} 个活动容器退出"
     if run("loginctl", "list-sessions", "--no-legend", "--no-pager") or run("who"):
         return "等待宿主机登录会话结束"
     if not platform_idle():

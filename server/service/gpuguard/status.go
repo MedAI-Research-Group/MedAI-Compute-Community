@@ -23,21 +23,28 @@ type Event struct {
 	Message string `json:"message"`
 }
 
+type Container struct {
+	ID     string `json:"id"`
+	Engine string `json:"engine"`
+	Status string `json:"status"`
+}
+
 type Status struct {
-	At         int64   `json:"at"`
-	State      string  `json:"state"`
-	Reason     string  `json:"reason"`
-	Count      int     `json:"count"`
-	Expected   int     `json:"expected"`
-	Driver     string  `json:"driver,omitempty"`
-	Library    string  `json:"library,omitempty"`
-	Blocker    string  `json:"blocker,omitempty"`
-	Scheduled  bool    `json:"scheduled"`
-	RebootOnly bool    `json:"rebootOnly"`
-	Paused     bool    `json:"paused"`
-	Hour       int     `json:"hour"`
-	Idle       int     `json:"idle"`
-	History    []Event `json:"history,omitempty"`
+	At         int64       `json:"at"`
+	State      string      `json:"state"`
+	Reason     string      `json:"reason"`
+	Count      int         `json:"count"`
+	Expected   int         `json:"expected"`
+	Driver     string      `json:"driver,omitempty"`
+	Library    string      `json:"library,omitempty"`
+	Blocker    string      `json:"blocker,omitempty"`
+	Scheduled  bool        `json:"scheduled"`
+	RebootOnly bool        `json:"rebootOnly"`
+	Paused     bool        `json:"paused"`
+	Hour       int         `json:"hour"`
+	Idle       int         `json:"idle"`
+	History    []Event     `json:"history,omitempty"`
+	Active     []Container `json:"-"`
 }
 
 func enabled() bool {
@@ -46,15 +53,21 @@ func enabled() bool {
 }
 
 func decode(data []byte, now time.Time, admin bool) *Status {
-	var s Status
-	if json.Unmarshal(data, &s) != nil || s.At > now.Unix() || now.Unix()-s.At > 90 || s.State == "" ||
+	var raw struct {
+		Status
+		Containers []Container `json:"activeContainers"`
+	}
+	s := &raw.Status
+	if json.Unmarshal(data, &raw) != nil || s.At > now.Unix() || now.Unix()-s.At > 90 || s.State == "" ||
 		(s.State == "healthy" && (s.Expected <= 0 || s.Count != s.Expected || s.Driver == "" || s.Driver != s.Library)) {
 		return &Status{State: "offline", Reason: "GPU 自检服务失联，已暂停新分配"}
 	}
 	if !admin {
 		s.Driver, s.Library, s.Blocker, s.History = "", "", "", nil
+	} else {
+		s.Active = raw.Containers
 	}
-	return &s
+	return s
 }
 
 func Read(admin bool) *Status {

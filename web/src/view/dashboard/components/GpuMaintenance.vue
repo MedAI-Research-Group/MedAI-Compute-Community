@@ -13,6 +13,33 @@
       </p>
       <p v-if="admin && guard.blocker">{{ guard.blocker }}</p>
     </div>
+    <template v-if="admin && guard.containers?.length">
+      <div class="occupancy" tabindex="0">
+        <table aria-label="影响维护的活动容器">
+          <thead><tr><th>归属成员</th><th>实例</th><th>容器状态</th><th>平台会话</th><th>未结束训练</th><th>已分配 GPU</th><th>CPU 用量</th></tr></thead>
+          <tbody>
+            <tr v-for="item in guard.containers" :key="item.instanceId || item.name">
+              <th scope="row">{{ item.owner }}</th>
+              <td>
+                <router-link v-if="item.instanceId" :to="{name:'instance',query:{name:item.name}}">{{ item.name || '#' + item.instanceId }} ↗</router-link>
+                <span v-else>{{ item.name }}</span>
+              </td>
+              <td>{{ states[item.status] || '待核实' }}</td>
+              <template v-if="item.instanceId">
+                <td :class="{ engaged:item.sessions }">{{ item.sessions }} 个</td>
+                <td :class="{ engaged:item.training }">{{ item.training }} 个</td>
+                <td>{{ item.assigned }} 张</td>
+                <td :title="item.usage ? '采样于 ' + date(new Date(item.usage.sampledAt).getTime()/1000) : ''">
+                  {{ cpu(item.usage?.cpuCores) }}
+                </td>
+              </template>
+              <td v-else colspan="4">未关联平台实例，无法核实活动</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <small class="note">点击实例名查看详情。会话和训练只统计平台记录，手动启动的程序可能仍在运行。已分配 GPU 数量不代表实际用量。</small>
+    </template>
     <div v-if="admin" class="tools">
       <small v-if="guard.at">最近自检 {{ date(guard.at) }}</small>
       <el-button link type="primary" :disabled="disabled" @click="send('check')">立即检测</el-button>
@@ -50,6 +77,11 @@ const blocked = computed(() => props.guard.state !== 'healthy')
 const rebootOnly = computed(() => props.guard.rebootOnly || props.guard.state === 'mismatch')
 const disabled = computed(() => busy.value || props.offline || props.guard.state === 'maintenance')
 const date = at => new Date(at * 1000).toLocaleString('zh-CN', {hour12:false})
+const states = {running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中'}
+function cpu(cores) {
+  if (!Number.isFinite(cores)) return '—'
+  return cores > 0 && cores < 0.01 ? '< 0.01 核' : cores.toFixed(2) + ' 核'
+}
 async function send(action) {
   if (!props.admin || disabled.value) return
   busy.value = true
@@ -71,6 +103,13 @@ async function send(action) {
 .warning { background:var(--medai-warning-bg); color:var(--medai-warning); padding:14px 16px; border-radius:10px; }
 strong { font-size:15px; }
 p { margin:6px 0; }
+.occupancy { overflow:auto; max-height:260px; border:1px solid var(--medai-border); border-radius:8px; margin-top:10px; background:var(--medai-surface); color:var(--medai-text); }
+table { width:100%; border-spacing:0; text-align:left; font-variant-numeric:tabular-nums; }
+th,td { padding:7px 12px; white-space:nowrap; }
+thead th { position:sticky; top:0; color:var(--medai-muted); background:var(--medai-secondary); font-weight:500; }
+tbody tr+tr > * { border-top:1px solid var(--medai-rule); }
+.engaged { font-weight:600; color:var(--medai-success); }
+.note { display:block; margin-top:6px; font-size:12px; color:var(--medai-muted); }
 .tools,.facts { display:flex; gap:6px 16px; flex-wrap:wrap; align-items:center; margin-top:6px; }
 .tools small { color:var(--medai-muted); margin-right:auto; }
 .tools .el-button { margin:0; color:var(--medai-primary); }

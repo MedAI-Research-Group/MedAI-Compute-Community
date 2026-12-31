@@ -114,9 +114,22 @@ class Tests(unittest.TestCase):
 
     def test_either_engine_or_session_prevents_reboot(self):
         self.patch.stop()
-        for values in (["abc", ""], ["", "abc"], ["", "", "active"]):
+        cid = "a" * 64
+        for values in ([cid+" running", ""], ["", cid+" paused"], ["", "", "active"]):
             with patch.object(g, "run", side_effect=values):
                 self.assertTrue(g.blocker(self.cards, {}))
+
+    def test_container_identity_and_engine_are_sampled_with_count(self):
+        self.patch.stop()
+        report = {}
+        host, platform = "a"*64, "b"*64
+        with patch.object(g, "run", side_effect=[host+" running", platform+" restarting"]):
+            self.assertEqual(g.blocker(self.cards, report), "等待 2 个活动容器退出")
+        self.assertEqual(report["activeContainers"], [
+            dict(id=host, engine="host", status="running"),
+            dict(id=platform, engine="platform", status="restarting")])
+        with patch.object(g, "run", return_value="abc running"):
+            self.assertRaises(ValueError, g.blocker, self.cards, {})
 
     def test_duplicate_gpu_sample_rejected(self):
         self.run.return_value = "GPU-a, 0, 0, 24.12, 0"
