@@ -6,7 +6,8 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-User=root
+# Use the system service default (root). Explicit User=root drops CAP_SETUID
+# on this host, preventing setpriv from running the GPU sample as nobody.
 Group=medai-tianqi
 RuntimeDirectory=medai-gpu-guardian
 RuntimeDirectoryMode=0750

@@ -40,6 +40,8 @@
       </div>
       <small class="note">点击实例名查看详情。会话和训练只统计平台记录，手动启动的程序可能仍在运行。已分配 GPU 数量不代表实际用量。</small>
     </template>
+    <MaintenanceVisitors v-if="admin && !restarting && (blocked || guard.scheduled) && guard.visitors?.length"
+      :visitors="guard.visitors" :disabled="disabled" />
     <div v-if="admin" class="tools">
       <small v-if="guard.at">最近自检 {{ date(guard.at) }}</small>
       <el-button link type="primary" :disabled="disabled" @click="send('check')">立即检测</el-button>
@@ -53,6 +55,7 @@
       <p>本次跳过维护窗口和 30 分钟等待。仍会检查两套 Docker、任务、预留、其他用户的访问及 GPU 状态。检查不通过会取消本次请求。</p>
       <el-alert v-if="guard.containers?.length" type="warning" :closable="false" title="仍有活动容器。请先联系归属成员保存工作并停止实例。" />
       <el-alert v-if="failure" type="error" :closable="false" :title="failure" role="alert" />
+      <MaintenanceVisitors v-if="restarting && visitors?.length" :visitors="visitors" :disabled="disabled" />
       <label for="gpu-reboot-confirm">请输入“确认重启”</label>
       <el-input id="gpu-reboot-confirm" v-model="confirmation" :disabled="busy" autocomplete="off" />
       <template #footer>
@@ -79,9 +82,10 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import service from '@/utils/request'
+import MaintenanceVisitors from './MaintenanceVisitors.vue'
 const props = defineProps({ guard: { type: Object, required:true }, admin:Boolean, offline:Boolean })
 const history = ref(false)
 const planning = ref(false)
@@ -90,12 +94,16 @@ const busy = ref(false)
 const restarting = ref(false)
 const confirmation = ref('')
 const failure = ref('')
+const failedVisitors = ref(null)
+const visitors = computed(() => failedVisitors.value ?? props.guard.visitors)
+watch(() => props.guard, () => { failedVisitors.value = null })
 const submitted = ref(false)
 const blocked = computed(() => props.guard.state !== 'healthy')
 const rebootOnly = computed(() => props.guard.rebootOnly || props.guard.state === 'mismatch')
 const disabled = computed(() => busy.value || props.offline || props.guard.state === 'maintenance')
 const restartDisabled = computed(() => disabled.value || submitted.value || !['healthy','mismatch'].includes(props.guard.state))
 function openRestart() {
+  failedVisitors.value = null
   confirmation.value = failure.value = ''
   restarting.value = true
 }
@@ -108,6 +116,7 @@ async function restart() {
     const res = await service({url:'/hostSystem/gpuMaintenance', method:'post', quiet:true,
       data:{action:'restartNow', confirmation:confirmation.value}})
     if (res.code !== 0) {
+      failedVisitors.value = res.data?.visitors
       failure.value = !res.msg || res.msg === '请求失败，请重试' ? uncertain : res.msg
       return
     }

@@ -55,6 +55,13 @@ func Timer() {
 		go instance.RunHostGPUService(context.Background())
 	})
 	if instance.GPUChecksEnabled() {
+		// A host reboot clears the verifier's volatile proofs. Give the collector
+		// and watchdog time to publish their first samples before checking.
+		time.AfterFunc(time.Minute, func() {
+			if err := instance.CheckUnverifiedGPUs(context.Background()); err != nil {
+				global.GVA_LOG.Warn("启动后 GPU 复验未全部完成", zap.Error(err))
+			}
+		})
 		if _, err := gcron.AddSingleton(context.Background(), "0 */30 * * * *", func(ctx context.Context) {
 			if err := instance.RunGPUChecks(ctx, time.Now); err != nil {
 				global.GVA_LOG.Warn("自动逐卡复验未全部完成", zap.Error(err))

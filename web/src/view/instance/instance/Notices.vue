@@ -7,7 +7,7 @@
         <el-tab-pane label="站内消息" name="inbox">
           <el-empty v-if="!data.rows.length" description="暂无通知" />
           <article v-for="item in data.rows" :key="item.id">
-            <strong>{{ kinds[item.kind] }}</strong>
+            <strong>{{ item.kind === 'maintenance' ? '服务器维护提醒' : kinds[item.kind] }}</strong>
             <small>{{ date(item.createdAt) }}</small>
             <p>{{ item.message }}</p>
             <span>{{ delivery(item) }}</span>

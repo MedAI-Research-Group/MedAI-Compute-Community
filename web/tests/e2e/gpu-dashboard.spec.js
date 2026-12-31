@@ -65,6 +65,34 @@ test('立即重启需明确确认，复核失败后清空确认并显示具体�
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
+test('立即重启被拦截时可查看访问账号并定向发送站内提醒', async ({ page }) => {
+  const gpuGuard = { state: 'healthy' }
+  const visitor = { userId: 8, name: '成员丙', action: '仪表盘刷新', remaining: 42 }
+  const requests = []
+  await page.route('**/api/system/hostMetrics', route => route.fulfill({ json: { code: 0, data: { ...metrics, gpuGuard } } }))
+  await page.route('**/api/hostSystem/gpuMaintenance', route => {
+    const data = route.request().postDataJSON()
+    requests.push(data)
+    if (data.action === 'restartNow') {
+      gpuGuard.visitors = [visitor, { userId: 1, name: '管理', action: '文件传输', self: true, active: true }]
+      return route.fulfill({ json: { code: 7, msg: '还有平台访问', data: { visitors: gpuGuard.visitors } } })
+    }
+    visitor.reminded = true
+    return route.fulfill({ json: { code: 0 } })
+  })
+  await signIn(page)
+  await page.getByRole('button', { name: '立即重启', exact: true }).click()
+  await page.getByLabel('请输入“确认重启”').fill('确认重启')
+  await page.getByRole('button', { name: '确认重启服务器' }).click()
+  const list = page.getByRole('dialog').getByRole('region', { name: '影响立即重启的平台访问' })
+  await expect(list).toContainText('成员丙')
+  await expect(list).toContainText(/仪表盘刷新 · 还需等待 \d+ 秒/)
+  await expect(list).toContainText('文件传输 · 进行中')
+  await list.getByRole('button', { name: '发送站内提醒' }).click()
+  await expect(list.getByRole('button', { name: '已提醒' })).toBeDisabled()
+  expect(requests).toEqual([{ action: 'restartNow', confirmation: '确认重启' }, { action: 'remind', userId: 8 }])
+})
+
 test('管理员逐卡暂停及恢复申请，保留占用者和闲置时间', async ({ page }) => {
   const controlKey = 'a'.repeat(64)
   const gpus = [0, 1].map(index => ({ index, name: 'NVIDIA L20', memoryUsedMiB: 0, memoryTotalMiB: 46068, utilizationPercent: 0 }))
@@ -139,6 +167,17 @@ test('管理员直接复验暂停申请的 GPU，失败可重试，通过后保�
 
 test.describe('成员视图', () => {
   test.use({ role: 'member' })
+  test('成员收到维护弹窗且看不到访问名单', async ({ page }) => {
+    const gpuGuard = { state: 'mismatch', reason: '驱动冲突', visitors: [{ userId: 8, name: '成员丙', active: true }] }
+    await page.route('**/api/system/hostMetrics', route => route.fulfill({
+      headers: { 'X-MedAI-Maintenance': '123' }, json: { code: 0, data: { ...metrics, gpuGuard } }
+    }))
+    await signIn(page)
+    await expect(page.getByText('服务器维护提醒')).toBeVisible()
+    await expect(page.getByText(/管理员准备重启算力服务器/)).toBeVisible()
+    await expect(page.getByText('成员丙')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '发送站内提醒' })).toHaveCount(0)
+  })
   test('已暂停的卡不显示申请入口或管理开关', async ({ page }) => {
     const gpus = [{ index: 0, name: 'NVIDIA L20', utilizationPercent: 0, memoryUsedMiB: 0 }]
     const gpuStatus = { 0: { state: 'paused', requestsPaused: true } }

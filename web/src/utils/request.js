@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import { useUserStore } from '@/pinia/modules/user'
 import router from '@/router'
 
@@ -19,8 +19,19 @@ function expireSession(config) {
   }
 }
 
+let lastReminder = ''
 service.interceptors.response.use(
-  ({ data, config }) => {
+  ({ data, config, headers }) => {
+    const reminder = headers?.['x-medai-maintenance']
+    if (reminder && reminder !== lastReminder) {
+      lastReminder = reminder
+      ElNotification({
+        title: '服务器维护提醒',
+        message: '管理员准备重启算力服务器，请保存工作并关闭所有算力平台标签页。如仍需使用，请及时联系管理员。',
+        type: 'warning',
+        duration: 0
+      })
+    }
     if (data?.code === 401) expireSession(config)
     if (data?.code !== undefined && data.code !== 0 && !config.quiet) {
       ElMessage.error(data.msg || '操作失败')

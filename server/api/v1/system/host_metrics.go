@@ -19,6 +19,7 @@ import (
 type maintenanceReport struct {
 	*gpuguard.Status
 	Containers []instance.MaintenanceContainer `json:"containers,omitempty"`
+	Visitors   []gpuguard.Visitor              `json:"visitors,omitempty"`
 }
 
 func (s *SystemApi) HostMetrics(c *gin.Context) {
@@ -35,6 +36,12 @@ func (s *SystemApi) HostMetrics(c *gin.Context) {
 	var maintenance *maintenanceReport
 	if guard := gpuguard.Read(admin); guard != nil {
 		maintenance = &maintenanceReport{Status: guard}
+		if admin {
+			maintenance.Visitors = gpuguard.Visitors(utils.GetUserID(c))
+		}
+		if guard.State != "healthy" && gpuguard.Reminder(utils.GetUserID(c)) != "" {
+			maintenance.Reason += " · " + gpuguard.ReminderText
+		}
 		if admin && len(guard.Active) > 0 {
 			maintenance.Containers = instance.MaintenanceContainers(c.Request.Context(), guard.Active)
 		}
@@ -71,18 +78,27 @@ func (s *SystemApi) GPUMaintenance(c *gin.Context) {
 	var in struct {
 		Action       string `json:"action"`
 		Confirmation string `json:"confirmation"`
+		UserID       uint   `json:"userId"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.FailWithMessage("请核对维护参数", c)
 		return
 	}
-	if in.Action == "restartNow" {
-		if utils.GetUserAuthorityId(c) != system.MedAIAdminAuthority {
-			response.NoPermission(c)
+	if utils.GetUserAuthorityId(c) != system.MedAIAdminAuthority {
+		response.NoPermission(c)
+		return
+	}
+	if in.Action == "remind" {
+		if err := gpuguard.Remind(global.GVA_DB.WithContext(c.Request.Context()), utils.GetUserID(c), in.UserID); err != nil {
+			response.FailWithMessage(err.Error(), c)
 			return
 		}
+		response.OkWithMessage("已发送站内维护提醒", c)
+		return
+	}
+	if in.Action == "restartNow" {
 		if err := gpuguard.RestartNow(c.Request.Context(), utils.GetUserID(c), in.Confirmation); err != nil {
-			response.FailWithMessage(err.Error(), c)
+			response.FailWithDetailed(gin.H{"visitors": gpuguard.Visitors(utils.GetUserID(c))}, err.Error(), c)
 			return
 		}
 		response.OkWithMessage("已提交系统重启，连接将暂时中断", c)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
+	"github.com/flipped-aurora/gin-vue-admin/server/service/gpuguard"
 	"go.uber.org/zap"
 )
 
@@ -95,6 +96,19 @@ func verifyReturnedGPUs(node uint, devices []string) {
 // RunGPUChecks serializes probes without holding the admission lock during
 // socket I/O. A failed device must not prevent checks on its neighbours.
 func RunGPUChecks(ctx context.Context, clock func() time.Time) error {
+	return runGPUChecks(ctx, clock, false)
+}
+
+// Only fill missing proofs on guarded hosts. Never retry failed probes on
+// service restarts or bring forward routine renewals.
+func CheckUnverifiedGPUs(ctx context.Context) error {
+	if guard := gpuguard.Read(false); guard == nil || guard.State != "healthy" {
+		return nil
+	}
+	return runGPUChecks(ctx, time.Now, true)
+}
+
+func runGPUChecks(ctx context.Context, clock func() time.Time, startup bool) error {
 	if !GPUChecksEnabled() {
 		return nil
 	}
@@ -109,7 +123,7 @@ func RunGPUChecks(ctx context.Context, clock func() time.Time) error {
 			continue
 		}
 		for _, c := range node.Cards {
-			if !automaticProbeDue(&c, gpuNow(ctx)) {
+			if (startup && c.State != "unverified") || !automaticProbeDue(&c, gpuNow(ctx)) {
 				continue
 			}
 			op := GPUOperation{NodeID: node.ID, UUID: c.UUID, Action: "verify", Reason: "自动复验 · " + c.Reason}

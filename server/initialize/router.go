@@ -2,6 +2,7 @@ package initialize
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/middleware"
@@ -35,8 +36,15 @@ func Routers() *gin.Engine {
 
 	authenticated := engine.Group(global.GVA_CONFIG.System.RouterPrefix, middleware.RequireWebHTTPS, middleware.ComputeAudit, middleware.JWTAuth())
 	authenticated.Use(func(c *gin.Context) {
-		poll := c.Request.Method == http.MethodGet && (c.FullPath() == "/system/hostMetrics" || c.FullPath() == "/hostSystem/memberContainers")
-		defer gpuguard.Enter(utils.GetUserID(c), poll)()
+		user := utils.GetUserInfo(c)
+		if user == nil || user.ID == 0 {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		defer gpuguard.Enter(user.ID, user.NickName, c.Request.Method, strings.TrimPrefix(c.FullPath(), global.GVA_CONFIG.System.RouterPrefix))()
+		if id := gpuguard.Reminder(user.ID); id != "" {
+			c.Header("X-MedAI-Maintenance", id)
+		}
 		if c.Request.Method != http.MethodGet {
 			if guard := gpuguard.Read(false); guard != nil && guard.State == "maintenance" {
 				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": 7, "msg": "服务器正在维护，请稍后再试"})
