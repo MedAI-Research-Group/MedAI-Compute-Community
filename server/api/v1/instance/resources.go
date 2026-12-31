@@ -64,8 +64,8 @@ func updateResource(c *gin.Context, kind string) {
 		c.Set(kind+"Decision", "private")
 		c.Set("auditOwnerID", in.OwnerID)
 	} else if in.Visibility == "private" {
-		c.Set("auditOwnerID", claims.ID)
+		c.Set("auditOwnerID", claims.BaseClaims.ID)
 	}
-	job, err := resourceadmin.Update(c.Request.Context(), claims.ID, modelAdmin(c), kind, in)
+	job, err := resourceadmin.Update(c.Request.Context(), claims.BaseClaims.ID, modelAdmin(c), kind, in)
 	resourceResult(c, gin.H{"moveId": job.ID}, err)
 }
