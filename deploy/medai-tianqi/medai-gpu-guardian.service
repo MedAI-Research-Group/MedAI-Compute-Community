@@ -21,7 +21,10 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes
-ProtectKernelModules=yes
+# modinfo needs read access to the next kernel's on-disk module metadata.
+ReadOnlyPaths=/usr/lib/modules
+CapabilityBoundingSet=~CAP_SYS_MODULE
+SystemCallFilter=~@module
 ProtectControlGroups=yes
 NoNewPrivileges=yes
 RestrictSUIDSGID=yes
