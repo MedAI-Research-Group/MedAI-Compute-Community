@@ -62,6 +62,12 @@ func validateFiles(r *Request) (int64, error) {
 }
 
 func validateTarget(ctx context.Context, owner uint, admin bool, r *Request) error {
+	if r.Storage != "" && (r.Kind != "dataset" || (r.Storage != "ssd" && r.Storage != "hdd")) {
+		return errInvalid
+	}
+	if r.Storage == "ssd" && !filemanager.SSDReady() {
+		return TargetError("SSD 暂不可用，请选择 HDD")
+	}
 	if r.Visibility == "" {
 		r.Visibility = "private"
 	}

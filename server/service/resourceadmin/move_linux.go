@@ -124,6 +124,9 @@ func (m Move) inspect(tx *gorm.DB, src metadata) (snapshot, error) {
 			return s, errStore
 		}
 		for _, v := range versions {
+			if v.StorageMove != "" || v.Storage == "ssd" {
+				return s, Message("请先将所有版本移回 HDD，再转为私有")
+			}
 			if v.InPlacePath != "" {
 				return s, Message("原地登记的数据集不能转为私有")
 			}
@@ -317,6 +320,7 @@ func process(ctx context.Context, db *gorm.DB, m Move) {
 // The storage controller has a single consumer. A restart replays outstanding
 // copies and retries cleanup independently of the administrator's session.
 func Run(ctx context.Context) {
+	go runStorage(ctx)
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for ctx.Err() == nil {

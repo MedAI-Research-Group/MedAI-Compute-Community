@@ -1,0 +1,7 @@
+[Unit]
+Wants=srv-medaissd.mount
+After=srv-medaissd.mount
+
+[Service]
+Environment=MEDAI_DATASET_SSD=1
+ReadWritePaths=/srv/medaissd

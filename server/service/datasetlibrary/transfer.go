@@ -151,6 +151,9 @@ func Plan(ctx context.Context, j *transfer.Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if j.Storage == "ssd" && (j.Size+j.ExpandedSize+j.BaseSize > filemanager.SSDLimit || d.OwnerID != 0 && j.Size+j.ExpandedSize+j.BaseSize > filemanager.SSDLimit/2) {
+		return "", transfer.TargetError("超过 SSD 容量上限，请改用 HDD")
+	}
 	id := deliveryID(j.ID)
 	if _, err = checkTarget(db, d, n, id); err != nil {
 		return "", err
@@ -196,7 +199,7 @@ func Commit(ctx context.Context, j *transfer.Job) (uint, error) {
 	if saved.State != "verifying" || j.State != "verifying" {
 		return 0, errVerification
 	}
-	scope, err := filemanager.OpenDatasets(d.Visibility, d.OwnerID, false)
+	scope, err := filemanager.OpenDatasetStorage(d.Visibility, d.OwnerID, false, j.Storage)
 	if err != nil {
 		return 0, errUnavailable
 	}
@@ -206,6 +209,7 @@ func Commit(ctx context.Context, j *transfer.Job) (uint, error) {
 		return 0, errVerification
 	}
 	version := newVersion(id, n, manifest)
+	version.Storage = j.Storage
 	err = filemanager.WithDatasetMutation(func() error {
 		return db.Transaction(func(tx *gorm.DB) error {
 			if done, err := checkTarget(tx, d, n, id); err != nil || done {

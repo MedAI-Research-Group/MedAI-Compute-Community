@@ -60,14 +60,18 @@ func releaseUnusedViews(db *gorm.DB, inst model.Instance) error {
 			used[m.Source] = true
 		}
 	}
-	scope, err := filemanager.OpenDatasets(model.DatasetPrivate, owner, false)
-	if err != nil {
-		return err
-	}
-	defer scope.Close()
 	for _, m := range slices.Concat(inst.DatasetMounts, inst.ModelMounts) {
-		if !used[m.Source] {
+		if !used[m.Source] && m.Visibility == model.DatasetPrivate {
+			storage := "hdd"
+			if filemanager.IsSSDPath(m.Source) {
+				storage = "ssd"
+			}
+			scope, e := filemanager.OpenDatasetStorage(model.DatasetPrivate, owner, false, storage)
+			if e != nil {
+				return e
+			}
 			err = errors.Join(err, scope.ReleaseLiveMount(m))
+			scope.Close()
 		}
 	}
 	return err

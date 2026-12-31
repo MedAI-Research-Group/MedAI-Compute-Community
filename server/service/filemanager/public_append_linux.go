@@ -22,7 +22,7 @@ func ValidModelDirectory(dir string) bool {
 // Public versions are already bound into running containers. Pin the exact
 // catalog directory and add entries without replacing the bind mount root.
 func (s *Scope) PublicAppendRoot(v instance.DatasetVersion, modelDir string) (*Scope, error) {
-	if s.datasetPath != path.Join(DatasetRoot(), datasetCollections, "public") {
+	if !s.publicCollection() {
 		return nil, ErrRestricted
 	}
 	if modelDir != "" {

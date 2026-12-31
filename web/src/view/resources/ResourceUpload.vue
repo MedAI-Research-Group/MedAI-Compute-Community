@@ -25,6 +25,18 @@
         <p class="info" v-else-if="isPublic">直接申请上传到公开库。管理员批准并完成入库后，全体成员可见。</p>
         <p class="info" v-else-if="dataset">入库后管理员可查看数据集基本信息，仅你可以挂载。以后可以申请公开。</p>
         <p class="info" v-else>入库后仅自己可见，以后也可以申请公开。</p>
+        <div v-if="dataset" class="storage-choice">
+          <strong>存储位置</strong>
+          <div class="medai-segments" role="group" aria-label="存储位置">
+            <button type="button" :aria-pressed="disk === 'hdd'" :disabled="append" @click="storage = 'hdd'; confirmed = false">HDD 机械</button>
+            <button type="button" :aria-pressed="disk === 'ssd'" :disabled="append || !initial.ssd" @click="storage = 'ssd'; confirmed = false">SSD 固态</button>
+          </div>
+          <p v-if="!initial.ssd">SSD 暂不可用</p>
+          <p v-else-if="append">追加文件保存在原版本所在硬盘。</p>
+          <p v-else-if="disk === 'ssd'">可用 {{ displayBytes(available) }} · 全组共享 1 TiB{{ isPublic ? '' : '，个人私有上限 512 GiB' }}</p>
+          <p v-else>适合长期保存。频繁训练、读取小文件时可选 SSD。</p>
+          <p v-if="tooLarge" role="alert">SSD 可用容量不足，请减少文件或改选机械盘。</p>
+        </div>
         <div class="pair">
           <label>{{ label }}名称<input v-model.trim="name" :readonly="!!card" maxlength="100" required :placeholder="'填写' + label + '名称'"></label>
           <label>版本<input v-model.trim="version" required maxlength="80" :readonly="dataset || publicAppend" placeholder="例如 v2"></label>
@@ -53,7 +65,7 @@
         <p v-else>审批前仅提交清单，获批后在传输中心开始上传。</p>
         <footer>
           <button type="button" @click="emit('close')">取消</button>
-          <button class="submit" :disabled="!selection || !confirmed || scanning || !name || !reason || !version">
+          <button class="submit" :disabled="tooLarge || !selection || !confirmed || scanning || !name || !reason || !version">
             {{ saving ? '提交中…' : direct ? '直接追加并上传' : publicAppend ? '申请追加文件' : isPublic ? '申请公开上传' : '提交申请' }}
           </button>
         </footer>
@@ -93,6 +105,11 @@ const error = ref('')
 const files = ref()
 const folder = ref()
 const bytes = ref(0)
+const storage = ref(card?.storage || 'hdd')
+const disk = computed(() => append.value ? card.storage : storage.value)
+const available = computed(() => (isPublic.value ? props.initial.ssd?.available : props.initial.ssd?.private) ?? 0)
+const tooLarge = computed(() => dataset.value && disk.value === 'ssd' &&
+  (!props.initial.ssd || bytes.value + (append.value && !isPublic.value ? card.size : 0) > available.value))
 const selection = shallowRef()
 const total = computed(() => (selection.value?.files.length || 0) + (append.value ? card.files : 0))
 const scanning = ref(false)
@@ -133,7 +150,7 @@ async function choose(input) {
 }
 
 async function submit() {
-  if (saving.value || !confirmed.value || !selection.value || scanning.value) return
+  if (tooLarge.value || saving.value || !confirmed.value || !selection.value || scanning.value) return
   if (!publicAppend && total.value > 100000) { error.value = '新版本最多支持 100000 个文件'; return }
   if (card && !publicAppend && version.value === card.version) { error.value = '版本号已存在，请填写新版本号'; return }
   saving.value = true
@@ -142,6 +159,7 @@ async function submit() {
     const { files, folder } = selection.value
     const job = await request('submit', {
       kind: dataset.value ? 'dataset' : 'model', name: name.value, version: version.value,
+      storage: dataset.value && disk.value === 'ssd' ? 'ssd' : undefined,
       visibility: visibility.value, publicRequest: isPublic.value, resourceId: card?.resourceId,
       baseVersionId: append.value ? card.versionId : undefined, source: 'local', files, folder,
       confirmed: confirmed.value, reason: reason.value
@@ -160,6 +178,8 @@ async function submit() {
 </script>
 
 <style scoped>
+.storage-choice { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; }
+.storage-choice p { width:100%; margin:0; font-size:12px; color:var(--medai-muted); }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 13px; font-size: 13px; color: var(--medai-text); }
 .row, .choices, footer, .consent, strong { display: flex; align-items: center; gap: 8px; }
 .row { justify-content: space-between; flex-wrap: wrap; }

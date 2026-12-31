@@ -106,7 +106,8 @@ func (s *Scope) PrepareLiveMount(ctx context.Context, base string, id uint, file
 }
 
 func (s *Scope) privateVersion(dir string) bool {
-	return path.Dir(s.datasetPath) == path.Join(DatasetRoot(), datasetCollections, "private") &&
+	return (path.Dir(s.datasetPath) == path.Join(DatasetRoot(), datasetCollections, "private") ||
+		path.Dir(s.datasetPath) == path.Join(SSDRoot, datasetCollections, "private") && path.Dir(dir) == versionStore) &&
 		(s.checkTransferDestination(TransferSpec{Library: true, Destination: dir}) == nil ||
 			strings.HasPrefix(dir, ".models/") && ValidModelDirectory(strings.TrimPrefix(dir, ".models/")))
 }
@@ -175,10 +176,14 @@ func LiveVersions(owner uint, m instance.DatasetMount, model bool) ([]uint, erro
 		id, ok = instance.ModelVersionID(m.Reference)
 	}
 	collection, _ := datasetCollectionPath(instance.DatasetPrivate, owner)
-	if !ok || m.Source != path.Join(DatasetRoot(), collection, parent, liveName(id), "files") {
+	storage, root := "hdd", DatasetRoot()
+	if !model && IsSSDPath(m.Source) {
+		storage, root = "ssd", SSDRoot
+	}
+	if !ok || m.Source != path.Join(root, collection, parent, liveName(id), "files") {
 		return nil, nil
 	}
-	scope, err := OpenDatasets(instance.DatasetPrivate, owner, false)
+	scope, err := OpenDatasetStorage(instance.DatasetPrivate, owner, false, storage)
 	if err != nil {
 		return nil, err
 	}
@@ -304,10 +309,14 @@ func (c *LibraryLinkCheck) load() bool {
 	parent := path.Dir(c.dir)
 	collection := path.Dir(parent)
 	owner, ok := instance.ModelVersionID(path.Base(collection))
-	if !ok || collection != path.Join(DatasetRoot(), datasetCollections, "private", versionName(owner)) {
+	storage, root := "hdd", DatasetRoot()
+	if IsSSDPath(collection) && path.Base(parent) == versionStore {
+		storage, root = "ssd", SSDRoot
+	}
+	if !ok || collection != path.Join(root, datasetCollections, "private", versionName(owner)) {
 		return false
 	}
-	scope, err := OpenDatasets(instance.DatasetPrivate, owner, false)
+	scope, err := OpenDatasetStorage(instance.DatasetPrivate, owner, false, storage)
 	if err != nil {
 		return false
 	}

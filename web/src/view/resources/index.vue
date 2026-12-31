@@ -27,7 +27,13 @@
         <el-button class="refresh" :icon="RefreshRight" :loading="loading" aria-label="刷新资源" title="刷新资源" @click="refresh" />
       </div>
     </div>
+    <div v-if="ssd && kind !== 'models'" class="ssd-meter">
+      <el-icon><Coin /></el-icon> 全组高速存储
+      <progress :max="ssd.total" :value="ssd.total - ssd.available" aria-label="SSD 已用及预留容量" />
+      <span>SSD 可用 {{ displayBytes(ssd.available) }} / 1 TiB</span>
+    </div>
     <ResourceUpload v-if="upload && canUpload" :initial="upload" :types="types.filter(t => t.id)" @close="upload = null" />
+    <StorageMove v-if="selected && user.isAdmin" :card="selected" :ssd="ssd" @close="selection = ''" @changed="load" />
     <div v-if="moveError" class="notice medai-card" role="alert">{{ moveError }}<el-button @click="load">重试</el-button></div>
     <div v-if="errors.length" class="notice medai-card" role="alert">
       {{ errors.join('、') }}读取失败
@@ -45,6 +51,12 @@
           </div>
           <span class="size">{{ displayBytes(card.size) }}</span>
         </header>
+        <div v-if="card.kind === 'datasets'" class="drive-line">
+          <span class="drive" :class="{ fast: card.storage === 'ssd' }"><el-icon><Coin /></el-icon>{{ card.storage === 'ssd' ? 'SSD 固态' : 'HDD 机械' }}</span>
+          <span v-if="card.relocating" role="status">{{ moveStatus(card) }}</span>
+          <span v-else-if="card.versions.some(v => v.storageError)" class="move-error">上次移动未完成</span>
+          <button v-if="user.isAdmin" type="button" class="move-drive" @click="selection = card.key">{{ card.relocating ? '查看进度' : '移动存储' }} <span aria-hidden="true">⇄</span></button>
+        </div>
         <div v-if="card.ownerLabel" class="owner">归属账号 {{ card.ownerLabel }}{{ card.otherOwner ? '' : '（我）' }}
           <span v-if="card.otherOwner && !card.approval" title="仅可查看基本信息">仅查看</span>
         </div>
@@ -54,13 +66,13 @@
         <footer>
           <span>{{ card.files.toLocaleString('en-US') }} 个文件 · {{ card.otherOwner ? card.versions.length + ' 个版本' : card.mounts + ' 挂载' }}</span>
           <div class="tools">
-            <ResourceActions v-if="!card.otherOwner" :card="card" @changed="load" />
+            <ResourceActions v-if="!card.otherOwner && !card.relocating" :card="card" @changed="load" />
             <button v-if="card.approval" class="primary" @click="inbox.inspect(card.approval)">
               {{ card.approval.status === 'failed' ? '处理发布失败' : '审批公开' }} {{ card.approval.version }}
             </button>
-            <button v-if="canUpload && !card.moving && !card.otherOwner" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
-            <router-link class="mount" :to="canCreate && card.mount && !card.moving ? card.mount : card.details">
-              {{ canCreate && card.mount && !card.moving ? '挂载创建' : '查看详情' }} <span aria-hidden="true">→</span>
+            <button v-if="canUpload && !card.moving && !card.otherOwner && !card.relocating" class="append" @click="openUpload(card)"><el-icon aria-hidden="true"><Plus /></el-icon>追加文件</button>
+            <router-link class="mount" :to="canCreate && card.mount && !card.moving && !card.relocating ? card.mount : card.details">
+              {{ canCreate && card.mount && !card.moving && !card.relocating ? '挂载创建' : '查看详情' }} <span aria-hidden="true">→</span>
             </router-link>
           </div>
         </footer>
@@ -87,6 +99,7 @@ import { resourceCards, withApprovals, withMoveStatus } from './cards'
 import ResourceActions from './ResourceActions.vue'
 import ResourceApprovals from './ResourceApprovals.vue'
 import ResourceUpload from './ResourceUpload.vue'
+import StorageMove from './StorageMove.vue'
 
 const user = useUserStore()
 const tasks = inject(taskContext, null)
@@ -99,8 +112,16 @@ const allowed = computed(() => new Set(flattenMenu(user.menu).map(item => item.n
 const canCreate = computed(() => user.canCreateInstances && allowed.value.has('instance'))
 const canUpload = computed(() => allowed.value.has('transfers') && (user.isSelfServiceMember || user.isAdmin))
 const upload = shallowRef(null)
+const ssd = shallowRef(null)
+const selection = ref('')
+const selected = computed(() => cards.value.find(c => c.key === selection.value))
+let storageTimer
+function moveStatus(card) {
+  const v = card.versions.find(v => v.storageMove)
+  return v.label + ' · ' + ({ queued: '等待移动', copying: '复制校验中 ' + displayBytes(v.copied), cleanup: '清理原盘中', discard: '回收暂存中' }[v.storageMove] || '移动中')
+}
 function openUpload(card) {
-  upload.value = { card, kind: card?.kind || kind.value, visibility: card?.visibility || visibility.value || 'private', admin: user.isAdmin }
+  upload.value = { card, ssd: ssd.value, kind: card?.kind || kind.value, visibility: card?.visibility || visibility.value || 'private', admin: user.isAdmin }
 }
 const catalog = shallowRef([])
 const moves = shallowRef([])
@@ -182,14 +203,18 @@ async function load() {
   const results = await Promise.allSettled(sources.map(source => source.request))
   if (signal.aborted) return
   errors.value = []
+  ssd.value = null
   catalog.value = results.flatMap((result, index) => {
     const source = sources[index]
     if (result.status !== 'fulfilled' || result.value?.code !== 0) {
       errors.value.push(source.name)
       return []
     }
+    if (source.kind === 'datasets' && result.value.data?.ssd) ssd.value = result.value.data.ssd
     return resourceCards(source.kind, result.value.data, source.visibility)
   })
+  clearTimeout(storageTimer)
+  if (catalog.value.some(c => c.relocating)) storageTimer = setTimeout(load, 5000)
   loading.value = false
   if (reload) {
     reload = false
@@ -199,12 +224,19 @@ async function load() {
 
 onMounted(load)
 onBeforeUnmount(() => {
+  clearTimeout(storageTimer)
   clearTimeout(timer)
   controller.abort()
 })
 </script>
 
 <style scoped>
+.ssd-meter, .drive-line, .drive { display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:13px; }
+.ssd-meter { gap:10px; }
+.ssd-meter progress { accent-color:var(--medai-primary); height:7px; width:130px; }
+.drive { background:var(--medai-secondary); border-radius:5px; padding:3px 7px; gap:4px; }
+.drive.fast { background:var(--medai-success-bg); color:var(--medai-success); }
+.drive-line .move-drive { color:var(--medai-primary); background:transparent; border:none; cursor:pointer; margin-left:auto; padding:4px 0; font-size:13px; }
 .resources { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; color: var(--medai-muted); }
 .resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .resource {

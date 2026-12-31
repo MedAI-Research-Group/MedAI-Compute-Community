@@ -74,6 +74,9 @@ func (v Viewer) inspect(db *gorm.DB, datasetID, versionID uint) (removal, error)
 		if versionID != 0 && version.ID != versionID {
 			continue
 		}
+		if version.StorageMove != "" {
+			return op, errInUse
+		}
 		if version.OwnerID != d.OwnerID || version.Visibility != d.Visibility {
 			return op, ErrAccess
 		}
@@ -206,13 +209,18 @@ func retryCleanup(db *gorm.DB, visibility model.DatasetVisibility, owner uint) {
 func cleanup(db *gorm.DB, d model.Dataset, ids []uint) error {
 	cleanupLock.Lock()
 	defer cleanupLock.Unlock()
-	scope, err := filemanager.OpenDatasets(d.Visibility, d.OwnerID, false)
-	if err != nil {
-		return err
-	}
-	defer scope.Close()
 	for _, id := range ids {
-		if err := scope.RemoveDatasetVersion(id); err != nil {
+		var row model.DatasetVersion
+		if err := db.Unscoped().Select("storage").Where("owner_id=? AND visibility=? AND deleted_at IS NOT NULL", d.OwnerID, d.Visibility).First(&row, id).Error; err != nil {
+			return err
+		}
+		scope, err := filemanager.OpenDatasetStorage(d.Visibility, d.OwnerID, false, row.Storage)
+		if err != nil {
+			return err
+		}
+		err = scope.RemoveDatasetVersion(id)
+		scope.Close()
+		if err != nil {
 			return err
 		}
 	}

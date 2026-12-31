@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,9 @@ func (j *Job) pool() (string, uint) {
 
 func (r *Record) open(ctx context.Context) (*filemanager.Scope, error) {
 	kind, owner := r.Job.pool()
+	if r.Job.Kind == "dataset" && r.Job.Storage == "ssd" {
+		return instance.SSDTarget(ctx, kind, owner)
+	}
 	s, err := target(ctx, kind, owner, r.Job.DirectoryID)
 	if err != nil {
 		return nil, errCapacity
@@ -100,7 +104,12 @@ func available(ctx context.Context, kind string, owner uint, exclude uint) (int6
 		}
 		return true
 	})
-	quota, disk, device, err := capacity(ctx, kind, owner)
+	capFn := capacity
+	base, ssd := strings.CutPrefix(kind, "ssd-")
+	if ssd {
+		capFn = instance.SSDCapacity
+	}
+	quota, disk, device, err := capFn(ctx, base, owner)
 	if err != nil {
 		return -1, "", err
 	}
@@ -114,7 +123,7 @@ func available(ctx context.Context, kind string, owner uint, exclude uint) (int6
 	}
 	for _, r := range rows {
 		disk = max(0, disk-r.Remaining)
-		if r.Pool == kind && (kind == "public" || r.OwnerID == owner) {
+		if r.Pool == kind && (base == "public" || r.OwnerID == owner) {
 			quota = max(0, quota-r.Remaining)
 		}
 	}
@@ -142,7 +151,29 @@ func Space(ctx context.Context, owner uint) (map[string]int64, map[string]string
 			reasons[kind] = "unavailable"
 		}
 	}
+	if filemanager.SSDReady() {
+		result["ssd-private"], _, _ = available(ctx, "ssd-private", owner, 0)
+		result["ssd-public"], _, _ = available(ctx, "ssd-public", 0, 0)
+	}
 	return result, reasons
+}
+
+func DatasetSpace(ctx context.Context, kind string, owner uint, storage string) int64 {
+	if storage == "ssd" {
+		kind = "ssd-" + kind
+	}
+	n, _, err := available(ctx, kind, owner, 0)
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+func WithDatasetSpace(ctx context.Context, kind string, owner uint, storage string, size int64, fn func(context.Context) error) error {
+	if storage == "ssd" {
+		kind = "ssd-" + kind
+	}
+	return withCopySpace(ctx, kind, owner, size, fn)
 }
 
 // Only one controller writes this filesystem. A process restart also stops
@@ -182,6 +213,9 @@ func withCopySpace(ctx context.Context, kind string, owner uint, size int64, pub
 
 func (r *Record) checkCapacity(ctx context.Context) error {
 	kind, owner := r.Job.pool()
+	if r.Job.Kind == "dataset" && r.Job.Storage == "ssd" {
+		kind = "ssd-" + kind
+	}
 	n, dev, err := available(ctx, kind, owner, r.ID)
 	if err != nil || n < r.Remaining || r.Device != "" && r.Device != dev {
 		return errCapacity

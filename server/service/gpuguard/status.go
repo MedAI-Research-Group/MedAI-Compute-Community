@@ -108,6 +108,7 @@ func Idle(db *gorm.DB, probe string) bool {
 	}
 	var busy int
 	err := db.Raw(`SELECT CASE WHEN
+ EXISTS (SELECT 1 FROM dataset_versions WHERE deleted_at IS NULL AND storage_move <> '') OR
  EXISTS (SELECT 1 FROM instance WHERE deleted_at IS NULL AND COALESCE(container_status,'') NOT IN ('stopped','exited','created','failed')) OR
  EXISTS (SELECT 1 FROM training_runs WHERE finished_at IS NULL) OR
  EXISTS (SELECT 1 FROM gpu_requests WHERE finished_at IS NULL) OR

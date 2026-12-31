@@ -52,6 +52,10 @@ func (j *Job) publicBase(db *gorm.DB) (publicBase, error) {
 			return b, errDenied
 		}
 		count, size, digest = v.FileCount, v.Size, v.Digest
+		if v.StorageMove != "" || j.Storage != "" && j.Storage != v.Storage {
+			return b, TargetError("存储位置已变化或正在移动，请刷新后重试")
+		}
+		j.Storage = v.Storage
 		dest = filemanager.DatasetVersionDirectory(v.ID)
 	case "model":
 		var m modellibrary.Model
@@ -101,7 +105,7 @@ func (j *Job) planPublicAppend(ctx context.Context) error {
 	// Pending proposals cannot block other members. Only one approved writer
 	// may advance a given version at a time.
 	var rows []Record
-	if db.Select("summary").Where("pool = ? AND id <> ? AND state IN ?", "public", j.ID, []string{"waiting", "running", "paused", "verifying", "failed"}).Find(&rows).Error != nil {
+	if db.Select("summary").Where("pool IN ? AND id <> ? AND state IN ?", []string{"public", "ssd-public"}, j.ID, []string{"waiting", "running", "paused", "verifying", "failed"}).Find(&rows).Error != nil {
 		return errStore
 	}
 	for _, row := range rows {
@@ -113,7 +117,7 @@ func (j *Job) planPublicAppend(ctx context.Context) error {
 			return TargetError("该公开版本正在追加文件，请在任务结束后重试")
 		}
 	}
-	s, err := filemanager.OpenDatasets(instance.DatasetPublic, 0, false)
+	s, err := filemanager.OpenDatasetStorage(instance.DatasetPublic, 0, false, j.Storage)
 	if err != nil {
 		return errConflict
 	}

@@ -23,6 +23,7 @@ type Request struct {
 	Action        string `json:"action,omitempty"`
 	Kind          string `json:"kind"`
 	Visibility    string `json:"visibility"`
+	Storage       string `json:"storage,omitempty"`
 	ResourceID    string `json:"resourceId,omitempty"`
 	BaseVersionID uint   `json:"baseVersionId,omitempty"`
 	PublicRequest bool   `json:"publicRequest,omitempty"`

@@ -41,6 +41,12 @@ type DatasetVersion struct {
 	// Operator-registered public directories retain their upstream manifest on disk.
 	InPlacePath      string         `json:"-"`
 	InPlaceDiskBytes uint64         `json:"-"`
+	Storage          string         `json:"storage,omitempty" gorm:"size:8;not null;default:hdd"`
+	StorageMove      string         `json:"storageMove,omitempty" gorm:"size:16;not null;default:''"`
+	StorageError     string         `json:"storageError,omitempty" gorm:"size:180"`
+	StorageToken     string         `json:"-" gorm:"size:36"`
+	StorageDest      uint64         `json:"-"`
+	StorageSource    uint64         `json:"-"`
 	ReadyAt          time.Time      `json:"readyAt"`
 	DeletedAt        gorm.DeletedAt `json:"-"`
 }

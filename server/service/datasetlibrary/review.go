@@ -46,7 +46,7 @@ func (v Viewer) Apply(ctx context.Context, a Application) (model.DatasetReview, 
 		var version model.DatasetVersion
 		var d model.Dataset
 		if db.Omit("Manifest").Where("visibility = ? AND owner_id = ?", model.DatasetPrivate, v.ID).First(&version, a.VersionID).Error != nil ||
-			db.Where("visibility = ? AND owner_id = ?", model.DatasetPrivate, v.ID).First(&d, version.DatasetID).Error != nil {
+			version.StorageMove != "" || db.Where("visibility = ? AND owner_id = ?", model.DatasetPrivate, v.ID).First(&d, version.DatasetID).Error != nil {
 			return ErrAccess
 		}
 		var count int64
@@ -244,7 +244,7 @@ func publish(ctx context.Context, r *model.DatasetReview) error {
 	if len(mounts[original.Reference()]) != 0 {
 		return errors.New("私有版本仍有实例挂载，请解除挂载后重试")
 	}
-	source, err := filemanager.OpenDatasets(model.DatasetPrivate, r.OwnerID, false)
+	source, err := filemanager.OpenDatasetStorage(model.DatasetPrivate, r.OwnerID, false, original.Storage)
 	if err != nil {
 		return errUnavailable
 	}

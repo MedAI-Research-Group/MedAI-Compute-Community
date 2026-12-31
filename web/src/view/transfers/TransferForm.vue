@@ -90,6 +90,12 @@
         <label v-else-if="user.isAdmin || canRequestPublic">存储范围
           <select v-model="draft.visibility" @change="draft.confirmed = false" :disabled="!!draft.resourceId || !!draft.run"><option value="private">私有</option><option value="public">公开</option></select>
         </label>
+        <label v-if="draft.kind === 'dataset' && !draft.baseVersionId">存储位置
+          <select v-model="draft.storage" @change="draft.confirmed = false">
+            <option value="hdd">HDD 机械 · 大容量存储</option>
+            <option value="ssd" :disabled="!(overview.space?.['ssd-' + draft.visibility] >= 0)">SSD 固态 · 全组 1 TiB</option>
+          </select>
+        </label>
         <label>{{ workspace ? '任务名称' : '资源名称' }}<input v-model.trim="draft.name" :readonly="!!draft.resourceId" required maxlength="100"></label>
         <template v-if="!workspace">
           <p v-if="newDataset" class="hint"><b>平台版本 1</b> · 新数据集自动从 1 开始。来源版本和发布日期可填在简介中。</p>
@@ -137,6 +143,7 @@ const init = props.initial || {}
 const draft = reactive({
   kind: Object.hasOwn(kinds, init.kind) ? init.kind : 'dataset',
   baseVersionId: Number(init.baseVersionId) || undefined,
+  storage: init.storage === 'ssd' ? 'ssd' : 'hdd',
   visibility: (user.isAdmin || init.publicRequest === true) && init.visibility === 'public' ? 'public' : 'private',
   source: Object.hasOwn(sources, init.source) ? init.source : 'local',
   sourceId: Number(init.sourceId) || '', sourcePath: init.sourcePath || '',
@@ -172,7 +179,7 @@ const join = name => [folder.value, name].filter(Boolean).join('/')
 const size = computed(() => selection.value?.files.reduce((n, f) => n + f.size, 0) || 0)
 const archive = computed(() => draft.kind === 'dataset' && !draft.baseVersionId && (user.isAdmin || draft.visibility === 'private') && !selection.value?.folder && /\.(zip|tar\.gz)$/i.test(selection.value?.files[0]?.path || ''))
 const peak = computed(() => size.value + (draft.baseVersionId && draft.visibility === 'private' ? Number(init.baseSize) || 0 : 0) + (archive.value && draft.extract ? Number(draft.expandedSize) : 0))
-const pool = computed(() => workspace.value ? 'workspace' : draft.visibility)
+const pool = computed(() => workspace.value ? 'workspace' : draft.kind === 'dataset' && draft.storage === 'ssd' ? 'ssd-' + draft.visibility : draft.visibility)
 const space = computed(() => props.overview.space?.[pool.value] ?? -1)
 const canSubmit = computed(() => ready.value && !saving.value && !loading.value && !invalidDatasetVersion.value && space.value >= peak.value &&
   (selfService.value || (draft.confirmed && !!draft.reason)))
@@ -237,6 +244,7 @@ async function submit() {
     const selected = ssh.value ? { files: [], folder: false } : selection.value
     const { files, folder } = selected
     const job = await request('submit', { ...draft, files, folder, sourceId: Number(draft.sourceId),
+      storage: draft.kind === 'dataset' && draft.storage === 'ssd' ? 'ssd' : undefined,
       publicRequest: !!((!user.isAdmin || draft.baseVersionId) && canRequestPublic.value && draft.visibility === 'public'),
       version: newDataset.value ? '1' : draft.version,
       reason: selfService.value ? '' : draft.reason, confirmed: !selfService.value && draft.confirmed,

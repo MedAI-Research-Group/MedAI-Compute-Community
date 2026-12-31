@@ -37,7 +37,7 @@ func (s *Scope) registeredName(v instance.DatasetVersion) (string, error) {
 	name := v.InPlacePath
 	normalized, err := s.normalize(name)
 	if v.Visibility != instance.DatasetPublic || v.OwnerID != 0 || v.ID == 0 ||
-		s.datasetPath != filepath.Join(DatasetRoot(), datasetCollections, "public") ||
+		!s.publicCollection() ||
 		err != nil || name != normalized || strings.Contains(name, "/") ||
 		strings.HasPrefix(name, ".") || s.allowed(name) != nil {
 		return "", ErrRestricted

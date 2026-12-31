@@ -99,7 +99,20 @@ func measuredDisk(spec Disk, mounts []Disk) Disk {
 	}
 	path, err := os.ReadFile(filepath.Join("/sys/block", filepath.Base(volume.Device), "loop/backing_file"))
 	if err == nil && strings.TrimSpace(string(path)) == backing {
-		host.Allocation = allocation(host, diskUsage(volume))
+		totals := diskUsage(volume)
+		if host.Mount == "/" {
+			ssd := filesystemAt(mounts, "/srv/medaissd")
+			if ssd.Mount == "/srv/medaissd" && ssd.FSType == "xfs" && strings.HasPrefix(ssd.Device, "/dev/loop") {
+				file, e := os.ReadFile(filepath.Join("/sys/block", filepath.Base(ssd.Device), "loop/backing_file"))
+				if e == nil && strings.TrimSpace(string(file)) == "/var/lib/medai-volumes/datasets.xfs" {
+					d := diskUsage(ssd)
+					totals.TotalBytes += d.TotalBytes
+					totals.UsedBytes += d.UsedBytes
+					totals.AvailBytes += d.AvailBytes
+				}
+			}
+		}
+		host.Allocation = allocation(host, totals)
 	}
 	return host
 }

@@ -35,6 +35,7 @@ type Version struct {
 	InPlace   bool    `json:"inPlace,omitempty"`
 	Reference string  `json:"reference"`
 	Target    string  `json:"target"`
+	Copied    int64   `json:"copied,omitempty"`
 	Mounts    []Mount `json:"mounts"`
 }
 
@@ -58,6 +59,7 @@ type Quota struct {
 }
 
 type Library struct {
+	SSD      *SSDInfo              `json:"ssd,omitempty"`
 	Datasets []Entry               `json:"datasets"`
 	Reviews  []model.DatasetReview `json:"reviews"`
 	Tasks    []Task                `json:"tasks"`
@@ -79,13 +81,13 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 		owner = 0
 	}
 	db := global.GVA_DB.WithContext(ctx)
+	out.SSD = ssdInfo(ctx, owner)
 	if visibility == model.DatasetPrivate || v.Admin {
 		retryCleanup(db, visibility, owner)
 	}
 	out.Datasets = []Entry{}
 	out.Reviews = []model.DatasetReview{}
-	// Only the catalog spans accounts. Quota, tasks, cleanup and mounts keep
-	// their original owner scope, even for an administrator.
+	// Storage metadata does not grant private file access.
 	allPrivate := visibility == model.DatasetPrivate && v.Admin
 	catalog := db.Where("visibility = ?", visibility)
 	if allPrivate {
@@ -134,10 +136,10 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 		if row.OwnerID != owner {
 			grouped[row.DatasetID] = append(grouped[row.DatasetID], Version{
 				DatasetVersion: model.DatasetVersion{
-					ID: row.ID, DatasetID: row.DatasetID, Number: row.Number, Visibility: row.Visibility,
+					Storage: row.Storage, StorageMove: row.StorageMove, StorageError: row.StorageError, ID: row.ID, DatasetID: row.DatasetID, Number: row.Number, Visibility: row.Visibility,
 					Size: row.Size, FileCount: row.FileCount, ReadyAt: row.ReadyAt,
 				},
-				Mounts: []Mount{},
+				Mounts: append([]Mount{}, mounts[row.Reference()]...), Copied: copied(row),
 			})
 			continue
 		}
@@ -146,7 +148,7 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 			refs = []Mount{}
 		}
 		grouped[row.DatasetID] = append(grouped[row.DatasetID], Version{
-			DatasetVersion: row, InPlace: row.InPlacePath != "", Reference: row.Reference(), Target: row.Target(), Mounts: refs,
+			DatasetVersion: row, InPlace: row.InPlacePath != "", Reference: row.Reference(), Target: row.Target(), Mounts: refs, Copied: copied(row),
 		})
 	}
 	for _, d := range datasets {
@@ -190,11 +192,10 @@ func (v Viewer) List(ctx context.Context, visibility model.DatasetVisibility) (L
 	return out, nil
 }
 
-// Private instance names and state are visible only to their owner or to
-// the administrator maintaining a public dataset.
+// Administrators can see which instances block a move.
 func (v Viewer) mounts(db *gorm.DB, visibility model.DatasetVisibility, aliases map[string]string) (map[string][]Mount, error) {
 	q := db.Select("id", "user_id", "name", "container_status", "dataset_mounts").Where("dataset_mounts IS NOT NULL")
-	if visibility == model.DatasetPrivate || !v.Admin {
+	if !v.Admin {
 		q = q.Where("user_id = ?", v.ID)
 	}
 	var instances []model.Instance
@@ -224,7 +225,11 @@ func (v Viewer) mounts(db *gorm.DB, visibility model.DatasetVisibility, aliases 
 				out[ref] = append(out[ref], m)
 				seen[ref] = true
 			}
-			ids, err := filemanager.LiveVersions(v.ID, b, false)
+			owner := v.ID
+			if i.UserId != nil && *i.UserId > 0 {
+				owner = uint(*i.UserId)
+			}
+			ids, err := filemanager.LiveVersions(owner, b, false)
 			if err != nil {
 				return nil, errUnavailable
 			}
@@ -246,7 +251,7 @@ func (v Viewer) Open(ctx context.Context, visibility model.DatasetVisibility, id
 	}
 	db := global.GVA_DB.WithContext(ctx)
 	var version model.DatasetVersion
-	q := db.Select("id", "owner_id", "visibility", "in_place_path").Where("visibility = ?", visibility)
+	q := db.Select("id", "owner_id", "visibility", "in_place_path", "storage").Where("visibility = ?", visibility)
 	switch {
 	case reviewID != 0 && v.Admin && visibility == model.DatasetPrivate:
 		var review model.DatasetReview
@@ -266,7 +271,7 @@ func (v Viewer) Open(ctx context.Context, visibility model.DatasetVisibility, id
 	if q.First(&version, id).Error != nil {
 		return nil, 0, ErrAccess
 	}
-	scope, err := filemanager.OpenDatasets(visibility, version.OwnerID, false)
+	scope, err := filemanager.OpenDatasetStorage(visibility, version.OwnerID, false, version.Storage)
 	if err != nil {
 		return nil, version.OwnerID, errUnavailable
 	}

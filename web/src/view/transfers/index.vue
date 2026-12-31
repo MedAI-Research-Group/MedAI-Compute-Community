@@ -49,6 +49,7 @@
         <div><small>目标</small>{{ kinds[job.kind] }} · {{ job.kind === 'workspace' ? '#' + job.directoryId + ' ' + (job.destination || '指定落点') : (job.visibility === 'public' ? '公开' : '私有') + ' · ' + job.version }}</div>
         <div><small>提交时间</small>{{ localDateTime(job.submitted) }}</div>
         <div v-if="job.fileCount"><small>文件清单</small><span>{{ job.fileCount }} 个文件</span></div>
+        <div v-if="job.kind === 'dataset'"><small>存储位置</small>{{ job.storage === 'ssd' ? 'SSD 固态' : 'HDD 机械' }}</div>
         <div v-if="job.baseVersionId"><small>追加文件</small>保留原版 #{{ job.baseVersionId }} 的 {{ job.baseCount }} 个文件，追加后约 {{ displayBytes(job.baseSize + job.size) }}</div>
         <div v-else-if="job.resourceId"><small>入库方式</small>完整新版</div>
         <div v-else-if="job.kind === 'dataset'"><small>入库方式</small>{{ job.extract ? '解压后入库' : '保留原文件' }}</div>

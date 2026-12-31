@@ -50,11 +50,23 @@ func datasetCollectionPath(visibility instance.DatasetVisibility, ownerID uint) 
 }
 
 func OpenDatasets(visibility instance.DatasetVisibility, ownerID uint, create bool) (*Scope, error) {
+	return OpenDatasetStorage(visibility, ownerID, create, "hdd")
+}
+
+func OpenDatasetStorage(visibility instance.DatasetVisibility, ownerID uint, create bool, storage string) (*Scope, error) {
 	collection, err := datasetCollectionPath(visibility, ownerID)
 	if err != nil {
 		return nil, err
 	}
 	root := DatasetRoot()
+	if storage == "ssd" {
+		if visibility == instance.DatasetLegacy || !SSDReady() {
+			return nil, ErrRestricted
+		}
+		root = SSDRoot
+	} else if storage != "" && storage != "hdd" {
+		return nil, ErrRestricted
+	}
 	if !filepath.IsAbs(root) || root == "/" {
 		return nil, ErrPath
 	}
@@ -325,7 +337,7 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 		visibility instance.DatasetVisibility
 		name       string
 	}
-	scopes := make(map[instance.DatasetVisibility]*Scope)
+	scopes := make(map[string]*Scope)
 	selected := make(map[selection]instance.DatasetMount, len(names))
 	for i, raw := range names {
 		visibility, name := splitDatasetReference(raw)
@@ -343,37 +355,49 @@ func WithStoredDatasetDirectories(ownerID uint, allowLegacy bool, names []string
 		if !allowLegacy && visibility == instance.DatasetLegacy {
 			return fail("没有访问旧数据集的权限")
 		}
-		scope := scopes[visibility]
-		if scope == nil {
-			var err error
-			scope, err = OpenDatasets(visibility, ownerID, false)
-			if err != nil {
-				return fail("无法打开所选数据集库")
-			}
-			defer scope.Close()
-			scopes[visibility] = scope
-		}
-		normalized, err := scope.normalize(name)
-		if err != nil || normalized == "." || scope.allowed(normalized) != nil {
-			return fail("数据集路径无效")
-		}
 		var version instance.DatasetVersion
-		if visibility != instance.DatasetLegacy && strings.HasPrefix(normalized, "@v/") && !unversioned[raw] {
+		if visibility != instance.DatasetLegacy && strings.HasPrefix(name, "@v/") && !unversioned[raw] {
 			id, ok := instance.DatasetVersionID(raw)
 			expectedOwner := ownerID
 			if visibility == instance.DatasetPublic {
 				expectedOwner = 0
 			}
 			if !ok || ownerID == 0 || global.GVA_DB.Omit("Manifest").Where("id = ? AND visibility = ? AND owner_id = ?", id, visibility, expectedOwner).First(&version).Error != nil ||
-				version.DatasetID == 0 || version.Number == 0 || version.Reference() != raw {
+				version.DatasetID == 0 || version.Number == 0 || version.Reference() != raw || version.StorageMove != "" {
+				return fail("数据集版本不可用或正在移动")
+			}
+		}
+		keyScope := string(visibility) + ":" + version.Storage
+		scope := scopes[keyScope]
+		if scope == nil {
+			var err error
+			scope, err = OpenDatasetStorage(visibility, ownerID, false, version.Storage)
+			if err != nil {
+				return fail("无法打开所选数据集库")
+			}
+			defer scope.Close()
+			scopes[keyScope] = scope
+		}
+		normalized, err := scope.normalize(name)
+		if err != nil || normalized == "." || scope.allowed(normalized) != nil {
+			return fail("数据集路径无效")
+		}
+		if visibility != instance.DatasetLegacy && strings.HasPrefix(normalized, "@v/") && !unversioned[raw] {
+			if version.ID == 0 {
 				return fail("数据集版本不可用")
 			}
-			normalized = DatasetVersionDirectory(id)
+			normalized = DatasetVersionDirectory(version.ID)
 			if version.InPlacePath != "" {
 				normalized, err = scope.registeredName(version)
 				if err != nil {
 					return fail("原地登记的数据集不可用")
 				}
+			}
+		} else if visibility == instance.DatasetPublic && os.Getenv("MEDAI_DATASET_SSD") == "1" {
+			top, _, _ := strings.Cut(normalized, "/")
+			var n int64
+			if global.GVA_DB.Model(&instance.DatasetVersion{}).Where("in_place_path = ? AND (storage_move <> '' OR storage = 'ssd')", top).Count(&n).Error != nil || n != 0 {
+				return fail("请从资源库按版本挂载数据集")
 			}
 		}
 		name = normalized

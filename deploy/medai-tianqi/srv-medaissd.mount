@@ -1,0 +1,12 @@
+[Unit]
+Description=MedAI shared SSD dataset volume
+Before=medai-engine.service medai-tianqi.service
+
+[Mount]
+What=/var/lib/medai-volumes/datasets.xfs
+Where=/srv/medaissd
+Type=xfs
+Options=loop,prjquota,nosuid,nodev,noatime
+
+[Install]
+WantedBy=local-fs.target

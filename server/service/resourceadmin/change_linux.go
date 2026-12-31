@@ -46,6 +46,8 @@ var (
 )
 
 type Change struct {
+	VersionID                                                                uint
+	Storage                                                                  string
 	Action, Visibility, OriginalName, OriginalDescription, Name, Description string
 	ID, OwnerID                                                              uint
 	VersionIDs                                                               []uint

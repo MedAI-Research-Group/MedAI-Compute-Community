@@ -65,6 +65,10 @@ func (j *Job) prepareBase(ctx context.Context) (string, error) {
 		if db.Where("dataset_id = ? AND owner_id = ? AND visibility = ?", id, j.OwnerID, "private").First(&v, j.BaseVersionID).Error != nil || v.InPlacePath != "" {
 			return "", errDenied
 		}
+		if v.StorageMove != "" || j.Storage != "" && j.Storage != v.Storage {
+			return "", TargetError("存储位置已变化或正在移动，请刷新后重试")
+		}
+		j.Storage = v.Storage
 		dir = filemanager.DatasetVersionDirectory(v.ID)
 		for _, f := range v.Manifest {
 			inherited = append(inherited, File{Path: f.Path, Size: f.Size, SHA256: f.SHA256})

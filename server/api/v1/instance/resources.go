@@ -70,6 +70,16 @@ func updateResource(c *gin.Context, kind string) {
 	}
 	c.Set(kind+"Target", fmt.Sprintf("%s/%d", kind, in.ID))
 	c.Set("auditID", in.ID)
+	if kind == "dataset" && in.Action == "storage" {
+		if !modelAdmin(c) {
+			response.NoPermission(c)
+			return
+		}
+		c.Set("datasetDecision", "storage")
+		err := resourceadmin.QueueStorage(c.Request.Context(), claims.BaseClaims.ID, in.ID, in.VersionID, in.Storage)
+		resourceResult(c, gin.H{}, err)
+		return
+	}
 	if in.Action == "private" {
 		c.Set(kind+"Decision", "private")
 		c.Set("auditOwnerID", in.OwnerID)
